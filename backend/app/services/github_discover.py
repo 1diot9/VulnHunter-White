@@ -45,7 +45,7 @@ MAX_PROMPT_QUERIES = 3
 GITHUB_SEARCH_REPOS = "https://api.github.com/search/repositories"
 GITHUB_SEARCH_Q_MAX = 256
 GITHUB_SEARCH_PER_PAGE = 30
-PROMPT_POOL_FACTOR = 4
+GITHUB_SEARCH_MAX_PAGES = 1000 // GITHUB_SEARCH_PER_PAGE
 SEARCH_TIMEOUT_BASE_SEC = 600
 SEARCH_TIMEOUT_EXTRA_SEC = 60
 SEARCH_TIMEOUT_RETURN_GRACE_SEC = 45
@@ -765,7 +765,9 @@ def _parse_github_datetime(raw: Any) -> datetime | None:
         return None
 
 
-def _skip_reason_label(reason: str) -> str:
+def _skip_reason_label(reason: str, *, min_stars: int = MIN_STARS) -> str:
+    if reason == "low_stars":
+        return f"Star 不足 {min_stars}"
     return SKIP_REASON_LABELS.get(reason, reason)
 
 
@@ -774,6 +776,7 @@ def _repo_skip_reason(
     cutoff: datetime,
     *,
     full_name: str = "",
+    min_stars: int = MIN_STARS,
 ) -> str | None:
     if is_blocked_repo(repo, full_name):
         return "blocked_owner"
@@ -787,7 +790,7 @@ def _repo_skip_reason(
     if pushed_at is None or pushed_at < cutoff:
         return "inactive"
     stars = int(repo.get("stargazers_count") or 0)
-    if stars < MIN_STARS:
+    if stars < min_stars:
         return "low_stars"
     return demo_skip_reason(repo, full_name=full_name)
 
@@ -840,15 +843,15 @@ def _strip_blocked_user_qualifiers(raw: str) -> str:
     return " ".join(tokens)
 
 
-def fit_search_query(query: str, *, cutoff_date: str) -> str:
+def fit_search_query(query: str, *, cutoff_date: str, min_stars: int = MIN_STARS) -> str:
     raw = re.sub(r"\s+", " ", (query or "").strip())
     raw = re.sub(r"\b(?:AND|OR|NOT)\b", " ", raw, flags=re.I)
     raw = re.sub(r"\s+", " ", raw).strip()
     raw = _strip_blocked_user_qualifiers(raw)
+    raw = " ".join(tok for tok in raw.split() if not re.match(r"^-?stars:", tok, re.I))
     qualifiers: list[str] = []
     lower = raw.lower()
-    if "stars:" not in lower:
-        qualifiers.append(f"stars:>={MIN_STARS}")
+    qualifiers.append(f"stars:>={min_stars}")
     if "pushed:" not in lower:
         qualifiers.append(f"pushed:>={cutoff_date}")
     for owner in sorted(BLOCKED_OWNERS):
@@ -1312,6 +1315,7 @@ def _search_github_repos(
     query: str,
     *,
     per_page: int = GITHUB_SEARCH_PER_PAGE,
+    page: int = 1,
 ) -> list[dict[str, Any]]:
     r = github_get(
         GITHUB_SEARCH_REPOS,
@@ -1320,6 +1324,7 @@ def _search_github_repos(
             "sort": "stars",
             "order": "desc",
             "per_page": max(1, min(100, int(per_page))),
+            "page": page,
         },
         client=client,
         limiter=limiter,
@@ -1344,16 +1349,17 @@ def search_candidates(
     *,
     limit: int = DEFAULT_SEARCH_LIMIT,
     prompt: str | None = None,
+    min_stars: int = MIN_STARS,
 ) -> dict[str, Any]:
     """Find up to `limit` new eligible repos and persist them. Returns search summary."""
     want = clamp_search_limit(limit)
     user_prompt = clamp_user_prompt(prompt)
     if user_prompt:
-        return _search_candidates_by_prompt(prompt=user_prompt, limit=want)
-    return _search_candidates_from_ghsa(limit=want)
+        return _search_candidates_by_prompt(prompt=user_prompt, limit=want, min_stars=min_stars)
+    return _search_candidates_from_ghsa(limit=want, min_stars=min_stars)
 
 
-def _search_candidates_from_ghsa(*, limit: int) -> dict[str, Any]:
+def _search_candidates_from_ghsa(*, limit: int, min_stars: int = MIN_STARS) -> dict[str, Any]:
     want = clamp_search_limit(limit)
     cutoff = datetime.now(timezone.utc) - timedelta(days=ACTIVE_WITHIN_DAYS)
     authenticated = _has_github_token()
@@ -1383,7 +1389,8 @@ def _search_candidates_from_ghsa(*, limit: int) -> dict[str, Any]:
     with SessionLocal() as db:
         seen_names = {
             row.full_name.lower()
-            for row in db.query(GithubCandidate.full_name).all()
+            for row in db.query(GithubCandidate.full_name, GithubCandidate.status, GithubCandidate.skip_reason).all()
+            if not (row.status == STATUS_SKIPPED and row.skip_reason == "low_stars")
         }
         imported_names = _imported_full_names(db)
         seen_names |= imported_names
@@ -1454,7 +1461,7 @@ def _search_candidates_from_ghsa(*, limit: int) -> dict[str, Any]:
                             db.commit()
                             continue
 
-                        skip = _repo_skip_reason(repo, cutoff, full_name=full_name)
+                        skip = _repo_skip_reason(repo, cutoff, full_name=full_name, min_stars=min_stars)
                         if skip:
                             _store_from_repo(
                                 db,
@@ -1462,7 +1469,7 @@ def _search_candidates_from_ghsa(*, limit: int) -> dict[str, Any]:
                                 full_name=full_name,
                                 status=STATUS_SKIPPED,
                                 skip_reason=skip,
-                                target_kind_reason=_skip_reason_label(skip),
+                                target_kind_reason=_skip_reason_label(skip, min_stars=min_stars),
                                 ghsa_id=ghsa_id,
                                 ghsa_url=ghsa_url,
                             )
@@ -1474,7 +1481,7 @@ def _search_candidates_from_ghsa(*, limit: int) -> dict[str, Any]:
                             topics = _fetch_topics(client, limiter, full_name)
                         if topics:
                             repo = {**repo, "topics": topics}
-                            skip = _repo_skip_reason(repo, cutoff, full_name=full_name)
+                            skip = _repo_skip_reason(repo, cutoff, full_name=full_name, min_stars=min_stars)
                             if skip:
                                 _store_from_repo(
                                     db,
@@ -1482,7 +1489,7 @@ def _search_candidates_from_ghsa(*, limit: int) -> dict[str, Any]:
                                     full_name=full_name,
                                     status=STATUS_SKIPPED,
                                     skip_reason=skip,
-                                    target_kind_reason=_skip_reason_label(skip),
+                                    target_kind_reason=_skip_reason_label(skip, min_stars=min_stars),
                                     ghsa_id=ghsa_id,
                                     ghsa_url=ghsa_url,
                                 )
@@ -1542,7 +1549,7 @@ def _search_candidates_from_ghsa(*, limit: int) -> dict[str, Any]:
         )
 
 
-def _search_candidates_by_prompt(*, prompt: str, limit: int) -> dict[str, Any]:
+def _search_candidates_by_prompt(*, prompt: str, limit: int, min_stars: int = MIN_STARS) -> dict[str, Any]:
     want = clamp_search_limit(limit)
     cutoff = datetime.now(timezone.utc) - timedelta(days=ACTIVE_WITHIN_DAYS)
     cutoff_date = cutoff.strftime("%Y-%m-%d")
@@ -1569,25 +1576,24 @@ def _search_candidates_by_prompt(*, prompt: str, limit: int) -> dict[str, Any]:
         )
 
     queries = [
-        fit_search_query(q, cutoff_date=cutoff_date)
+        fit_search_query(q, cutoff_date=cutoff_date, min_stars=min_stars)
         for q in plan_github_search_queries(prompt)
     ]
     queries = [q for q in queries if q]
     if not queries:
-        queries = [fit_search_query("", cutoff_date=cutoff_date)]
+        queries = [fit_search_query("", cutoff_date=cutoff_date, min_stars=min_stars)]
     if deadline.expired():
         return timed_out()
 
     search_limiter = _GitHubRateLimiter(window_seconds=60.0)
     rest_limiter = _GitHubRateLimiter()
-    pool: list[dict[str, Any]] = []
     pool_names: set[str] = set()
-    pool_cap = max(want * PROMPT_POOL_FACTOR, want)
 
     with SessionLocal() as db:
         seen_names = {
             row.full_name.lower()
-            for row in db.query(GithubCandidate.full_name).all()
+            for row in db.query(GithubCandidate.full_name, GithubCandidate.status, GithubCandidate.skip_reason).all()
+            if not (row.status == STATUS_SKIPPED and row.skip_reason == "low_stars")
         }
         imported_names = _imported_full_names(db)
         seen_names |= imported_names
@@ -1595,42 +1601,32 @@ def _search_candidates_by_prompt(*, prompt: str, limit: int) -> dict[str, Any]:
         try:
             with http_client(timeout=45.0) as client:
                 for query in queries:
-                    if deadline.expired():
-                        return timed_out()
-                    if len(pool) >= pool_cap:
-                        break
-                    pages += 1
-                    hits = _search_github_repos(client, search_limiter, query)
-                    for repo in hits:
+                    for page in range(1, GITHUB_SEARCH_MAX_PAGES + 1):
                         if deadline.expired():
                             return timed_out()
-                        full_name = str(repo.get("full_name") or "").strip()
-                        if not full_name:
-                            continue
-                        key = full_name.lower()
-                        if key in seen_names or key in pool_names:
-                            skipped_seen += 1
-                            continue
-                        scanned_repos += 1
-                        skip = _repo_skip_reason(repo, cutoff, full_name=full_name)
-                        if skip:
-                            seen_names.add(key)
-                            _store_from_repo(
-                                db,
-                                repo=repo,
-                                full_name=full_name,
-                                status=STATUS_SKIPPED,
-                                skip_reason=skip,
-                                target_kind_reason=_skip_reason_label(skip),
-                            )
-                            db.commit()
-                            continue
-                        topics = _topics_from_repo(repo)
-                        if not topics:
-                            topics = _fetch_topics(client, rest_limiter, full_name)
-                        if topics:
-                            repo = {**repo, "topics": topics}
-                            skip = _repo_skip_reason(repo, cutoff, full_name=full_name)
+                        pages += 1
+                        hits = _search_github_repos(client, search_limiter, query, page=page)
+                        pool: list[dict[str, Any]] = []
+                        for repo in hits:
+                            if deadline.expired():
+                                return timed_out()
+                            full_name = str(repo.get("full_name") or "").strip()
+                            if not full_name:
+                                continue
+                            key = full_name.lower()
+                            if key in seen_names or key in pool_names:
+                                skipped_seen += 1
+                                continue
+                            pool_names.add(key)
+                            scanned_repos += 1
+                            skip = _repo_skip_reason(repo, cutoff, full_name=full_name, min_stars=min_stars)
+                            if not skip:
+                                topics = _topics_from_repo(repo)
+                                if not topics:
+                                    topics = _fetch_topics(client, rest_limiter, full_name)
+                                if topics:
+                                    repo = {**repo, "topics": topics}
+                                    skip = _repo_skip_reason(repo, cutoff, full_name=full_name, min_stars=min_stars)
                             if skip:
                                 seen_names.add(key)
                                 _store_from_repo(
@@ -1639,45 +1635,39 @@ def _search_candidates_by_prompt(*, prompt: str, limit: int) -> dict[str, Any]:
                                     full_name=full_name,
                                     status=STATUS_SKIPPED,
                                     skip_reason=skip,
-                                    target_kind_reason=_skip_reason_label(skip),
+                                    target_kind_reason=_skip_reason_label(skip, min_stars=min_stars),
                                 )
                                 db.commit()
                                 continue
-                        pool.append(repo)
-                        pool_names.add(key)
-                        if len(pool) >= pool_cap:
-                            break
+                            pool.append(repo)
 
-                if deadline.expired():
-                    return timed_out()
-                keep_names = match_repos_to_prompt(prompt, pool, limit=want)
-                by_key = {
-                    str(r.get("full_name") or "").lower(): r
-                    for r in pool
-                    if r.get("full_name")
-                }
-                for name in keep_names:
-                    if deadline.expired():
-                        return timed_out()
+                        if deadline.expired():
+                            return timed_out()
+                        keep_names = match_repos_to_prompt(prompt, pool, limit=want - len(added))
+                        by_key = {str(r.get("full_name") or "").lower(): r for r in pool}
+                        for name in keep_names:
+                            if deadline.expired():
+                                return timed_out()
+                            repo = by_key.get(name.lower())
+                            if repo is None:
+                                continue
+                            full_name = str(repo.get("full_name") or name)
+                            if is_blocked_owner(full_name=full_name):
+                                continue
+                            row, status = _store_eligible_from_repo(
+                                db, repo=repo, full_name=full_name, extra_topics=_topics_from_repo(repo),
+                            )
+                            db.commit()
+                            db.refresh(row)
+                            seen_names.add(full_name.lower())
+                            if status == STATUS_ELIGIBLE:
+                                added.append(row)
+                            if len(added) >= want:
+                                break
+                        if len(added) >= want or len(hits) < GITHUB_SEARCH_PER_PAGE:
+                            break
                     if len(added) >= want:
                         break
-                    repo = by_key.get(name.lower())
-                    if repo is None:
-                        continue
-                    full_name = str(repo.get("full_name") or name)
-                    if is_blocked_owner(full_name=full_name):
-                        continue
-                    row, status = _store_eligible_from_repo(
-                        db,
-                        repo=repo,
-                        full_name=full_name,
-                        extra_topics=_topics_from_repo(repo),
-                    )
-                    db.commit()
-                    db.refresh(row)
-                    seen_names.add(full_name.lower())
-                    if status == STATUS_ELIGIBLE:
-                        added.append(row)
         except PermissionError as exc:
             db.rollback()
             return _search_fail(

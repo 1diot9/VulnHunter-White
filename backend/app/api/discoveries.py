@@ -52,7 +52,7 @@ def _search_out(result: dict, *, limit: int) -> GithubDiscoverSearchOut:
 def search_discoveries(body: GithubDiscoverSearchIn | None = None) -> GithubDiscoverSearchOut:
     limit = discover.clamp_search_limit(body.limit if body else discover.DEFAULT_SEARCH_LIMIT)
     prompt = discover.clamp_user_prompt(body.prompt if body else None)
-    result = discover.search_candidates(limit=limit, prompt=prompt or None)
+    result = discover.search_candidates(limit=limit, prompt=prompt or None, min_stars=body.min_stars if body else discover.MIN_STARS)
     if not result.get("ok"):
         err = str(result.get("error") or "搜索失败")
         if "401" in err or "PAT" in err:

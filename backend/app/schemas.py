@@ -1044,6 +1044,7 @@ class GithubCandidateListOut(BaseModel):
 class GithubDiscoverSearchIn(BaseModel):
     limit: int = Field(default=5, ge=1, le=20)
     prompt: str | None = Field(default=None, max_length=2000)
+    min_stars: int = Field(default=1000, ge=0, le=100000000)
 
 
 class GithubDiscoverSearchOut(BaseModel):

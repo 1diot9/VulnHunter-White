@@ -136,6 +136,7 @@ export default function DiscoverPage() {
   const [items, setItems] = useState<GithubCandidate[]>(cached?.items ?? [])
   const [total, setTotal] = useState(cached?.total ?? 0)
   const [limit, setLimit] = useState(cachedStatus.limit || DEFAULT_LIMIT)
+  const [minStars, setMinStars] = useState(String(cachedStatus.minStars))
   const [prompt, setPrompt] = useState(typeof cachedPrompt === 'string' ? cachedPrompt : '')
   const [loading, setLoading] = useState(!cached)
   const [searching, setSearching] = useState(isDiscoverSearchRunning() || cachedStatus.searching)
@@ -243,6 +244,8 @@ export default function DiscoverPage() {
   async function onSearch() {
     if (isDiscoverSearchRunning()) return
     const n = clampDiscoverLimit(limit)
+    const stars = Math.max(0, Math.min(100000000, Math.trunc(Number(minStars) || 0)))
+    setMinStars(String(stars))
     setLimit(n)
     setSearching(true)
     setError('')
@@ -254,8 +257,9 @@ export default function DiscoverPage() {
       lastAdded: null,
       searching: true,
       limit: n,
+      minStars: stars,
     })
-    const outcome = await startDiscoverSearch(n, prompt)
+    const outcome = await startDiscoverSearch(n, prompt, stars)
     await applySearchOutcome(outcome, n)
     setSearching(isDiscoverSearchRunning())
   }
@@ -361,6 +365,11 @@ export default function DiscoverPage() {
                   writeDiscoverStatus({ limit: next })
                 }}
               />
+            </div>
+            <div className="space-y-1">
+              <Label htmlFor="discover-min-stars" className="text-xs text-muted-foreground">{t('discover.minStars')}</Label>
+              <Input id="discover-min-stars" type="number" min={0} max={100000000} step={1} className="w-32"
+                value={minStars} disabled={searching} onChange={(e) => setMinStars(e.target.value)} />
             </div>
             <Button disabled={searching || dismissingAll} onClick={() => void onSearch()} className="gap-2">
               {searching ? <Loader2Icon className="size-4 animate-spin" /> : <RefreshCwIcon className="size-4" />}

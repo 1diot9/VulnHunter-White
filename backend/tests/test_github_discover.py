@@ -896,10 +896,11 @@ def test_list_hides_blocked_owner(tmp_env):
 
 
 def test_search_api_passes_prompt(tmp_env, monkeypatch):
+    calls = []
     monkeypatch.setattr(
         discover,
         "search_candidates",
-        lambda **kwargs: {
+        lambda **kwargs: calls.append(kwargs) or {
             "ok": True,
             "added": 0,
             "items": [],
@@ -914,9 +915,11 @@ def test_search_api_passes_prompt(tmp_env, monkeypatch):
         },
     )
     client = TestClient(app)
-    resp = client.post("/api/discoveries/search", json={"limit": 3, "prompt": "  PHP CMS  "})
+    resp = client.post("/api/discoveries/search", json={"limit": 3, "prompt": "  PHP CMS  ", "min_stars": 42})
     assert resp.status_code == 200
     assert resp.json()["prompt"] == "PHP CMS"
+    assert calls[0]["min_stars"] == 42
+    assert client.post("/api/discoveries/search", json={"min_stars": -1}).status_code == 422
 
 
 def test_dismiss_all_pending_keeps_imported(tmp_env):

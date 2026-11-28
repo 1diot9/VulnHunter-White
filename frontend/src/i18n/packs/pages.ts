@@ -36,8 +36,9 @@ export const pagesPack = {
     'vulns.emptySearch': '无匹配漏洞',
     'vulns.empty': '暂无数据',
     'discover.subtitle':
-      '可填写提示词，由模型优先按你的意图搜索 GitHub 仓库；留空则仍从公开 Advisory 里挑近一年有提交、Star ≥ 1000 的仓。会排除官方演示、示例工程和学习用项目。关键词粗分 Web 应用 / 组件库 / 混合后再由模型复核。结果会累积，再次搜索只追加；移除后不会再进入候选。',
+      '可填写提示词，由模型按你的意图搜索 GitHub 仓库；留空则从公开 Advisory 里挑近一年有提交的仓。最低 Star 数可自行设置，默认 1000，设为 0 不限。会排除官方演示、示例工程和学习用项目。结果会累积，再次搜索只追加；移除后不会再进入候选。',
     'discover.limit': '每次搜索数量',
+    'discover.minStars': '最低 Star 数',
     'discover.timeoutHint': '本次限时 {sec} 秒。超过 5 个时每多 1 个加 60 秒；超时后已找到的仓库仍会保留。',
     'discover.timeout':
       '搜索超时（限时 {sec} 秒）。已找到的仓库仍会保留在列表中。可减少每次搜索数量后再试。',
@@ -54,7 +55,7 @@ export const pagesPack = {
     'discover.addedSummary': '，累计 {total} 个（可创建 {pending}，已创建 {created}）',
     'discover.emptyTitle': '还没有发现结果',
     'discover.emptyDesc':
-      '可先填写提示词再点「搜索」；留空则从最新公开 Advisory 中挑出默认 5 个 Star ≥ 1000 的活跃仓库。建议先在设置页配置 GitHub PAT。',
+      '可先填写提示词再点「搜索」；留空则从最新公开 Advisory 中挑选活跃仓库。可设置搜索数量和最低 Star 数。建议先在设置页配置 GitHub PAT。',
     'discover.pending': '可创建',
     'discover.created': '已创建',
     'discover.pendingEmptyTitle': '暂无可创建的仓库',
@@ -225,8 +226,9 @@ export const pagesPack = {
     'vulns.emptySearch': 'No matching findings',
     'vulns.empty': 'No data',
     'discover.subtitle':
-      'Optional prompt: the model searches GitHub using your intent first. Leave empty to keep picking from public Advisories (commits in the last year, Star ≥ 1000). Official demos, sample apps, and learning projects are skipped. Keyword-split as Web app / library / mixed, then a model reviews. Results accumulate; dismissed repos will not reappear.',
+      'Optionally search GitHub with a prompt, or leave it empty to pick recently active repos from public Advisories. Set the minimum stars (default 1000; 0 for no minimum). Demos, samples, and learning projects are excluded. Results accumulate; dismissed repos will not reappear.',
     'discover.limit': 'Repos per search',
+    'discover.minStars': 'Minimum stars',
     'discover.timeoutHint':
       'This search waits up to {sec}s. Each repo beyond 5 adds 60s. Repos found before a timeout stay in the list.',
     'discover.timeout':
@@ -245,7 +247,7 @@ export const pagesPack = {
     'discover.addedSummary': ', {total} total ({pending} to create, {created} already created)',
     'discover.emptyTitle': 'No discoveries yet',
     'discover.emptyDesc':
-      'Optionally enter a prompt, then click Search. Leave it empty to pick the default 5 active Star ≥ 1000 repos from recent public Advisories. Configure a GitHub PAT on Settings first.',
+      'Optionally enter a prompt, then click Search. Leave it empty to pick active repos from recent public Advisories. Set the count and minimum stars. Configure a GitHub PAT on Settings first.',
     'discover.pending': 'To create',
     'discover.created': 'Created',
     'discover.pendingEmptyTitle': 'Nothing left to create',

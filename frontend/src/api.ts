@@ -1005,12 +1005,12 @@ export const api = {
     const s = params.toString()
     return request<GithubCandidateList>(`/api/discoveries${s ? `?${s}` : ''}`)
   },
-  searchDiscoveries: (limit = 5, prompt = '') =>
+  searchDiscoveries: (limit = 5, prompt = '', minStars = 1000) =>
     request<GithubDiscoverSearch>('/api/discoveries/search', {
       method: 'POST',
       timeoutMs: discoverSearchTimeoutMs(limit),
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ limit, prompt: prompt.trim() || undefined }),
+      body: JSON.stringify({ limit, prompt: prompt.trim() || undefined, min_stars: minStars }),
     }),
   dismissDiscovery: (id: number) =>
     request<GithubCandidate>(`/api/discoveries/${id}`, { method: 'DELETE' }),

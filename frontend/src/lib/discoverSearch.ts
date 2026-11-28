@@ -9,6 +9,7 @@ export type DiscoverUiStatus = {
   lastAdded: number | null
   searching: boolean
   limit: number
+  minStars: number
 }
 
 const DEFAULT_STATUS: DiscoverUiStatus = {
@@ -17,6 +18,7 @@ const DEFAULT_STATUS: DiscoverUiStatus = {
   lastAdded: null,
   searching: false,
   limit: 5,
+  minStars: 1000,
 }
 
 export type DiscoverSearchOutcome = {
@@ -47,6 +49,7 @@ export function readDiscoverStatus(): DiscoverUiStatus {
     lastAdded: typeof cached.lastAdded === 'number' ? cached.lastAdded : null,
     searching: Boolean(job) || Boolean(cached.searching),
     limit: Number.isFinite(limit) && limit >= 1 ? Math.min(20, Math.trunc(limit)) : 5,
+    minStars: typeof cached.minStars === 'number' && Number.isFinite(cached.minStars) ? Math.max(0, Math.min(100000000, Math.trunc(cached.minStars))) : 1000,
   }
 }
 
@@ -58,6 +61,7 @@ export function writeDiscoverStatus(next: Partial<DiscoverUiStatus>): DiscoverUi
     lastAdded: next.lastAdded === undefined ? prev.lastAdded : next.lastAdded,
     searching: next.searching ?? Boolean(job),
     limit: next.limit ?? prev.limit,
+    minStars: next.minStars ?? prev.minStars,
   }
   writeJsonCache(DISCOVER_STATUS_KEY, merged)
   return merged
@@ -78,7 +82,7 @@ export function isDiscoverSearchRunning(): boolean {
   return job != null
 }
 
-export function startDiscoverSearch(limit: number, prompt: string): Promise<DiscoverSearchOutcome> {
+export function startDiscoverSearch(limit: number, prompt: string, minStars = 1000): Promise<DiscoverSearchOutcome> {
   if (job) return job.promise
   const current: DiscoverSearchJob = {
     limit,
@@ -86,7 +90,7 @@ export function startDiscoverSearch(limit: number, prompt: string): Promise<Disc
     promise: Promise.resolve({}),
   }
   current.promise = api
-    .searchDiscoveries(limit, prompt)
+    .searchDiscoveries(limit, prompt, minStars)
     .then((result) => ({ result }))
     .catch((error: unknown) => ({ error }))
     .finally(() => {
