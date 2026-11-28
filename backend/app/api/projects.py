@@ -6,6 +6,8 @@ import json
 import tempfile
 from pathlib import Path
 
+from ..bounty_focus import load_bounty_focus, parse_bounty_focus
+
 from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from sqlalchemy import case, cast, func, or_
@@ -402,6 +404,7 @@ def _project_out(
         bypass_stopped=bool(getattr(p, "bypass_stopped", False)),
         llm_model=normalize_project_llm_model(getattr(p, "llm_model", None)) or "",
         worker_hint=(getattr(p, "worker_hint", None) or "").strip(),
+        bounty_focus=load_bounty_focus(getattr(p, "bounty_focus", None)),
         recon_hint=(getattr(p, "recon_hint", None) or "").strip(),
         max_token_usage=int(getattr(p, "max_token_usage", 0) or 0),
         source_sync_error=(getattr(p, "source_sync_error", None) or "").strip() or None,
@@ -803,6 +806,7 @@ def create_project_github(body: ProjectCreate) -> ProjectOut:
         target_kind = parse_target_kind(body.target_kind)
         manual_lab_prompt = normalize_manual_lab_prompt(body.manual_lab_prompt)
         worker_hint = normalize_worker_hint(body.worker_hint)
+        focus = parse_bounty_focus(body.bounty_focus)
         recon_hint = normalize_recon_hint(body.recon_hint)
         max_token_usage = parse_max_token_usage(body.max_token_usage)
         heuristic_enabled, fast_enabled, bypass_enabled, unconstrained_enabled = parse_mining_paths(
@@ -844,6 +848,7 @@ def create_project_github(body: ProjectCreate) -> ProjectOut:
             status="pending",
             phase="pending",
             audit_mode=audit_mode,
+            bounty_focus=json.dumps(focus) if focus is not None else None,
             target_kind=target_kind,
             manual_lab=bool(body.manual_lab) if verify_mode == VERIFY_MODE_LAB else False,
             manual_lab_prompt=manual_lab_prompt or None if verify_mode == VERIFY_MODE_LAB else None,
@@ -890,6 +895,7 @@ async def create_project_zip(
     file: UploadFile = File(...),
     name: str = Form(""),
     audit_mode: str = Form("bounty"),
+    bounty_focus: str = Form(""),
     target_kind: str = Form("web"),
     custom_audit_mode_id: str = Form(""),
     manual_lab: bool = Form(False),
@@ -912,6 +918,7 @@ async def create_project_zip(
     raw_name = name.strip() or _upload_zip_stem(file.filename)
     try:
         mode = parse_audit_mode(audit_mode)
+        focus = parse_bounty_focus(json.loads(bounty_focus) if bounty_focus else None)
         kind = parse_target_kind(target_kind)
         prompt = normalize_manual_lab_prompt(manual_lab_prompt)
         hint = normalize_worker_hint(worker_hint)
@@ -960,6 +967,7 @@ async def create_project_zip(
             status="pending",
             phase="pending",
             audit_mode=mode,
+            bounty_focus=json.dumps(focus) if focus is not None else None,
             target_kind=kind,
             manual_lab=bool(manual_lab) if verify_mode == VERIFY_MODE_LAB else False,
             manual_lab_prompt=prompt or None if verify_mode == VERIFY_MODE_LAB else None,
@@ -1021,6 +1029,7 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
         and body.unconstrained_enabled is None
         and body.llm_model is None
         and body.worker_hint is None
+        and body.bounty_focus is None
         and body.recon_hint is None
         and body.max_token_usage is None
     ):
@@ -1040,6 +1049,8 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
             prompt = normalize_manual_lab_prompt(body.manual_lab_prompt)
         if body.worker_hint is not None:
             hint = normalize_worker_hint(body.worker_hint)
+        if body.bounty_focus is not None:
+            parse_bounty_focus(body.bounty_focus)
         if body.recon_hint is not None:
             recon = normalize_recon_hint(body.recon_hint)
         if body.max_token_usage is not None:
@@ -1194,6 +1205,8 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
             p.llm_model = normalize_project_llm_model(body.llm_model)
         if hint is not None:
             p.worker_hint = hint or None
+        if body.bounty_focus is not None:
+            p.bounty_focus = json.dumps(parse_bounty_focus(body.bounty_focus))
         if recon is not None:
             p.recon_hint = recon or None
         if token_cap is not None:

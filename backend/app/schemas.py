@@ -413,6 +413,7 @@ class BuiltinAuditModeOut(BaseModel):
 
 
 class ProjectCreate(BaseModel):
+    bounty_focus: list[str] | None = None
     name: str = ""
     source_type: Literal["github", "zip"] = "github"
     source_url: str | None = None
@@ -438,6 +439,7 @@ class ProjectCreate(BaseModel):
 
 
 class ProjectUpdate(BaseModel):
+    bounty_focus: list[str] | None = None
     audit_mode: Literal["bounty", "full", "custom"] | None = None
     target_kind: Literal["web", "library", "mixed"] | None = None
     custom_audit_mode_id: int | None = None
@@ -466,6 +468,7 @@ class WeightExtOut(BaseModel):
 
 
 class ProjectOut(BaseModel):
+    bounty_focus: list[str] | None = None
     id: int
     name: str
     source_type: str

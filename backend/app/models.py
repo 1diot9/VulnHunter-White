@@ -98,6 +98,7 @@ class Project(Base):
     code_intel_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # bounty | full | custom — set at create time; change only while paused or completed
     audit_mode: Mapped[str] = mapped_column(String(32), default="bounty")
+    bounty_focus: Mapped[str | None] = mapped_column(Text, nullable=True)
     # web | library | mixed — audit object profile; orthogonal to audit_mode / mining paths
     target_kind: Mapped[str] = mapped_column(String(32), default="web")
     # custom 模式：绑定全局预设 id（删库校验）+ 切换时快照名称/正文
@@ -524,6 +525,7 @@ def _ensure_columns() -> None:
         "phase_runs": {"file_path": "VARCHAR(1024)"},
         "projects": {
             "audit_mode": "VARCHAR(32) DEFAULT 'bounty'",
+            "bounty_focus": "TEXT",
             "target_kind": "VARCHAR(32) DEFAULT 'web'",
             "custom_audit_mode_id": "INTEGER",
             "custom_audit_mode_name": "VARCHAR(128)",

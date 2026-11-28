@@ -12,6 +12,7 @@ import { AttackChainToggle } from './AttackChainToggle'
 import { CodeIntelToggle } from './CodeIntelToggle'
 import { ReconHintFields } from './ReconHintFields'
 import { WorkerHintFields } from './WorkerHintFields'
+import { BountyFocusDialog, BOUNTY_FOCUS_IDS } from './BountyFocusDialog'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -54,6 +55,7 @@ export function ProjectSettingsButton({
   const [unconstrainedEnabled, setUnconstrainedEnabled] = useState(project.unconstrained_enabled === true)
   const [llmModel, setLlmModel] = useState(project.llm_model || '')
   const [workerHint, setWorkerHint] = useState(project.worker_hint || '')
+  const [bountyFocus, setBountyFocus] = useState<string[]>(project.bounty_focus || [...BOUNTY_FOCUS_IDS])
   const [reconHint, setReconHint] = useState(project.recon_hint || '')
   const [maxTokenUsage, setMaxTokenUsage] = useState(formatMaxTokenUsageInput(project.max_token_usage))
   const [saving, setSaving] = useState(false)
@@ -75,6 +77,7 @@ export function ProjectSettingsButton({
     setUnconstrainedEnabled(project.unconstrained_enabled === true)
     setLlmModel(project.llm_model || '')
     setWorkerHint(project.worker_hint || '')
+    setBountyFocus(project.bounty_focus || [...BOUNTY_FOCUS_IDS])
     setReconHint(project.recon_hint || '')
     setMaxTokenUsage(formatMaxTokenUsageInput(project.max_token_usage))
     setError('')
@@ -94,6 +97,7 @@ export function ProjectSettingsButton({
     project.unconstrained_enabled,
     project.llm_model,
     project.worker_hint,
+    project.bounty_focus,
     project.recon_hint,
     project.max_token_usage,
   ])
@@ -126,6 +130,7 @@ export function ProjectSettingsButton({
         dynamic_verify_mode: dynamicVerifyMode,
         llm_model: llmModel.trim(),
         worker_hint: workerHint.trim(),
+        ...(project.audit_mode === 'bounty' ? { bounty_focus: bountyFocus } : {}),
         recon_hint: reconHint.trim(),
         max_token_usage: parseMaxTokenUsageInput(maxTokenUsage),
         ...(canEditKind ? { target_kind: targetKind } : {}),
@@ -189,6 +194,7 @@ export function ProjectSettingsButton({
               disabled={project.status !== 'paused' && project.status !== 'completed'}
             />
             <WorkerHintFields value={workerHint} onChange={setWorkerHint} disabled={saving} />
+            {project.audit_mode === 'bounty' && <BountyFocusDialog value={bountyFocus} onChange={setBountyFocus} />}
             <MiningPathSelect
               heuristicEnabled={heuristicEnabled}
               heuristicLite={heuristicLite}

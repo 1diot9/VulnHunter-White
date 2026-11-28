@@ -1,6 +1,7 @@
 import { useI18n } from '@/i18n'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { BountyScopeButton } from './BountyScopeDialog'
+import { BountyFocusDialog } from './BountyFocusDialog'
 import {
   getAuditModeOptions,
   cn,
@@ -17,6 +18,8 @@ export function AuditModeSelect({
   customModeName,
   onValueChange,
   onCustomModeIdChange,
+  bountyFocus,
+  onBountyFocusChange,
   showHint = true,
   className,
 }: {
@@ -26,6 +29,8 @@ export function AuditModeSelect({
   customModeName?: string | null
   onValueChange: (value: AuditMode) => void
   onCustomModeIdChange?: (id: number | null) => void
+  bountyFocus?: string[]
+  onBountyFocusChange?: (value: string[]) => void
   showHint?: boolean
   className?: string
 }) {
@@ -94,6 +99,7 @@ export function AuditModeSelect({
         ) : (
           <BountyScopeButton />
         )}
+        {mode === 'bounty' && bountyFocus && onBountyFocusChange && <BountyFocusDialog value={bountyFocus} onChange={onBountyFocusChange} />}
       </div>
       {showHint ? (
         <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-muted-foreground">

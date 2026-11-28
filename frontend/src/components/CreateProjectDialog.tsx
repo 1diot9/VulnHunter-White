@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, formatApiError, type CustomAuditMode } from '../api'
 import { AuditModeSelect } from './AuditModeSelect'
+import { BOUNTY_FOCUS_IDS } from './BountyFocusDialog'
 import { AttackChainToggle } from './AttackChainToggle'
 import { AuditFlowPreview } from './AuditFlowPreview'
 import { DynamicVerifyToggle, type DynamicVerifyMode } from './DynamicVerifyToggle'
@@ -53,6 +54,7 @@ export function CreateProjectDialog({
   const { dockerLabBuildEnabled } = useRuntime()
   const [url, setUrl] = useState('')
   const [auditMode, setAuditMode] = useState<AuditMode>('bounty')
+  const [bountyFocus, setBountyFocus] = useState<string[]>([...BOUNTY_FOCUS_IDS])
   const [targetKind, setTargetKind] = useState<TargetKind>('web')
   const [verifyTouched, setVerifyTouched] = useState(false)
   const [customModes, setCustomModes] = useState<CustomAuditMode[]>([])
@@ -145,6 +147,7 @@ export function CreateProjectDialog({
     const useManual = labMode && (dockerLabBuildEnabled ? manualLab : true)
     return {
       target_kind: targetKind,
+      bounty_focus: bountyFocus,
       custom_audit_mode_id: auditMode === 'custom' ? customModeId : null,
       manual_lab: useManual,
       manual_lab_prompt: useManual ? manualLabPrompt : '',
@@ -246,6 +249,8 @@ export function CreateProjectDialog({
               <TargetKindSelect value={targetKind} onValueChange={onTargetKindChange} />
               <AuditModeSelect
                 value={auditMode}
+                bountyFocus={bountyFocus}
+                onBountyFocusChange={setBountyFocus}
                 customModeId={customModeId}
                 customModes={customModes}
                 customModeName={selectedCustomName}

@@ -22,6 +22,7 @@ export type Project = {
   code_intel_stale?: boolean
   code_intel_backends?: string[]
   audit_mode: 'bounty' | 'full' | 'custom'
+  bounty_focus: string[] | null
   target_kind: 'web' | 'library' | 'mixed'
   custom_audit_mode_id: number | null
   custom_audit_mode_name: string
@@ -1022,6 +1023,7 @@ export const api = {
     opts: {
       target_kind?: 'web' | 'library' | 'mixed'
       custom_audit_mode_id?: number | null
+      bounty_focus?: string[]
       manual_lab?: boolean
       manual_lab_prompt?: string
       verifier_enabled?: boolean
@@ -1048,6 +1050,7 @@ export const api = {
         source_url,
         name,
         audit_mode,
+        bounty_focus: opts.bounty_focus ?? null,
         target_kind: opts.target_kind || 'web',
         custom_audit_mode_id: opts.custom_audit_mode_id ?? null,
         manual_lab: Boolean(opts.manual_lab),
@@ -1075,6 +1078,7 @@ export const api = {
     opts: {
       target_kind?: 'web' | 'library' | 'mixed'
       custom_audit_mode_id?: number | null
+      bounty_focus?: string[]
       manual_lab?: boolean
       manual_lab_prompt?: string
       verifier_enabled?: boolean
@@ -1097,6 +1101,7 @@ export const api = {
     fd.append('file', file)
     if (name) fd.append('name', name)
     fd.append('audit_mode', audit_mode)
+    if (opts.bounty_focus) fd.append('bounty_focus', JSON.stringify(opts.bounty_focus))
     fd.append('target_kind', opts.target_kind || 'web')
     if (opts.custom_audit_mode_id != null) {
       fd.append('custom_audit_mode_id', String(opts.custom_audit_mode_id))
@@ -1130,6 +1135,7 @@ export const api = {
     id: number,
     body: {
       audit_mode?: 'bounty' | 'full' | 'custom'
+      bounty_focus?: string[]
       target_kind?: 'web' | 'library' | 'mixed'
       custom_audit_mode_id?: number | null
       manual_lab?: boolean

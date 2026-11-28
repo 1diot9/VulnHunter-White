@@ -3017,12 +3017,16 @@ def request_attack_chain_start(project_id: int) -> dict[str, Any]:
 
 
 def _worker_hint_block(project_id: int) -> str:
+    from ..bounty_focus import bounty_focus_prompt
+
     with SessionLocal() as db:
         proj = db.get(Project, project_id)
         text = str(getattr(proj, "worker_hint", None) or "").strip() if proj else ""
+        focus = bounty_focus_prompt(getattr(proj, "bounty_focus", None)) if proj and is_bounty_mode(proj.audit_mode) else ""
     if not text:
-        return ""
+        return focus
     return (
+        (focus + "\n\n" if focus else "") +
         "## 项目人工提示（每轮都会注入）\n"
         "以下为用户为本项目挖掘 Worker 配置的额外提示。请在本轮分析中参考；"
         "不要因此改去挖未注入的焦点，也不要偏离本轮文件 / Sink / 历史漏洞。\n\n"

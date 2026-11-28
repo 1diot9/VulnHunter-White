@@ -1,6 +1,18 @@
 from sqlalchemy import inspect, text
 
 
+def test_bounty_focus_column_added_to_legacy_database(tmp_env, project):
+    models, engine, Session = tmp_env["models"], tmp_env["engine"], tmp_env["Session"]
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE projects DROP COLUMN bounty_focus"))
+    models.ensure_schema()
+    assert "bounty_focus" in {c["name"] for c in inspect(engine).get_columns("projects")}
+    with Session() as db:
+        assert db.get(models.Project, project).bounty_focus is None
+        db.add(models.Project(name="new project", source_type="zip"))
+        db.commit()
+
+
 def test_legacy_source_baseline_status_is_dropped_and_insert_works(tmp_env):
     """DBs created while source_baseline_status was mapped keep a NOT NULL
     column with no SQLite DEFAULT. Current INSERT omits it unless we drop it."""
