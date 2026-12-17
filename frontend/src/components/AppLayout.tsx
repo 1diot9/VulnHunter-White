@@ -16,8 +16,10 @@ import AppFooter from './AppFooter'
 export default function AppLayout() {
   const [consentCount, setConsentCount] = useState(0)
   const [updateAvailable, setUpdateAvailable] = useState(false)
+  const [updateMode, setUpdateMode] = useState('user')
   const [updateVersion, setUpdateVersion] = useState('')
   const [updateSha, setUpdateSha] = useState('')
+  const showUpdateNag = updateAvailable && updateMode === 'user'
   const { required, lock } = useAuth()
   const { t } = useI18n()
   const links = [
@@ -47,6 +49,7 @@ export default function AppLayout() {
           .getAppUpdate()
           .then((s) => {
             setUpdateAvailable(!!s.update_available)
+            setUpdateMode((s.update_mode || 'user').trim().toLowerCase() || 'user')
             setUpdateVersion(s.remote_version || '')
             setUpdateSha(s.remote_sha_short || '')
           })
@@ -82,7 +85,7 @@ export default function AppLayout() {
                       {consentCount > 99 ? '99+' : consentCount}
                     </span>
                   ) : null}
-                  {l.to === '/settings' && updateAvailable ? (
+                  {l.to === '/settings' && showUpdateNag ? (
                     <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
                       {t('nav.updateBadge')}
                     </span>
@@ -101,7 +104,7 @@ export default function AppLayout() {
             ) : null}
           </div>
         </div>
-        <AppUpdateBanner available={updateAvailable} version={updateVersion} sha={updateSha} />
+        <AppUpdateBanner available={showUpdateNag} version={updateVersion} sha={updateSha} />
         <Separator />
       </header>
       <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6">

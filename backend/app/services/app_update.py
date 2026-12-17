@@ -54,6 +54,8 @@ class AppUpdateStatus:
     last_checked_at: str | None = None
     last_error: str = ""
     check_interval_sec: int = 3600
+    # user：顶栏提示去更新。其它取值（development）不提示。
+    update_mode: str = "user"
 
 
 def parse_changelog_version(text: str) -> str:
@@ -230,6 +232,7 @@ def _with_runtime_flags(status: AppUpdateStatus) -> AppUpdateStatus:
     status.applying = _applying
     status.restarting = _restarting
     status.check_interval_sec = _check_interval_sec()
+    status.update_mode = str(settings.app_update_mode or "user").strip().lower() or "user"
     if _restarting:
         status.can_apply = False
         if not status.apply_blocked_reason:

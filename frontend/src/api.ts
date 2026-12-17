@@ -595,6 +595,7 @@ export type AppUpdateStatus = {
   last_checked_at: string | null
   last_error: string
   check_interval_sec: number
+  update_mode?: string
 }
 
 export type AppUpdateApply = {

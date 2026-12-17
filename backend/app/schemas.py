@@ -266,6 +266,7 @@ class AppUpdateStatusOut(BaseModel):
     last_checked_at: str | None = None
     last_error: str = ""
     check_interval_sec: int = 3600
+    update_mode: str = "user"
 
 
 class AppUpdateApplyOut(BaseModel):

@@ -113,12 +113,15 @@ def test_check_blocks_dirty_and_docker(tmp_env, tmp_path, monkeypatch):
     monkeypatch.setattr(mod, "_git", _git_router([], dirty=" M README.md\n"))
     dirty = check_for_update()
     assert dirty.update_available is True
+    assert dirty.update_mode == "development"
     assert dirty.dirty is True
     assert dirty.can_apply is False
     assert dirty.apply_blocked_reason == "dirty"
 
     monkeypatch.setattr(mod.settings, "app_update_mode", "user")
-    assert check_for_update().can_apply is True
+    user_status = check_for_update()
+    assert user_status.can_apply is True
+    assert user_status.update_mode == "user"
 
     reset_app_update_state()
     monkeypatch.setattr(mod, "is_docker_runtime", lambda: True)
