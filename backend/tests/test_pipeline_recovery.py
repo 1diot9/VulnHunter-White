@@ -883,6 +883,31 @@ def test_run_recon_subphases_are_serial(tmp_env, project, monkeypatch):
     assert order == ["map", "ext", "old", "mark"]
 
 
+def test_run_recon_skips_disabled_subphases(tmp_env, project, monkeypatch):
+    from app.models import Project, SessionLocal
+
+    with SessionLocal() as db:
+        proj = db.get(Project, project)
+        assert proj is not None
+        proj.recon_source_ext_enabled = False
+        proj.recon_old_vuln_enabled = False
+        proj.recon_mark_enabled = False
+        db.commit()
+    order: list[str] = []
+    monkeypatch.setattr(pipeline, "_maybe_mark_recon_done", lambda pid: False)
+    monkeypatch.setattr(pipeline, "recon_map_ready", lambda pid: False)
+    monkeypatch.setattr(pipeline, "_run_recon_map", lambda pid, cancel: order.append("map") or True)
+    monkeypatch.setattr(
+        pipeline, "_run_recon_source_ext", lambda pid, cancel: order.append("ext") or True
+    )
+    monkeypatch.setattr(
+        pipeline, "_run_recon_old_vulns", lambda pid, cancel: order.append("old") or True
+    )
+    monkeypatch.setattr(pipeline, "_run_recon_marking", lambda pid, cancel: order.append("mark"))
+    pipeline._run_recon(project)
+    assert order == ["map"]
+
+
 def test_run_recon_does_not_skip_ahead_when_map_fails(tmp_env, project, monkeypatch):
     order: list[str] = []
     monkeypatch.setattr(pipeline, "_maybe_mark_recon_done", lambda pid: False)

@@ -755,7 +755,11 @@ export default function ProjectDetailPage() {
                   </Button>
                   {k === 'recon' ? (
                     <div className="vh-phase-subs">
-                      {RECON_LOG_TABS.map(([sk, slabelKey, subId]) => {
+                      {RECON_LOG_TABS.filter(([, , subId]) => {
+                        const rows = project.recon_subphases
+                        if (!rows) return true
+                        return rows.some((s) => s.id === subId)
+                      }).map(([sk, slabelKey, subId]) => {
                         const done = Boolean(project.recon_subphases?.find((s) => s.id === subId)?.done)
                         return (
                           <Button

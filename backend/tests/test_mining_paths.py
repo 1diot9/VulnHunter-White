@@ -5,11 +5,13 @@ from fastapi.testclient import TestClient
 
 from app.mining_paths import (
     MiningPathError,
+    assert_mining_recon_coupling,
     mining_path_display,
     mining_path_from_role,
     mining_path_label,
     parse_heuristic_lite,
     parse_mining_paths,
+    parse_recon_options,
 )
 from app.services.sink_queue import apply_triage_decisions, freeze_audit_queue, persist_candidates
 from app.tools import ROLE_ACL, ToolContext, registry
@@ -78,11 +80,15 @@ def test_create_github_mining_path_defaults(tmp_env, monkeypatch):
         )
         assert created.status_code == 200
         body = created.json()
-        assert body["heuristic_enabled"] is True
+        assert body["heuristic_enabled"] is False
         assert body["heuristic_lite"] is False
+        assert body["recon_source_ext_enabled"] is False
+        assert body["recon_old_vuln_enabled"] is False
+        assert body["recon_mark_enabled"] is False
         assert body["fast_enabled"] is False
         assert body["bypass_enabled"] is False
-        assert body["unconstrained_enabled"] is False
+        assert body["unconstrained_enabled"] is True
+        assert [row["id"] for row in body["recon_subphases"]] == ["map"]
         assert body["unconstrained_done"] is False
         assert body["sinks_queued"] == 0
         assert body["sinks_done"] == 0
@@ -95,6 +101,8 @@ def test_create_github_mining_path_defaults(tmp_env, monkeypatch):
                 "source_url": "https://github.com/owner/none",
                 "heuristic_enabled": False,
                 "fast_enabled": False,
+                "bypass_enabled": False,
+                "unconstrained_enabled": False,
             },
         )
         assert both_off.status_code == 400
@@ -105,6 +113,7 @@ def test_create_github_mining_path_defaults(tmp_env, monkeypatch):
                 "source_url": "https://github.com/owner/fast",
                 "heuristic_enabled": False,
                 "fast_enabled": True,
+                "unconstrained_enabled": False,
             },
         )
         assert fast_only.status_code == 200
@@ -118,6 +127,8 @@ def test_create_github_mining_path_defaults(tmp_env, monkeypatch):
                 "source_url": "https://github.com/owner/bypass",
                 "heuristic_enabled": False,
                 "bypass_enabled": True,
+                "unconstrained_enabled": False,
+                "recon_old_vuln_enabled": True,
             },
         )
         assert bypass_only.status_code == 200
@@ -129,7 +140,10 @@ def test_create_github_mining_path_defaults(tmp_env, monkeypatch):
             json={
                 "source_type": "github",
                 "source_url": "https://github.com/owner/lite",
+                "heuristic_enabled": True,
                 "heuristic_lite": True,
+                "unconstrained_enabled": False,
+                "recon_mark_enabled": True,
             },
         )
         assert lite.status_code == 200
@@ -151,6 +165,86 @@ def test_create_github_mining_path_defaults(tmp_env, monkeypatch):
         assert unconstrained_only.json()["bypass_enabled"] is False
         assert unconstrained_only.json()["unconstrained_enabled"] is True
         assert unconstrained_only.json()["unconstrained_done"] is False
+
+
+def test_recon_options_couple_to_mining_paths():
+    assert parse_recon_options() == (True, True, True)
+    assert parse_recon_options(
+        recon_source_ext_enabled=False,
+        recon_old_vuln_enabled=False,
+        recon_mark_enabled=False,
+    ) == (False, False, False)
+    assert_mining_recon_coupling(
+        heuristic_enabled=True,
+        bypass_enabled=True,
+        recon_mark_enabled=True,
+        recon_old_vuln_enabled=True,
+    )
+    with pytest.raises(MiningPathError, match="文件定权"):
+        assert_mining_recon_coupling(
+            heuristic_enabled=True,
+            bypass_enabled=False,
+            recon_mark_enabled=False,
+            recon_old_vuln_enabled=True,
+        )
+    with pytest.raises(MiningPathError, match="历史漏洞侦察"):
+        assert_mining_recon_coupling(
+            heuristic_enabled=False,
+            bypass_enabled=True,
+            recon_mark_enabled=True,
+            recon_old_vuln_enabled=False,
+        )
+
+
+def test_create_rejects_mining_without_required_recon(tmp_env, monkeypatch):
+    from app.main import app
+
+    monkeypatch.setattr("app.api.projects.start_ingest_and_audit", lambda *a, **k: None)
+    with TestClient(app) as client:
+        heuristic = client.post(
+            "/api/projects",
+            json={
+                "source_type": "github",
+                "source_url": "https://github.com/owner/no-mark",
+                "heuristic_enabled": True,
+                "unconstrained_enabled": False,
+                "recon_mark_enabled": False,
+            },
+        )
+        assert heuristic.status_code == 400
+        assert "文件定权" in heuristic.json()["detail"]
+        bypass = client.post(
+            "/api/projects",
+            json={
+                "source_type": "github",
+                "source_url": "https://github.com/owner/no-old",
+                "heuristic_enabled": False,
+                "bypass_enabled": True,
+                "recon_old_vuln_enabled": False,
+            },
+        )
+        assert bypass.status_code == 400
+        assert "历史漏洞侦察" in bypass.json()["detail"]
+        fast_only = client.post(
+            "/api/projects",
+            json={
+                "source_type": "github",
+                "source_url": "https://github.com/owner/fast-bare",
+                "heuristic_enabled": False,
+                "fast_enabled": True,
+                "recon_source_ext_enabled": False,
+                "recon_old_vuln_enabled": False,
+                "recon_mark_enabled": False,
+            },
+        )
+        assert fast_only.status_code == 200
+        body = fast_only.json()
+        assert body["fast_enabled"] is True
+        assert body["heuristic_enabled"] is False
+        assert body["recon_source_ext_enabled"] is False
+        assert body["recon_old_vuln_enabled"] is False
+        assert body["recon_mark_enabled"] is False
+        assert [row["id"] for row in body["recon_subphases"]] == ["map"]
 
 
 def test_patch_mining_paths_only_when_paused_or_completed(tmp_env, project):
@@ -186,6 +280,26 @@ def test_patch_mining_paths_only_when_paused_or_completed(tmp_env, project):
         assert unconstrained.status_code == 200
         assert unconstrained.json()["unconstrained_enabled"] is True
         assert unconstrained.json()["unconstrained_done"] is False
+        mark_off = client.patch(
+            f"/api/projects/{project}",
+            json={"recon_mark_enabled": False},
+        )
+        assert mark_off.status_code == 400
+        assert "文件定权" in mark_off.json()["detail"]
+        dropped = client.patch(
+            f"/api/projects/{project}",
+            json={
+                "heuristic_enabled": False,
+                "heuristic_lite": False,
+                "recon_mark_enabled": False,
+            },
+        )
+        assert dropped.status_code == 200
+        dropped_body = dropped.json()
+        assert dropped_body["heuristic_enabled"] is False
+        assert dropped_body["recon_mark_enabled"] is False
+        assert dropped_body["fast_enabled"] is True
+        assert "mark" not in {row["id"] for row in dropped_body["recon_subphases"]}
 
 
 def test_mining_complete_heuristic_fast_and_dual(tmp_env, project):

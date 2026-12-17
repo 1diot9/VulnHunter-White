@@ -50,6 +50,11 @@ export const flowPack = {
     'flow.hint.unconstrained':
       '侦察完成后启动，只注入代码地图与鉴权。若开启了代码库则同时等其构建结束。始终走赏金闸门；Reviewer 判定前台洞达成 RCE 效果后结束，也可在日志输入框下停止或再启动。全部续跑会恢复用户暂停的挖掘路径。',
     'flow.preview.map': '代码地图/鉴权',
+    'flow.preview.mapTitle': '代码地图',
+    'flow.preview.mapAuth': '鉴权',
+    'flow.preview.reconLocked': '默认开启',
+    'flow.preview.reconOn': '已开 · 点击关闭',
+    'flow.preview.reconClick': '点击开启',
     'flow.preview.ext': '扩展名',
     'flow.preview.oldVulns': '历史漏洞',
     'flow.preview.mark': '文件定权',
@@ -87,11 +92,11 @@ export const flowPack = {
     'flow.preview.unconstBody':
       '只注入代码地图与鉴权，不派发定权文件。固定 1 个 Worker，始终走赏金闸门。Reviewer 判定前台洞达成 RCE 效果后结束本路径；其他前台洞也要交。',
     'flow.preview.unconstHint':
-      '历史漏洞收集完毕后启动，与启发式隔离。结束条件由 Reviewer 判定 RCE 效果，不看 vuln_type。',
+      '侦察完成后启动，与启发式隔离。结束条件由 Reviewer 判定 RCE 效果，不看 vuln_type。',
     'flow.preview.reconBody':
-      '摸清结构与鉴权，补齐扩展名、收录历史漏洞并给文件定权。启发式、历史漏洞绕过与无约束扫描在历史漏洞收集完毕后开始；快速扫描等四步（含定权）全部完成。',
+      '地图与鉴权始终执行。扩展名、历史漏洞、文件定权可关。启发式须开启文件定权，历史漏洞绕过须开启历史漏洞侦察；开启的侦察步骤都完成后挖掘才开始。',
     'flow.preview.reconHint':
-      '导入后先跑侦察：代码地图、源码扩展名、历史漏洞、文件定权。启发式不等待定权全部结束。',
+      '导入后先跑侦察。地图/鉴权必做；扩展名、历史漏洞、文件定权可在流程图上点开关闭。',
     'flow.preview.ciOff': '未开',
     'flow.preview.ciOnBody':
       '与侦察并列。地图 Agent 点名 CodeGraph 与/或 Jar Analyzer 后建图，供 Worker / Reviewer 查关系。失败则降级继续用 Read/Grep。',
@@ -155,6 +160,20 @@ export const flowPack = {
     'flow.preview.summaryLine': '{head} →（{mine}）→ 审核（{review}）→ {tail}',
     'flow.preview.aria': '当前勾选下的审计流程',
     'flow.preview.title': '当前勾选下的审计流程',
+    'flow.preview.clickTitle': '点击节点开关阶段',
+    'flow.preview.clickAria': '可点击的审计流程',
+    'flow.preview.clickHint':
+      '挖掘节点实线为开、虚线为关。侦察里蓝色方框是代码地图和鉴权，不能关。琥珀色方框默认关，点一下才开扩展名、历史漏洞、文件定权。',
+    'flow.preview.nodeOff': '未开启。点击此节点开启。',
+    'flow.preview.toggleOn': '已开启，点击关闭',
+    'flow.preview.toggleOff': '未开启，点击开启',
+    'flow.preview.keepOne': '至少保留一条挖掘路径',
+    'flow.preview.needMark': '启发式挖掘只有在开启文件定权时才能启用',
+    'flow.preview.needOld': '历史漏洞绕过只有在启用历史漏洞侦察时才能启用',
+    'flow.preview.markBlocks': '关闭文件定权会关掉启发式挖掘。请先开启另一条挖掘路径',
+    'flow.preview.oldBlocks': '关闭历史漏洞侦察会关掉历史漏洞绕过。请先开启另一条挖掘路径',
+    'flow.preview.liteChip': '轻量',
+    'flow.preview.liteBox': '轻量扫描',
     'flow.preview.submit': '提交漏洞',
     'flow.preview.debt': '分析债务 / Fix',
     'flow.preview.skip': '跳过',
@@ -350,6 +369,11 @@ export const flowPack = {
     'flow.hint.unconstrained':
       'Starts after Recon; injects only code map and auth. If code intel is on, wait for its build. Always uses bounty gates; ends when Reviewer marks a front-end RCE effect, or stop/start from the log box. Resume-all restores user-paused mining paths.',
     'flow.preview.map': 'Code map / auth',
+    'flow.preview.mapTitle': 'Code map',
+    'flow.preview.mapAuth': 'Auth',
+    'flow.preview.reconLocked': 'Always on',
+    'flow.preview.reconOn': 'On · click to turn off',
+    'flow.preview.reconClick': 'Click to turn on',
     'flow.preview.ext': 'Extensions',
     'flow.preview.oldVulns': 'Historical vulns',
     'flow.preview.mark': 'File weighting',
@@ -387,11 +411,11 @@ export const flowPack = {
     'flow.preview.unconstBody':
       'Injects only code map and auth; no weighted files. One Worker, always bounty gates. Path ends when Reviewer marks a front-end RCE effect; other front-end findings must still be submitted.',
     'flow.preview.unconstHint':
-      'Starts after historical vulns are collected, isolated from heuristic. End condition is Reviewer RCE-effect, not vuln_type.',
+      'Starts after Recon, isolated from heuristic. End condition is Reviewer RCE-effect, not vuln_type.',
     'flow.preview.reconBody':
-      'Map structure and auth, add extensions, collect historical vulns, and weight files. Heuristic, bypass, and unconstrained start after historical vulns; fast scan waits for all four Recon steps (including weighting).',
+      'Map and auth always run. Extensions, historical vulns, and file weighting can be turned off. Heuristic needs file weighting; bypass needs historical-vuln recon. Mining starts after the enabled recon steps finish.',
     'flow.preview.reconHint':
-      'Recon first after import: code map, source extensions, historical vulns, file weighting. Heuristic does not wait for weighting to finish.',
+      'Recon runs first after import. Map and auth are required; extensions, historical vulns, and file weighting can be toggled on the flow.',
     'flow.preview.ciOff': 'Off',
     'flow.preview.ciOnBody':
       'Beside Recon. After the map Agent names CodeGraph and/or Jar Analyzer, builds graphs for Worker / Reviewer. Failures degrade to Read/Grep.',
@@ -462,6 +486,20 @@ export const flowPack = {
     'flow.preview.summaryLine': '{head} → ({mine}) → Review ({review}) → {tail}',
     'flow.preview.aria': 'Audit flow for current options',
     'flow.preview.title': 'Audit flow for current options',
+    'flow.preview.clickTitle': 'Click a node to toggle it',
+    'flow.preview.clickAria': 'Clickable audit flow',
+    'flow.preview.clickHint':
+      'Solid mining nodes are on, dashed ones are off. In Recon the blue box is the code map and auth and stays on. Amber boxes start off; click one to turn on extensions, historical vulns, or file weighting.',
+    'flow.preview.nodeOff': 'Off. Click this node to turn it on.',
+    'flow.preview.toggleOn': 'On, click to turn off',
+    'flow.preview.toggleOff': 'Off, click to turn on',
+    'flow.preview.keepOne': 'Keep at least one mining path',
+    'flow.preview.needMark': 'Heuristic mining can be turned on only when file weighting is on',
+    'flow.preview.needOld': 'Bypass can be turned on only when historical-vuln recon is on',
+    'flow.preview.markBlocks': 'Turning off file weighting also turns off heuristic mining. Turn on another mining path first',
+    'flow.preview.oldBlocks': 'Turning off historical-vuln recon also turns off bypass. Turn on another mining path first',
+    'flow.preview.liteChip': 'Lite',
+    'flow.preview.liteBox': 'Lite scan',
     'flow.preview.submit': 'Submit vuln',
     'flow.preview.debt': 'Analysis debt / Fix',
     'flow.preview.skip': 'Skip',

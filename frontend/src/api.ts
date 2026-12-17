@@ -46,6 +46,9 @@ export type Project = {
   heuristic_stopped?: boolean
   fast_stopped?: boolean
   bypass_stopped?: boolean
+  recon_source_ext_enabled?: boolean
+  recon_old_vuln_enabled?: boolean
+  recon_mark_enabled?: boolean
   llm_model: string
   worker_hint?: string
   recon_hint?: string
@@ -184,6 +187,7 @@ export type ReconSubphase = {
   id: string
   label: string
   done: boolean
+  enabled?: boolean
 }
 
 export type PhaseState = {
@@ -496,13 +500,6 @@ export type LlmPoolEndpoint = {
   disabled: boolean
 }
 
-export type LlmModelPrice = {
-  model: string
-  input_per_million: number
-  output_per_million: number
-  cache_per_million: number
-}
-
 export type Settings = {
   llm_providers: Array<{
     id: string
@@ -532,6 +529,13 @@ export type Settings = {
   jar_analyzer_path?: string
   access_token_set: boolean
   llm_model_prices: LlmModelPrice[]
+}
+
+export type LlmModelPrice = {
+  model: string
+  input_per_million: number
+  output_per_million: number
+  cache_per_million: number
 }
 
 export type LlmEndpointUsage = {
@@ -1047,6 +1051,9 @@ export const api = {
       fast_enabled?: boolean
       bypass_enabled?: boolean
       unconstrained_enabled?: boolean
+      recon_source_ext_enabled?: boolean
+      recon_old_vuln_enabled?: boolean
+      recon_mark_enabled?: boolean
       llm_model?: string
       worker_hint?: string
       recon_hint?: string
@@ -1071,11 +1078,14 @@ export const api = {
         code_intel_enabled: Boolean(opts.code_intel_enabled),
         dynamic_verify_enabled: Boolean(opts.dynamic_verify_enabled),
         dynamic_verify_mode: opts.dynamic_verify_mode || (opts.dynamic_verify_enabled ? 'lab' : 'off'),
-        heuristic_enabled: opts.heuristic_enabled !== false,
+        heuristic_enabled: opts.heuristic_enabled === true,
         heuristic_lite: Boolean(opts.heuristic_lite),
         fast_enabled: Boolean(opts.fast_enabled),
         bypass_enabled: Boolean(opts.bypass_enabled),
-        unconstrained_enabled: Boolean(opts.unconstrained_enabled),
+        unconstrained_enabled: opts.unconstrained_enabled !== false,
+        recon_source_ext_enabled: opts.recon_source_ext_enabled === true,
+        recon_old_vuln_enabled: opts.recon_old_vuln_enabled === true,
+        recon_mark_enabled: opts.recon_mark_enabled === true,
         llm_model: (opts.llm_model || '').trim(),
         worker_hint: opts.worker_hint || '',
         recon_hint: opts.recon_hint || '',
@@ -1102,6 +1112,9 @@ export const api = {
       fast_enabled?: boolean
       bypass_enabled?: boolean
       unconstrained_enabled?: boolean
+      recon_source_ext_enabled?: boolean
+      recon_old_vuln_enabled?: boolean
+      recon_mark_enabled?: boolean
       llm_model?: string
       worker_hint?: string
       recon_hint?: string
@@ -1127,11 +1140,14 @@ export const api = {
       'dynamic_verify_mode',
       opts.dynamic_verify_mode || (opts.dynamic_verify_enabled ? 'lab' : 'off'),
     )
-    fd.append('heuristic_enabled', opts.heuristic_enabled === false ? 'false' : 'true')
+    fd.append('heuristic_enabled', opts.heuristic_enabled === true ? 'true' : 'false')
     fd.append('heuristic_lite', opts.heuristic_lite ? 'true' : 'false')
     fd.append('fast_enabled', opts.fast_enabled ? 'true' : 'false')
     fd.append('bypass_enabled', opts.bypass_enabled ? 'true' : 'false')
-    fd.append('unconstrained_enabled', opts.unconstrained_enabled ? 'true' : 'false')
+    fd.append('unconstrained_enabled', opts.unconstrained_enabled === false ? 'false' : 'true')
+    fd.append('recon_source_ext_enabled', opts.recon_source_ext_enabled === true ? 'true' : 'false')
+    fd.append('recon_old_vuln_enabled', opts.recon_old_vuln_enabled === true ? 'true' : 'false')
+    fd.append('recon_mark_enabled', opts.recon_mark_enabled === true ? 'true' : 'false')
     fd.append('llm_model', (opts.llm_model || '').trim())
     fd.append('worker_hint', opts.worker_hint || '')
     fd.append('recon_hint', opts.recon_hint || '')
@@ -1161,6 +1177,9 @@ export const api = {
       fast_enabled?: boolean
       bypass_enabled?: boolean
       unconstrained_enabled?: boolean
+      recon_source_ext_enabled?: boolean
+      recon_old_vuln_enabled?: boolean
+      recon_mark_enabled?: boolean
       llm_model?: string
       worker_hint?: string
       recon_hint?: string

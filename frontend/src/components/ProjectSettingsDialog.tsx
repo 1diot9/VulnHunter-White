@@ -3,7 +3,7 @@ import { api, formatApiError, type Project } from '../api'
 import { DynamicVerifyToggle, normalizeDynamicVerifyMode, type DynamicVerifyMode } from './DynamicVerifyToggle'
 import { manualLabHint, manualLabPlaceholder } from './ManualLabFields'
 import { dockerManualLabHint } from './dockerLabCopy'
-import { MiningPathSelect } from './MiningPathSelect'
+import { MiningPathSelect, ReconOptionSelect, applyReconToggle, type ReconOptionId } from './MiningPathSelect'
 import { ProjectModelSelect } from './ProjectModelSelect'
 import { MaxSpendField, formatMaxSpendInput, parseMaxSpendInput } from './MaxSpendField'
 import { TargetKindSelect } from './TargetKindSelect'
@@ -48,6 +48,9 @@ export function ProjectSettingsButton({
   const [verifier, setVerifier] = useState(Boolean(project.verifier_enabled))
   const [attackChain, setAttackChain] = useState(Boolean(project.attack_chain_enabled))
   const [codeIntel, setCodeIntel] = useState(Boolean(project.code_intel_enabled))
+  const [sourceExtEnabled, setSourceExtEnabled] = useState(project.recon_source_ext_enabled !== false)
+  const [oldVulnEnabled, setOldVulnEnabled] = useState(project.recon_old_vuln_enabled !== false)
+  const [markEnabled, setMarkEnabled] = useState(project.recon_mark_enabled !== false)
   const [heuristicEnabled, setHeuristicEnabled] = useState(project.heuristic_enabled !== false)
   const [heuristicLite, setHeuristicLite] = useState(project.heuristic_lite === true)
   const [fastEnabled, setFastEnabled] = useState(project.fast_enabled === true)
@@ -70,6 +73,9 @@ export function ProjectSettingsButton({
     setVerifier(Boolean(project.verifier_enabled))
     setAttackChain(Boolean(project.attack_chain_enabled))
     setCodeIntel(Boolean(project.code_intel_enabled))
+    setSourceExtEnabled(project.recon_source_ext_enabled !== false)
+    setOldVulnEnabled(project.recon_old_vuln_enabled !== false)
+    setMarkEnabled(project.recon_mark_enabled !== false)
     setHeuristicEnabled(project.heuristic_enabled !== false)
     setHeuristicLite(project.heuristic_lite === true)
     setFastEnabled(project.fast_enabled === true)
@@ -90,6 +96,9 @@ export function ProjectSettingsButton({
     project.verifier_enabled,
     project.attack_chain_enabled,
     project.code_intel_enabled,
+    project.recon_source_ext_enabled,
+    project.recon_old_vuln_enabled,
+    project.recon_mark_enabled,
     project.heuristic_enabled,
     project.heuristic_lite,
     project.fast_enabled,
@@ -136,6 +145,9 @@ export function ProjectSettingsButton({
         ...(canEditKind ? { target_kind: targetKind } : {}),
         ...(canEditPaths
           ? {
+              recon_source_ext_enabled: sourceExtEnabled,
+              recon_old_vuln_enabled: oldVulnEnabled,
+              recon_mark_enabled: markEnabled,
               heuristic_enabled: heuristicEnabled,
               heuristic_lite: heuristicLite,
               fast_enabled: fastEnabled,
@@ -195,12 +207,46 @@ export function ProjectSettingsButton({
             />
             <WorkerHintFields value={workerHint} onChange={setWorkerHint} disabled={saving} />
             {project.audit_mode === 'bounty' && <BountyFocusDialog value={bountyFocus} onChange={setBountyFocus} />}
+            <ReconOptionSelect
+              sourceExtEnabled={sourceExtEnabled}
+              oldVulnEnabled={oldVulnEnabled}
+              markEnabled={markEnabled}
+              disabled={project.status !== 'paused' && project.status !== 'completed'}
+              onChange={(id: ReconOptionId) => {
+                const applied = applyReconToggle(
+                  { sourceExtEnabled, oldVulnEnabled, markEnabled },
+                  {
+                    heuristicEnabled,
+                    heuristicLite,
+                    fastEnabled,
+                    bypassEnabled,
+                    unconstrainedEnabled,
+                  },
+                  id,
+                )
+                if (!applied) {
+                  setError(id === 'mark' ? t('flow.preview.markBlocks') : t('flow.preview.oldBlocks'))
+                  return
+                }
+                setError('')
+                setSourceExtEnabled(applied.recon.sourceExtEnabled)
+                setOldVulnEnabled(applied.recon.oldVulnEnabled)
+                setMarkEnabled(applied.recon.markEnabled)
+                setHeuristicEnabled(applied.mining.heuristicEnabled)
+                setHeuristicLite(applied.mining.heuristicLite)
+                setFastEnabled(applied.mining.fastEnabled)
+                setBypassEnabled(applied.mining.bypassEnabled)
+                setUnconstrainedEnabled(applied.mining.unconstrainedEnabled)
+              }}
+            />
             <MiningPathSelect
               heuristicEnabled={heuristicEnabled}
               heuristicLite={heuristicLite}
               fastEnabled={fastEnabled}
               bypassEnabled={bypassEnabled}
               unconstrainedEnabled={unconstrainedEnabled}
+              markEnabled={markEnabled}
+              oldVulnEnabled={oldVulnEnabled}
               disabled={project.status !== 'paused' && project.status !== 'completed'}
               onChange={({
                 heuristicEnabled: nextH,

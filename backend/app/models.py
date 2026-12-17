@@ -89,6 +89,11 @@ class Project(Base):
     phase: Mapped[str] = mapped_column(String(64), default="pending")
     # pending | recon | worker | reviewer | verifier | attack_chain | done
     recon_done: Mapped[bool] = mapped_column(Boolean, default=False)
+    # 侦察子阶段可选，默认开启（与旧项目全量侦察一致）
+    recon_source_ext_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    recon_old_vuln_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    # 文件定权（盖章）。关闭后不能开启发式挖掘
+    recon_mark_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     # 代码库（CodeGraph）按项目可选，默认关闭，避免每个项目都建索引占磁盘
     code_intel_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     # Code Intelligence（CodeGraph）：pending|building|ready|degraded|stale|skipped
@@ -570,6 +575,9 @@ def _ensure_columns() -> None:
             "code_intel_version": "VARCHAR(64)",
             "source_sync_error": "TEXT",
             "source_sync_notice": "TEXT",
+            "recon_source_ext_enabled": "BOOLEAN DEFAULT 1",
+            "recon_old_vuln_enabled": "BOOLEAN DEFAULT 1",
+            "recon_mark_enabled": "BOOLEAN DEFAULT 1",
         },
         "vulns": {
             "attack_surface": "VARCHAR(32)",

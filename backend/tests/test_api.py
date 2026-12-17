@@ -864,11 +864,21 @@ def test_create_zip_audit_mode_and_invalid(tmp_env, monkeypatch):
         )
         assert created.status_code == 200
         assert created.json()["audit_mode"] == "full"
+        assert created.json()["heuristic_enabled"] is False
+        assert created.json()["unconstrained_enabled"] is True
+        assert created.json()["recon_source_ext_enabled"] is False
+        assert created.json()["recon_old_vuln_enabled"] is False
+        assert created.json()["recon_mark_enabled"] is False
         assert created.json()["heuristic_lite"] is False
         lite = client.post(
             "/api/projects/upload",
             files={"file": ("src.zip", raw, "application/zip")},
-            data={"heuristic_lite": "true"},
+            data={
+                "heuristic_enabled": "true",
+                "heuristic_lite": "true",
+                "unconstrained_enabled": "false",
+                "recon_mark_enabled": "true",
+            },
         )
         assert lite.status_code == 200
         assert lite.json()["heuristic_lite"] is True

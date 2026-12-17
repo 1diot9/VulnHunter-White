@@ -37,8 +37,10 @@ from ..mining_paths import (
     HEURISTIC_LITE_WEIGHT,
     MINING_PATH_EDITABLE_STATUSES,
     MiningPathError,
+    assert_mining_recon_coupling,
     parse_heuristic_lite,
     parse_mining_paths,
+    parse_recon_options,
 )
 from ..code_intelligence.service import create_fields as code_intel_create_fields
 from ..target_kind import (
@@ -148,7 +150,7 @@ from ..services.pipeline import (
 )
 from ..services.verifier import enqueue_confirmed_frontend
 from ..services.shutdown import is_shutting_down, wait_or_shutdown
-from ..tools.phase_recon import recon_subphases_for_list
+from ..tools.phase_recon import align_recon_done, recon_subphases_for_list
 from ..tools.phase_worker import project_complete_gates
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
@@ -187,6 +189,9 @@ _PROJECT_LIST_LOAD = (
     Project.heuristic_stopped,
     Project.fast_stopped,
     Project.bypass_stopped,
+    Project.recon_source_ext_enabled,
+    Project.recon_old_vuln_enabled,
+    Project.recon_mark_enabled,
     Project.llm_model,
     Project.max_llm_spend_usd,
     Project.error,
@@ -418,6 +423,9 @@ def _project_out(
         heuristic_stopped=bool(getattr(p, "heuristic_stopped", False)),
         fast_stopped=bool(getattr(p, "fast_stopped", False)),
         bypass_stopped=bool(getattr(p, "bypass_stopped", False)),
+        recon_source_ext_enabled=bool(getattr(p, "recon_source_ext_enabled", True)),
+        recon_old_vuln_enabled=bool(getattr(p, "recon_old_vuln_enabled", True)),
+        recon_mark_enabled=bool(getattr(p, "recon_mark_enabled", True)),
         llm_model=normalize_project_llm_model(getattr(p, "llm_model", None)) or "",
         worker_hint=(getattr(p, "worker_hint", None) or "").strip(),
         bounty_focus=load_bounty_focus(getattr(p, "bounty_focus", None)),
@@ -449,7 +457,13 @@ def _project_out(
         tokens_output=summary["tokens_output"],
         tokens_cached=summary["tokens_cached"],
         tokens_total=summary["tokens_total"],
-        recon_subphases=recon_subphases_for_list(p.id, summary["files_unmarked"]),
+        recon_subphases=recon_subphases_for_list(
+            p.id,
+            summary["files_unmarked"],
+            source_ext=bool(getattr(p, "recon_source_ext_enabled", True)),
+            old_vulns=bool(getattr(p, "recon_old_vuln_enabled", True)),
+            mark=bool(getattr(p, "recon_mark_enabled", True)),
+        ),
         lab_setup_done=lab_done,
         lab_setup_retryable=is_lab_mode(verify_mode) and lab_failed,
         verifier_pending=int(summary.get("verifier_pending") or 0),
@@ -499,6 +513,9 @@ def _project_list_out(
         heuristic_stopped=bool(getattr(p, "heuristic_stopped", False)),
         fast_stopped=bool(getattr(p, "fast_stopped", False)),
         bypass_stopped=bool(getattr(p, "bypass_stopped", False)),
+        recon_source_ext_enabled=bool(getattr(p, "recon_source_ext_enabled", True)),
+        recon_old_vuln_enabled=bool(getattr(p, "recon_old_vuln_enabled", True)),
+        recon_mark_enabled=bool(getattr(p, "recon_mark_enabled", True)),
         llm_model=normalize_project_llm_model(getattr(p, "llm_model", None)) or "",
         max_llm_spend_usd=float(getattr(p, "max_llm_spend_usd", 0) or 0),
         llm_spend_usd=float(summary.get("llm_spend_usd") or 0),
@@ -528,7 +545,13 @@ def _project_list_out(
         tokens_cached=summary["tokens_cached"],
         tokens_total=summary["tokens_total"],
         project_paused=is_project_paused(p.id),
-        recon_subphases=recon_subphases_for_list(p.id, summary["files_unmarked"]),
+        recon_subphases=recon_subphases_for_list(
+            p.id,
+            summary["files_unmarked"],
+            source_ext=bool(getattr(p, "recon_source_ext_enabled", True)),
+            old_vulns=bool(getattr(p, "recon_old_vuln_enabled", True)),
+            mark=bool(getattr(p, "recon_mark_enabled", True)),
+        ),
         lab_setup_done=lab_done,
         lab_setup_retryable=is_lab_mode(verify_mode) and lab_failed,
         verifier_pending=int(summary.get("verifier_pending") or 0),
@@ -833,6 +856,17 @@ def create_project_github(body: ProjectCreate) -> ProjectOut:
             bypass_enabled=body.bypass_enabled,
             unconstrained_enabled=body.unconstrained_enabled,
         )
+        source_ext_on, old_vuln_on, mark_on = parse_recon_options(
+            recon_source_ext_enabled=body.recon_source_ext_enabled,
+            recon_old_vuln_enabled=body.recon_old_vuln_enabled,
+            recon_mark_enabled=body.recon_mark_enabled,
+        )
+        assert_mining_recon_coupling(
+            heuristic_enabled=heuristic_enabled,
+            bypass_enabled=bypass_enabled,
+            recon_mark_enabled=mark_on,
+            recon_old_vuln_enabled=old_vuln_on,
+        )
         heuristic_lite = parse_heuristic_lite(body.heuristic_lite)
         verify_mode_arg = body.dynamic_verify_mode
         if verify_mode_arg is None and is_component_target(target_kind):
@@ -877,6 +911,9 @@ def create_project_github(body: ProjectCreate) -> ProjectOut:
             fast_enabled=fast_enabled,
             bypass_enabled=bypass_enabled,
             unconstrained_enabled=unconstrained_enabled,
+            recon_source_ext_enabled=source_ext_on,
+            recon_old_vuln_enabled=old_vuln_on,
+            recon_mark_enabled=mark_on,
             llm_model=normalize_project_llm_model(body.llm_model),
             worker_hint=worker_hint or None,
             recon_hint=recon_hint or None,
@@ -923,11 +960,14 @@ async def create_project_zip(
     code_intel_enabled: bool = Form(False),
     dynamic_verify_enabled: bool = Form(False),
     dynamic_verify_mode: str = Form(""),
-    heuristic_enabled: str = Form("true"),
+    heuristic_enabled: str = Form("false"),
     heuristic_lite: str = Form("false"),
     fast_enabled: str = Form("false"),
     bypass_enabled: str = Form("false"),
-    unconstrained_enabled: str = Form("false"),
+    unconstrained_enabled: str = Form("true"),
+    recon_source_ext_enabled: str = Form("false"),
+    recon_old_vuln_enabled: str = Form("false"),
+    recon_mark_enabled: str = Form("false"),
     llm_model: str = Form(""),
     worker_hint: str = Form(""),
     recon_hint: str = Form(""),
@@ -947,6 +987,17 @@ async def create_project_zip(
             fast_enabled=fast_enabled,
             bypass_enabled=bypass_enabled,
             unconstrained_enabled=unconstrained_enabled,
+        )
+        source_ext_on, old_vuln_on, mark_on = parse_recon_options(
+            recon_source_ext_enabled=recon_source_ext_enabled,
+            recon_old_vuln_enabled=recon_old_vuln_enabled,
+            recon_mark_enabled=recon_mark_enabled,
+        )
+        assert_mining_recon_coupling(
+            heuristic_enabled=heuristic_on,
+            bypass_enabled=bypass_on,
+            recon_mark_enabled=mark_on,
+            recon_old_vuln_enabled=old_vuln_on,
         )
         lite_on = parse_heuristic_lite(heuristic_lite)
         verify_mode_arg = dynamic_verify_mode or None
@@ -996,6 +1047,9 @@ async def create_project_zip(
             fast_enabled=fast_on,
             bypass_enabled=bypass_on,
             unconstrained_enabled=unconstrained_on,
+            recon_source_ext_enabled=source_ext_on,
+            recon_old_vuln_enabled=old_vuln_on,
+            recon_mark_enabled=mark_on,
             llm_model=normalize_project_llm_model(llm_model),
             worker_hint=hint or None,
             recon_hint=recon or None,
@@ -1045,6 +1099,9 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
         and body.fast_enabled is None
         and body.bypass_enabled is None
         and body.unconstrained_enabled is None
+        and body.recon_source_ext_enabled is None
+        and body.recon_old_vuln_enabled is None
+        and body.recon_mark_enabled is None
         and body.llm_model is None
         and body.worker_hint is None
         and body.bounty_focus is None
@@ -1096,6 +1153,9 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
         old_fast = bool(getattr(p, "fast_enabled", False))
         old_bypass = bool(getattr(p, "bypass_enabled", False))
         old_unconstrained = bool(getattr(p, "unconstrained_enabled", False))
+        old_source_ext = bool(getattr(p, "recon_source_ext_enabled", True))
+        old_old_vuln = bool(getattr(p, "recon_old_vuln_enabled", True))
+        old_mark = bool(getattr(p, "recon_mark_enabled", True))
         old_llm_model = normalize_project_llm_model(getattr(p, "llm_model", None))
         old_worker_hint = (getattr(p, "worker_hint", None) or "").strip()
         old_recon_hint = (getattr(p, "recon_hint", None) or "").strip()
@@ -1104,15 +1164,19 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
             if p.status not in TARGET_KIND_EDITABLE_STATUSES:
                 raise HTTPException(400, "审计对象仅在项目暂停或完成后可更改")
             p.target_kind = kind
-        if (
+        mining_or_recon = (
             body.heuristic_enabled is not None
             or body.fast_enabled is not None
             or body.bypass_enabled is not None
             or body.unconstrained_enabled is not None
             or body.heuristic_lite is not None
-        ):
+            or body.recon_source_ext_enabled is not None
+            or body.recon_old_vuln_enabled is not None
+            or body.recon_mark_enabled is not None
+        )
+        if mining_or_recon:
             if p.status not in MINING_PATH_EDITABLE_STATUSES:
-                raise HTTPException(400, "挖掘路径仅在项目暂停或完成后可更改")
+                raise HTTPException(400, "侦察选项与挖掘路径仅在项目暂停或完成后可更改")
             try:
                 heuristic_on, fast_on, bypass_on, unconstrained_on = parse_mining_paths(
                     heuristic_enabled=old_heuristic if body.heuristic_enabled is None else body.heuristic_enabled,
@@ -1128,6 +1192,26 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
                     default_bypass=old_bypass,
                     default_unconstrained=old_unconstrained,
                 )
+                source_ext_on, old_vuln_on, mark_on = parse_recon_options(
+                    recon_source_ext_enabled=(
+                        old_source_ext
+                        if body.recon_source_ext_enabled is None
+                        else body.recon_source_ext_enabled
+                    ),
+                    recon_old_vuln_enabled=(
+                        old_old_vuln if body.recon_old_vuln_enabled is None else body.recon_old_vuln_enabled
+                    ),
+                    recon_mark_enabled=old_mark if body.recon_mark_enabled is None else body.recon_mark_enabled,
+                    default_source_ext=old_source_ext,
+                    default_old_vuln=old_old_vuln,
+                    default_mark=old_mark,
+                )
+                assert_mining_recon_coupling(
+                    heuristic_enabled=heuristic_on,
+                    bypass_enabled=bypass_on,
+                    recon_mark_enabled=mark_on,
+                    recon_old_vuln_enabled=old_vuln_on,
+                )
             except MiningPathError as exc:
                 raise HTTPException(400, str(exc)) from exc
             lite_on = parse_heuristic_lite(
@@ -1139,6 +1223,9 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
             p.fast_enabled = fast_on
             p.bypass_enabled = bypass_on
             p.unconstrained_enabled = unconstrained_on
+            p.recon_source_ext_enabled = source_ext_on
+            p.recon_old_vuln_enabled = old_vuln_on
+            p.recon_mark_enabled = mark_on
             if unconstrained_on and not old_unconstrained:
                 p.unconstrained_done = False
             paths_changed = (
@@ -1148,6 +1235,28 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
                 or unconstrained_on != old_unconstrained
                 or lite_on != old_lite
             )
+            recon_opts_changed = (
+                source_ext_on != old_source_ext
+                or old_vuln_on != old_old_vuln
+                or mark_on != old_mark
+            )
+            if recon_opts_changed:
+                align_recon_done(
+                    p,
+                    flags={
+                        "source_ext": source_ext_on,
+                        "old_vulns": old_vuln_on,
+                        "mark": mark_on,
+                    },
+                )
+                turned = []
+                if source_ext_on != old_source_ext:
+                    turned.append("扩展名" + ("开" if source_ext_on else "关"))
+                if old_vuln_on != old_old_vuln:
+                    turned.append("历史漏洞" + ("开" if old_vuln_on else "关"))
+                if mark_on != old_mark:
+                    turned.append("文件定权" + ("开" if mark_on else "关"))
+                live_log.system(project_id, "侦察选项已改：" + "、".join(turned))
         next_mode = mode if mode is not None else old_mode
         wants_custom_change = (
             mode == AUDIT_MODE_CUSTOM

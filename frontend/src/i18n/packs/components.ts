@@ -22,7 +22,24 @@ export const componentsPack = {
       '与侦察并列。勾选后由地图 Agent 点名 CodeGraph（src/）与/或 Jar Analyzer（业务 jar）再建图，供 Worker / Reviewer 查询。失败会降级，不阻塞审计。默认关闭以省磁盘；关闭会删除该项目索引。',
     'comp.create.title': '创建项目',
     'comp.create.body':
-      '导入 GitHub 仓库或源码 zip。可选择审计对象、赏金/全量/自定义模式、代码库阶段、挖掘路径与验证方式；项目模型、LLM 费用上限与阶段提示在高级选项中。',
+      '导入 GitHub 仓库或源码 zip。默认只跑代码地图和鉴权，挖掘只开无约束扫描。侦察里的琥珀色方框可以点开扩展名、历史漏洞和文件定权。右侧「查看引导」会说明怎么选。',
+    'guide.open': '查看引导',
+    'guide.title': '新建项目引导',
+    'guide.step': '{n} / {total}',
+    'guide.next': '下一步',
+    'guide.back': '上一步',
+    'guide.skip': '跳过',
+    'guide.done': '知道了',
+    'guide.reconTitle': '侦察里的四个方框',
+    'guide.reconBody':
+      '蓝色方框是代码地图和鉴权，默认开着，不能关。琥珀色方框默认关着，点一下才开启：扩展名、历史漏洞、文件定权。要开启发式挖掘，先点开文件定权；要开历史漏洞绕过，先点开历史漏洞。',
+    'guide.mineTitle': '挖掘路径',
+    'guide.mineBody':
+      '默认只开无约束扫描。实线是开，虚线是关，点节点切换。至少留一条。启发式和历史漏洞绕过会受上面两个侦察方框限制。',
+    'guide.submitTitle': '创建项目',
+    'guide.submitBody':
+      '左侧选审计对象、模式和验证方式。填 GitHub 地址，或上传 zip。之后随时点「查看引导」再看一遍。',
+    'comp.create.back': '返回项目列表',
     'comp.create.needCustom': '请先选择自定义审计模式（可在设置页创建）',
     'comp.create.needManual': '人工靶场须填写环境说明（地址/账号等）',
     'comp.create.zipTimeout': '源码 zip 上传超时，请检查体积后重试，或改用 GitHub 导入',
@@ -58,15 +75,25 @@ export const componentsPack = {
     'comp.mine.title': '挖掘路径',
     'comp.mine.heuristic': '启发式挖掘',
     'comp.mine.heuristicHint':
-      '历史漏洞收集完毕后按文件定权，Worker 从高权未审计文件沿 source→sink 挖洞。缺鉴权、IDOR、业务逻辑仍靠这条。',
+      '文件定权完成后按权重挖洞，Worker 从高权未审计文件沿 source→sink 挖洞。缺鉴权、IDOR、业务逻辑仍靠这条。须先开启文件定权。',
+    'comp.mine.heuristicNeedMark': '须先开启文件定权。启发式按定权后的文件从高权入口挖洞。',
     'comp.mine.lite': '轻量版',
     'comp.mine.liteHint': '只把权重 100 的文件作为入口；更低权重不阻塞完成。默认关闭，挖完全部定权文件。',
     'comp.mine.fastHint':
       'Recon 后 Semgrep 匹配 Sink，代码硬过滤后再由 Agent 冻结约 60 条，Fast Worker 按条从 Sink 回推。覆盖 SAST Sink，不替代启发式。',
     'comp.mine.bypassHint':
-      '历史漏洞收集完毕后，每轮注入一条历史漏洞文档，尝试绕过补丁、打出变体，或确认未修复洞仍可利用。',
+      '历史漏洞收集完毕后，每轮注入一条历史漏洞文档，尝试绕过补丁、打出变体，或确认未修复洞仍可利用。须先启用历史漏洞侦察。',
+    'comp.mine.bypassNeedOld': '须先启用历史漏洞侦察。绕过以收集到的历史漏洞文档为输入。',
     'comp.mine.unconstHint':
-      '历史漏洞收集完毕后启动。固定 1 个 Worker，只注入代码地图与鉴权文档，不派发定权文件。始终走赏金闸门；Reviewer 判定前台洞达成 RCE 效果后结束本路径。',
+      '侦察完成后启动。固定 1 个 Worker，只注入代码地图与鉴权文档，不派发定权文件。始终走赏金闸门；Reviewer 判定前台洞达成 RCE 效果后结束本路径。',
+    'comp.recon.title': '侦察选项',
+    'comp.recon.lead': '地图/鉴权始终执行。扩展名、历史漏洞、文件定权可关。关闭文件定权会关掉启发式挖掘；关闭历史漏洞侦察会关掉历史漏洞绕过。',
+    'comp.recon.ext': '扩展名',
+    'comp.recon.extHint': '把模板、ORM 映射等默认未入库的执行面文件补进索引。',
+    'comp.recon.old': '历史漏洞',
+    'comp.recon.oldHint': '收集本仓库历史漏洞文档。历史漏洞绕过只有这一步开启后才能启用。',
+    'comp.recon.mark': '文件定权',
+    'comp.recon.markHint': '给源码文件标权重。启发式挖掘只有这一步开启后才能启用。',
     'comp.filter.all': '全部项目',
     'comp.filter.fallback': '项目 {id}',
     'comp.filter.searchPh': '搜索项目名称或编号…',
@@ -99,7 +126,7 @@ export const componentsPack = {
     'comp.settings.btn': '项目配置',
     'comp.settings.title': '项目配置',
     'comp.settings.bodyHead':
-      '审计运行中也可修改模型、费用上限、Recon 提示、挖掘提示、验证方式与互联网验证。审计对象、代码库与挖掘路径仅在项目暂停或完成后可改',
+      '审计运行中也可修改模型、费用上限、Recon 提示、挖掘提示、验证方式与互联网验证。审计对象、代码库、侦察选项与挖掘路径仅在项目暂停或完成后可改',
     'comp.settings.bodyDocker': '；人工靶场说明仅靶场动态下生效',
     'comp.settings.bodyManual': '；人工靶场须填写环境说明',
     'comp.settings.bodyTail': '。模型与阶段提示对下一轮 Agent 生效。到达费用上限后会自动暂停，提高上限后再续跑。',
@@ -319,7 +346,24 @@ export const componentsPack = {
       'Beside Recon. When checked, the map Agent names CodeGraph (src/) and/or Jar Analyzer (business jars) before build; Worker / Reviewer query the graphs. Failures degrade and do not block the audit. Off by default to save disk; turning it off deletes this project’s index.',
     'comp.create.title': 'Create project',
     'comp.create.body':
-      'Import a GitHub repo or source zip. Choose audit target, bounty / full / custom mode, code intel, mining paths, and verification. Project model, LLM spend cap, and phase hints are under Advanced.',
+      'Import a GitHub repo or source zip. New projects run only the code map and auth, and only unconstrained mining. Amber boxes in Recon turn on extensions, historical vulns, and file weighting. Open the guide to see how to choose.',
+    'guide.open': 'Show guide',
+    'guide.title': 'New project guide',
+    'guide.step': '{n} / {total}',
+    'guide.next': 'Next',
+    'guide.back': 'Back',
+    'guide.skip': 'Skip',
+    'guide.done': 'Got it',
+    'guide.reconTitle': 'Four boxes in Recon',
+    'guide.reconBody':
+      'The blue box is the code map and auth. It stays on. The amber boxes start off and turn on when you click them: extensions, historical vulns, and file weighting. Heuristic mining needs file weighting. Bypass needs historical-vuln recon.',
+    'guide.mineTitle': 'Mining paths',
+    'guide.mineBody':
+      'Only unconstrained mining is on. Solid nodes are on, dashed nodes are off. Click a node to toggle it, and keep at least one path. Heuristic and bypass follow the recon boxes above.',
+    'guide.submitTitle': 'Create the project',
+    'guide.submitBody':
+      'Pick the audit target, mode, and verification on the left. Enter a GitHub URL or upload a zip. Use Show guide any time to replay this.',
+    'comp.create.back': 'Back to projects',
     'comp.create.needCustom': 'Choose a custom audit mode first (create one on Settings).',
     'comp.create.needManual': 'Manual lab requires environment notes (URL, accounts, etc.).',
     'comp.create.zipTimeout': 'Source zip upload timed out. Check size and retry, or import from GitHub.',
@@ -356,16 +400,26 @@ export const componentsPack = {
     'comp.mine.title': 'Mining paths',
     'comp.mine.heuristic': 'Heuristic mining',
     'comp.mine.heuristicHint':
-      'After historical vulns are collected, files are weighted and the Worker mines unaudited high-weight files source→sink. Missing auth, IDOR, and business logic still live here.',
+      'After file weighting, the Worker mines unaudited high-weight files source→sink. Missing auth, IDOR, and business logic still live here. Requires file weighting.',
+    'comp.mine.heuristicNeedMark': 'Turn on file weighting first. Heuristic mining walks weighted files from high-weight entries.',
     'comp.mine.lite': 'Lite',
     'comp.mine.liteHint':
       'Only weight-100 files are entries; lower weights do not block completion. Off by default; mines all weighted files.',
     'comp.mine.fastHint':
       'After Recon, Semgrep matches sinks, a hard filter then Agent freeze of about 60, and Fast Worker backtracks each sink. Covers SAST sinks; does not replace heuristic.',
     'comp.mine.bypassHint':
-      'After historical vulns are collected, each round injects one historical-vuln doc to bypass a patch, find a variant, or confirm an unfixed bug.',
+      'After historical vulns are collected, each round injects one doc to bypass a patch, find a variant, or confirm an unfixed bug. Requires historical-vuln recon.',
+    'comp.mine.bypassNeedOld': 'Turn on historical-vuln recon first. Bypass uses those collected documents.',
     'comp.mine.unconstHint':
-      'Starts after historical vulns. One Worker; injects only code map and auth; no weighted files. Always bounty gates; path ends when Reviewer marks a front-end RCE effect.',
+      'Starts after Recon. One Worker; injects only code map and auth; no weighted files. Always bounty gates; path ends when Reviewer marks a front-end RCE effect.',
+    'comp.recon.title': 'Recon options',
+    'comp.recon.lead': 'Map and auth always run. Extensions, historical vulns, and file weighting can be turned off. Turning off file weighting also turns off heuristic mining; turning off historical-vuln recon also turns off bypass.',
+    'comp.recon.ext': 'Extensions',
+    'comp.recon.extHint': 'Index execution-surface files skipped by default, such as templates and ORM maps.',
+    'comp.recon.old': 'Historical vulns',
+    'comp.recon.oldHint': 'Collect this repo’s historical vulnerability notes. Bypass can be enabled only while this is on.',
+    'comp.recon.mark': 'File weighting',
+    'comp.recon.markHint': 'Assign weights to source files. Heuristic mining can be enabled only while this is on.',
     'comp.filter.all': 'All projects',
     'comp.filter.fallback': 'Project {id}',
     'comp.filter.searchPh': 'Search name or ID…',
@@ -399,7 +453,7 @@ export const componentsPack = {
     'comp.settings.btn': 'Project settings',
     'comp.settings.title': 'Project settings',
     'comp.settings.bodyHead':
-      'You can change model, spend cap, Recon hint, mining hint, verification, and internet verify while the audit runs. Audit target, code intel, and mining paths only change when paused or completed',
+      'You can change model, spend cap, Recon hint, mining hint, verification, and internet verify while the audit runs. Audit target, code intel, recon options, and mining paths only change when paused or completed',
     'comp.settings.bodyDocker': '; manual-lab notes apply only in lab dynamic mode',
     'comp.settings.bodyManual': '; manual lab requires environment notes',
     'comp.settings.bodyTail':

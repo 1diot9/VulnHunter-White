@@ -444,11 +444,14 @@ class ProjectCreate(BaseModel):
     code_intel_enabled: bool = False
     dynamic_verify_enabled: bool = False
     dynamic_verify_mode: Literal["off", "lab", "harness"] | None = None
-    heuristic_enabled: bool = True
+    heuristic_enabled: bool = False
     heuristic_lite: bool = False
     fast_enabled: bool = False
     bypass_enabled: bool = False
-    unconstrained_enabled: bool = False
+    unconstrained_enabled: bool = True
+    recon_source_ext_enabled: bool = False
+    recon_old_vuln_enabled: bool = False
+    recon_mark_enabled: bool = False
     llm_model: str = Field(default="", max_length=256)
     worker_hint: str = Field(default="", max_length=WORKER_HINT_MAX)
     recon_hint: str = Field(default="", max_length=RECON_HINT_MAX)
@@ -472,6 +475,9 @@ class ProjectUpdate(BaseModel):
     fast_enabled: bool | None = None
     bypass_enabled: bool | None = None
     unconstrained_enabled: bool | None = None
+    recon_source_ext_enabled: bool | None = None
+    recon_old_vuln_enabled: bool | None = None
+    recon_mark_enabled: bool | None = None
     llm_model: str | None = Field(default=None, max_length=256)
     worker_hint: str | None = Field(default=None, max_length=WORKER_HINT_MAX)
     recon_hint: str | None = Field(default=None, max_length=RECON_HINT_MAX)
@@ -524,6 +530,9 @@ class ProjectOut(BaseModel):
     heuristic_stopped: bool = False
     fast_stopped: bool = False
     bypass_stopped: bool = False
+    recon_source_ext_enabled: bool = True
+    recon_old_vuln_enabled: bool = True
+    recon_mark_enabled: bool = True
     llm_model: str = ""
     worker_hint: str = ""
     recon_hint: str = ""
@@ -609,6 +618,9 @@ class ProjectListItemOut(BaseModel):
     heuristic_stopped: bool = False
     fast_stopped: bool = False
     bypass_stopped: bool = False
+    recon_source_ext_enabled: bool = True
+    recon_old_vuln_enabled: bool = True
+    recon_mark_enabled: bool = True
     llm_model: str = ""
     max_llm_spend_usd: float = 0
     llm_spend_usd: float = 0

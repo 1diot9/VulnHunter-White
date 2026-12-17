@@ -153,6 +153,37 @@ def parse_mining_paths(
     return heuristic, fast, bypass, unconstrained
 
 
+def parse_recon_options(
+    *,
+    recon_source_ext_enabled: Any = None,
+    recon_old_vuln_enabled: Any = None,
+    recon_mark_enabled: Any = None,
+    default_source_ext: bool = True,
+    default_old_vuln: bool = True,
+    default_mark: bool = True,
+) -> tuple[bool, bool, bool]:
+    """Optional recon sub-phases: source extensions, historical vulns, file weighting."""
+    return (
+        normalize_flag(recon_source_ext_enabled, default=default_source_ext),
+        normalize_flag(recon_old_vuln_enabled, default=default_old_vuln),
+        normalize_flag(recon_mark_enabled, default=default_mark),
+    )
+
+
+def assert_mining_recon_coupling(
+    *,
+    heuristic_enabled: bool,
+    bypass_enabled: bool,
+    recon_mark_enabled: bool,
+    recon_old_vuln_enabled: bool,
+) -> None:
+    """Heuristic mining needs file weighting; bypass needs historical-vuln recon."""
+    if heuristic_enabled and not recon_mark_enabled:
+        raise MiningPathError("启发式挖掘只有在开启文件定权时才能启用")
+    if bypass_enabled and not recon_old_vuln_enabled:
+        raise MiningPathError("历史漏洞绕过只有在启用历史漏洞侦察时才能启用")
+
+
 def parse_heuristic_lite(raw: Any = None, *, default: bool = False) -> bool:
     return normalize_flag(raw, default=default)
 

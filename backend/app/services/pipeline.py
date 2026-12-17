@@ -140,6 +140,7 @@ from ..tools.phase_recon import (
     recon_map_refresh_ready,
     recon_old_vuln_llm_ready,
     recon_old_vulns_ready,
+    recon_option_flags,
     recon_source_ext_ready,
 )
 from ..tools.phase_worker import (
@@ -1070,6 +1071,8 @@ def request_recon_subphase_rerun(project_id: int, subphase: str) -> dict[str, An
             raise ValueError("项目不存在")
         if proj.status in ("cancelled", "ingesting", "error"):
             raise ValueError("当前项目状态不可重跑侦察子阶段")
+        if sub == "old_vulns" and not bool(getattr(proj, "recon_old_vuln_enabled", True)):
+            raise ValueError("未启用历史漏洞侦察，不能重跑")
 
     label = RECON_RERUN_LABELS[sub]
     if sub == "map":
@@ -3693,6 +3696,8 @@ def _ensure_recon_marking(project_id: int) -> None:
         proj = db.get(Project, project_id)
         if not proj or proj.status in ("completed", "cancelled", "error"):
             return
+        if not bool(getattr(proj, "recon_mark_enabled", True)):
+            return
         recon_done = bool(proj.recon_done)
     if _phase_is_paused(project_id, "recon"):
         return
@@ -4442,45 +4447,51 @@ def _wait_business_jar_ingest_gate(project_id: int, cancel: threading.Event) -> 
 
 
 def _run_recon(project_id: int) -> None:
-    """Run recon sub-phases strictly in series: map/auth → source-ext → old vulns → mark."""
+    """Run recon sub-phases strictly in series: map/auth → source-ext → old vulns → mark.
+
+    扩展名、历史漏洞、文件定权可按项目关闭；关闭的阶段不跑、也不挡 recon_done。
+    """
     cancel = _cancel_event(project_id)
+    flags = recon_option_flags(project_id)
     try:
         # Step 1: Code-based pre-filtering with broader extension coverage
-        prefilt = prefilter_extensions(project_id)
-        active_exts = prefilt.get("active_exts", [])
-        noisy_exts = prefilt.get("noisy_exts", [])
-        skipped_count = prefilt.get("skipped_count", 0)
+        if flags["source_ext"]:
+            prefilt = prefilter_extensions(project_id)
+            active_exts = prefilt.get("active_exts", [])
+            noisy_exts = prefilt.get("noisy_exts", [])
+            skipped_count = prefilt.get("skipped_count", 0)
 
-        if prefilt.get("counts"):
-            counts_msg = ", ".join(
-                f"{ext}: {cnt}" for ext, cnt in sorted(prefilt["counts"].items(), key=lambda x: -x[1])[:10]
-            )
-            if len(prefilt["counts"]) > 10:
-                counts_msg += "..."
-            live_log.system(
-                project_id,
-                f"扩展名预筛选：有效 {len(active_exts)} 种，噪音 {len(noisy_exts)} 种，跳过 {skipped_count} 个文件",
-                phase="recon-source-ext",
-            )
-        if prefilt.get("noisy_exts"):
-            live_log.system(
-                project_id,
-                f"噪音扩展名（Agent 可恢复）：{', '.join(noisy_exts)}",
-                phase="recon-source-ext",
-            )
-
-        # Build initial file index with pre-filtered extensions
-        if active_exts:
-            from ..services.ingest import SOURCE_EXTS
-
-            final_exts = list(SOURCE_EXTS) + active_exts
-            initial_count = build_file_index_with_exts(project_id, final_exts)
-            if initial_count > 0:
+            if prefilt.get("counts"):
+                counts_msg = ", ".join(
+                    f"{ext}: {cnt}" for ext, cnt in sorted(prefilt["counts"].items(), key=lambda x: -x[1])[:10]
+                )
+                if len(prefilt["counts"]) > 10:
+                    counts_msg += "..."
                 live_log.system(
                     project_id,
-                    f"预筛选入库 {initial_count} 个文件",
+                    f"扩展名预筛选：有效 {len(active_exts)} 种，噪音 {len(noisy_exts)} 种，跳过 {skipped_count} 个文件",
                     phase="recon-source-ext",
                 )
+            if prefilt.get("noisy_exts"):
+                live_log.system(
+                    project_id,
+                    f"噪音扩展名（Agent 可恢复）：{', '.join(noisy_exts)}",
+                    phase="recon-source-ext",
+                )
+
+            if active_exts:
+                from ..services.ingest import SOURCE_EXTS
+
+                final_exts = list(SOURCE_EXTS) + active_exts
+                initial_count = build_file_index_with_exts(project_id, final_exts)
+                if initial_count > 0:
+                    live_log.system(
+                        project_id,
+                        f"预筛选入库 {initial_count} 个文件",
+                        phase="recon-source-ext",
+                    )
+        else:
+            live_log.system(project_id, "未启用扩展名侦察，跳过扩展名预筛选", phase="recon")
 
         if _maybe_mark_recon_done(project_id):
             return
@@ -4490,18 +4501,24 @@ def _run_recon(project_id: int) -> None:
             return
         if cancel.is_set():
             return
-        if recon_source_ext_ready(project_id):
-            _finish_resumable_phase(project_id, "recon-source-ext")
-        elif not _run_recon_source_ext(project_id, cancel):
-            return
-        if cancel.is_set():
-            return
-        if recon_old_vulns_ready(project_id):
-            _finish_resumable_phase(project_id, "recon-old-vuln")
-            _finish_resumable_phase(project_id, "recon-old-vuln-ghsa")
-        elif not _run_recon_old_vulns(project_id, cancel):
-            return
-        if cancel.is_set():
+        if flags["source_ext"]:
+            if recon_source_ext_ready(project_id):
+                _finish_resumable_phase(project_id, "recon-source-ext")
+            elif not _run_recon_source_ext(project_id, cancel):
+                return
+            if cancel.is_set():
+                return
+        if flags["old_vulns"]:
+            if recon_old_vulns_ready(project_id):
+                _finish_resumable_phase(project_id, "recon-old-vuln")
+                _finish_resumable_phase(project_id, "recon-old-vuln-ghsa")
+            elif not _run_recon_old_vulns(project_id, cancel):
+                return
+            if cancel.is_set():
+                return
+        if not flags["mark"]:
+            if _maybe_mark_recon_done(project_id):
+                live_log.system(project_id, "Recon 完成")
             return
         if _maybe_mark_recon_done(project_id):
             live_log.system(project_id, "Recon 完成")

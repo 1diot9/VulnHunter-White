@@ -160,6 +160,34 @@ def test_recon_gates_requires_docs_and_weights(tmp_env, project, monkeypatch):
         assert p.recon_done is True
 
 
+def test_disabled_mark_does_not_block_recon_gates(tmp_env, project):
+    from app.tools.phase_recon import recon_gates_met, recon_gates_status
+
+    build_file_index(project)
+    docs = docs_dir(project)
+    (docs / "code-map.md").write_text("# map\n", encoding="utf-8")
+    (docs / "auth.md").write_text("# auth\n", encoding="utf-8")
+    models = tmp_env["models"]
+    Session = tmp_env["Session"]
+    with Session() as db:
+        proj = db.get(models.Project, project)
+        assert proj is not None
+        unmarked = (
+            db.query(models.FileWeight)
+            .filter(models.FileWeight.project_id == project, models.FileWeight.weight.is_(None))
+            .count()
+        )
+        assert unmarked > 0
+        proj.recon_source_ext_enabled = False
+        proj.recon_old_vuln_enabled = False
+        proj.recon_mark_enabled = False
+        db.commit()
+    status = recon_gates_status(project)
+    assert status["ok"] is True
+    assert recon_gates_met(project) is True
+    assert [row["id"] for row in status["subphases"]] == ["map"]
+
+
 def test_submit_vuln_requires_fields(tmp_env, project):
     out = registry.dispatch(_ctx(project, "worker"), "SubmitVuln", {"title": "x"})
     assert out["ok"] is False

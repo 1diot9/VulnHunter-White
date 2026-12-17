@@ -121,17 +121,48 @@ def recon_source_ext_ready(project_id: int) -> bool:
     return _truthy_meta(meta.get("complete"))
 
 
-def _recon_subphase_rows(*, map_done: bool, ext_done: bool, old_done: bool, mark_done: bool) -> list[dict[str, Any]]:
-    return [
-        {"id": "map", "label": "代码地图/鉴权", "done": map_done},
-        {"id": "source_ext", "label": "扩展名", "done": ext_done},
-        {"id": "old_vulns", "label": "历史漏洞", "done": old_done},
-        {"id": "mark", "label": "文件盖章", "done": mark_done},
+def recon_option_flags(project_id: int | None = None, proj: Any | None = None) -> dict[str, bool]:
+    """Enabled recon sub-phases. Missing project keeps the historical all-on default."""
+    if proj is None and project_id is not None:
+        with SessionLocal() as db:
+            proj = db.get(Project, project_id)
+    if proj is None:
+        return {"source_ext": True, "old_vulns": True, "mark": True}
+    return {
+        "source_ext": bool(getattr(proj, "recon_source_ext_enabled", True)),
+        "old_vulns": bool(getattr(proj, "recon_old_vuln_enabled", True)),
+        "mark": bool(getattr(proj, "recon_mark_enabled", True)),
+    }
+
+
+def _recon_subphase_rows(
+    *,
+    map_done: bool,
+    ext_done: bool,
+    old_done: bool,
+    mark_done: bool,
+    ext_on: bool = True,
+    old_on: bool = True,
+    mark_on: bool = True,
+) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = [
+        {"id": "map", "label": "代码地图/鉴权", "done": map_done, "enabled": True},
     ]
+    if ext_on:
+        rows.append({"id": "source_ext", "label": "扩展名", "done": ext_done, "enabled": True})
+    if old_on:
+        rows.append({"id": "old_vulns", "label": "历史漏洞", "done": old_done, "enabled": True})
+    if mark_on:
+        rows.append({"id": "mark", "label": "文件定权", "done": mark_done, "enabled": True})
+    return rows
 
 
-def recon_gates_status(project_id: int) -> dict[str, Any]:
-    """Check recon completion gates. Does not mutate DB."""
+def recon_gates_status(project_id: int, flags: dict[str, bool] | None = None) -> dict[str, Any]:
+    """Check recon completion gates. Does not mutate DB.
+
+    Disabled sub-phases (扩展名 / 历史漏洞 / 文件定权) are not required.
+    ``flags`` overrides the project row so an uncommitted settings change can be checked.
+    """
     docs = docs_dir(project_id)
     map_missing = [
         name
@@ -141,14 +172,18 @@ def recon_gates_status(project_id: int) -> dict[str, Any]:
         )
         if not _doc_nonempty(path)
     ]
+    opts = flags or recon_option_flags(project_id)
+    ext_on = bool(opts.get("source_ext", True))
+    old_on = bool(opts.get("old_vulns", True))
+    mark_on = bool(opts.get("mark", True))
     map_docs_ok = not map_missing
     map_done = recon_map_ready(project_id)
     old_index = _old_vuln_index_path(project_id)
     old_index_ready = _doc_nonempty(old_index)
-    old_done = recon_old_vulns_ready(project_id)
-    old_missing = [] if old_index_ready else ["old-vulns/index.md"]
-    ext_done = recon_source_ext_ready(project_id)
-    ext_missing = [] if _doc_nonempty(_source_exts_path(project_id)) else ["source-exts.md"]
+    old_done = (not old_on) or recon_old_vulns_ready(project_id)
+    old_missing = [] if (not old_on or old_index_ready) else ["old-vulns/index.md"]
+    ext_done = (not ext_on) or recon_source_ext_ready(project_id)
+    ext_missing = [] if (not ext_on or _doc_nonempty(_source_exts_path(project_id))) else ["source-exts.md"]
     missing = map_missing + ext_missing + old_missing
     with SessionLocal() as db:
         unmarked = (
@@ -168,7 +203,7 @@ def recon_gates_status(project_id: int) -> dict[str, Any]:
         coverage_pending = business_jar_coverage_pending(project_id)
     except Exception:  # noqa: BLE001
         coverage_pending = False
-    mark_done = unmarked == 0 and not coverage_pending
+    mark_done = (not mark_on) or (unmarked == 0 and not coverage_pending)
     errors: list[str] = []
     if map_missing:
         errors.append(f"缺少代码地图/鉴权文档: {', '.join(map_missing)}")
@@ -192,16 +227,16 @@ def recon_gates_status(project_id: int) -> dict[str, Any]:
                 "已开启代码库但尚未点名后端；请 MarkCodeIntel(codegraph=... , jar_analyzer=...) "
                 "至少选一个（有源码选 codegraph，有业务 jar 可选 jar_analyzer，或两者）"
             )
-    if ext_missing:
+    if ext_on and ext_missing:
         errors.append("尚未检查额外源码扩展名；请用 AddSourceExt 追加模板/映射，或 AddSourceExt(none=true)")
-    elif not ext_done:
+    elif ext_on and not ext_done:
         errors.append(
             "额外源码扩展名尚未确认结束；AddSourceExt 只入库、不会结束本会话，"
             "确认完毕后 AddSourceExt(done=true)"
         )
-    if old_missing:
+    if old_on and old_missing:
         errors.append("缺少历史漏洞索引 old-vulns/index.md；请用 WriteOldVuln 逐条落盘，不要用 Write 攒到最后")
-    elif not old_done:
+    elif old_on and not old_done:
         if recon_old_vuln_llm_ready(project_id):
             errors.append(
                 "历史漏洞 WebSearch 补漏尚未结束；按产品短名检索公开 CVE/公告后逐条 WriteOldVuln，"
@@ -212,15 +247,18 @@ def recon_gates_status(project_id: int) -> dict[str, Any]:
                 "历史漏洞爬虫落盘尚未结束；只根据 workspace/ghsa_new.json 逐条 WriteOldVuln，"
                 "不要调用 WebSearch。落盘不会结束本会话，本轮结束后再 WriteOldVuln(done=true)"
             )
-    if unmarked > 0:
+    if mark_on and unmarked > 0:
         errors.append(f"仍有 {unmarked}/{total} 个文件未标记权重（可用 MarkWeight/MarkSkip）")
-    if coverage_pending:
+    if mark_on and coverage_pending:
         errors.append("已点名业务 jar 仍在反编译或尚未入库定权；盖章可继续处理已有文件")
     subphases = _recon_subphase_rows(
         map_done=map_done,
         ext_done=ext_done,
         old_done=old_done,
         mark_done=mark_done,
+        ext_on=ext_on,
+        old_on=old_on,
+        mark_on=mark_on,
     )
     return {
         "ok": not errors,
@@ -234,26 +272,54 @@ def recon_gates_status(project_id: int) -> dict[str, Any]:
     }
 
 
-def recon_gates_met(project_id: int) -> bool:
-    return bool(recon_gates_status(project_id).get("ok"))
+def recon_gates_met(project_id: int, flags: dict[str, bool] | None = None) -> bool:
+    return bool(recon_gates_status(project_id, flags=flags).get("ok"))
+
+
+def align_recon_done(project: Project, *, flags: dict[str, bool] | None = None) -> None:
+    """Match recon_done to the enabled sub-phases. Caller commits. Does not change status."""
+    opts = flags or recon_option_flags(proj=project)
+    if recon_gates_met(project.id, flags=opts):
+        project.recon_done = True
+        if project.phase == "recon":
+            project.phase = "worker"
+        return
+    project.recon_done = False
+    if project.phase not in ("pending", "recon"):
+        project.phase = "recon"
 
 
 def recon_docs_ready(project_id: int) -> bool:
-    return recon_map_ready(project_id) and recon_old_vulns_ready(project_id)
+    if not recon_map_ready(project_id):
+        return False
+    if recon_option_flags(project_id)["old_vulns"] and not recon_old_vulns_ready(project_id):
+        return False
+    return True
 
 
 def recon_subphases(project_id: int, unmarked: int | None = None) -> list[dict[str, Any]]:
+    flags = recon_option_flags(project_id)
     if unmarked is None:
-        return list(recon_gates_status(project_id).get("subphases") or [])
+        return list(recon_gates_status(project_id, flags=flags).get("subphases") or [])
     return _recon_subphase_rows(
         map_done=recon_map_ready(project_id, scan=False),
-        ext_done=recon_source_ext_ready(project_id),
-        old_done=recon_old_vulns_ready(project_id),
-        mark_done=unmarked == 0,
+        ext_done=recon_source_ext_ready(project_id) if flags["source_ext"] else True,
+        old_done=recon_old_vulns_ready(project_id) if flags["old_vulns"] else True,
+        mark_done=(unmarked == 0) if flags["mark"] else True,
+        ext_on=flags["source_ext"],
+        old_on=flags["old_vulns"],
+        mark_on=flags["mark"],
     )
 
 
-def recon_subphases_for_list(project_id: int, unmarked: int) -> list[dict[str, Any]]:
+def recon_subphases_for_list(
+    project_id: int,
+    unmarked: int,
+    *,
+    source_ext: bool = True,
+    old_vulns: bool = True,
+    mark: bool = True,
+) -> list[dict[str, Any]]:
     """List-card gates: nonempty docs only — no frontmatter parse, no src walk."""
     docs = docs_dir(project_id)
     from ..services.decompile_java import business_jar_map_ready
@@ -265,9 +331,12 @@ def recon_subphases_for_list(project_id: int, unmarked: int) -> list[dict[str, A
     )
     return _recon_subphase_rows(
         map_done=map_done,
-        ext_done=_doc_nonempty(_source_exts_path(project_id)),
-        old_done=_doc_nonempty(_old_vuln_index_path(project_id)),
-        mark_done=unmarked == 0,
+        ext_done=_doc_nonempty(_source_exts_path(project_id)) if source_ext else True,
+        old_done=_doc_nonempty(_old_vuln_index_path(project_id)) if old_vulns else True,
+        mark_done=(unmarked == 0) if mark else True,
+        ext_on=source_ext,
+        old_on=old_vulns,
+        mark_on=mark,
     )
 
 

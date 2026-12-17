@@ -176,7 +176,7 @@ export const pagesPack = {
     'detail.sub.map': '地图/鉴权',
     'detail.sub.ext': '扩展名',
     'detail.sub.oldVuln': '历史漏洞',
-    'detail.sub.mark': '盖章',
+    'detail.sub.mark': '文件定权',
     'detail.sub.fix': '修复',
     'detail.ciOff': '未开启代码库，不建调用图。可在项目暂停或完成后于项目配置中开启。',
     'detail.ciBusy': '处理中…',
@@ -379,7 +379,7 @@ export const pagesPack = {
     'detail.sub.map': 'Map / auth',
     'detail.sub.ext': 'Extensions',
     'detail.sub.oldVuln': 'Historical vulns',
-    'detail.sub.mark': 'Stamp',
+    'detail.sub.mark': 'File weighting',
     'detail.sub.fix': 'Fix',
     'detail.ciOff':
       'Code intelligence is off, so no call graph is built. Enable it in project settings when paused or completed.',
