@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Loader2Icon, PlusIcon, RefreshCwIcon, StarIcon, Trash2Icon } from 'lucide-react'
 import { api, clampDiscoverLimit, discoverSearchTimeoutSec, formatApiError, isTimeoutError, type GithubCandidate } from '../api'
-import { CreateProjectDialog } from '../components/CreateProjectDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { formatDateTime, formatTargetKind, type TargetKind } from '@/lib/utils'
+import { formatDateTime, formatTargetKind } from '@/lib/utils'
 import { useI18n } from '@/i18n'
 import {
   getDiscoverSearchJob,
@@ -130,6 +129,7 @@ function CandidateCard({
 
 export default function DiscoverPage() {
   const { t } = useI18n()
+  const navigate = useNavigate()
   const cached = readJsonCache<{ items: GithubCandidate[]; total: number }>(DISCOVER_CACHE_KEY)
   const cachedPrompt = readJsonCache<string>(DISCOVER_PROMPT_KEY)
   const cachedStatus = readDiscoverStatus()
@@ -145,9 +145,6 @@ export default function DiscoverPage() {
   const [error, setError] = useState(cachedStatus.error)
   const [warning, setWarning] = useState(cachedStatus.warning)
   const [lastAdded, setLastAdded] = useState<number | null>(cachedStatus.lastAdded)
-  const [createOpen, setCreateOpen] = useState(false)
-  const [prefillUrl, setPrefillUrl] = useState('')
-  const [prefillKind, setPrefillKind] = useState<TargetKind | undefined>(undefined)
   const timeoutSec = discoverSearchTimeoutSec(limit)
 
   const { pending, created } = useMemo(() => {
@@ -265,10 +262,10 @@ export default function DiscoverPage() {
   }
 
   function openCreate(c: GithubCandidate) {
-    const kind = (c.target_kind || 'web') as TargetKind
-    setPrefillUrl(c.html_url || `https://github.com/${c.full_name}`)
-    setPrefillKind(kind)
-    setCreateOpen(true)
+    const kind = c.target_kind === 'library' || c.target_kind === 'mixed' || c.target_kind === 'web' ? c.target_kind : 'web'
+    const url = c.html_url || `https://github.com/${c.full_name}`
+    const q = new URLSearchParams({ url, kind })
+    navigate(`/projects/new?${q.toString()}`)
   }
 
   async function onDismiss(c: GithubCandidate) {
@@ -396,16 +393,6 @@ export default function DiscoverPage() {
             : null}
         </p>
       ) : null}
-
-      <CreateProjectDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        initialUrl={prefillUrl}
-        initialTargetKind={prefillKind}
-        onCreated={async () => {
-          await load(false)
-        }}
-      />
 
       {loading ? (
         <div className="flex min-h-[30vh] items-center justify-center text-sm text-muted-foreground">

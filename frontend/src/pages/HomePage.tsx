@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent } from 'react
 import { Link, useNavigate } from 'react-router-dom'
 import { AlertTriangleIcon, ChevronLeftIcon, ChevronRightIcon, CloudDownloadIcon, Loader2Icon, PlusIcon, SearchIcon, XIcon } from 'lucide-react'
 import { api, formatProjectsListError, type Project, type ProjectRunStatusCounts } from '../api'
-import { CreateProjectDialog } from '../components/CreateProjectDialog'
 import { DeleteProjectButton } from '../components/DeleteProjectButton'
 import { GithubLink } from '../components/GithubLink'
 import { ProjectRunButtons } from '../components/ProjectRunButtons'
@@ -41,13 +40,14 @@ function isInteractiveCardTarget(target: EventTarget | null) {
   return target instanceof Element && Boolean(target.closest('a, button, input, textarea, select, [role="menuitem"]'))
 }
 
-function CreateProjectButton({ onClick }: { onClick: () => void }) {
+function CreateProjectButton() {
   const { t } = useI18n()
+  const navigate = useNavigate()
   return (
     <Button
       size="lg"
       className="h-11 shrink-0 gap-2 px-5 text-base font-semibold shadow-lg shadow-primary/25 ring-2 ring-primary/40"
-      onClick={onClick}
+      onClick={() => navigate('/projects/new')}
     >
       <PlusIcon className="size-5" />
       {t('home.create')}
@@ -75,7 +75,6 @@ export default function HomePage() {
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState<RunStatusFilter>('all')
-  const [createOpen, setCreateOpen] = useState(false)
   const etagRef = useRef('')
   const etagQueryRef = useRef('')
   const loadGenRef = useRef(0)
@@ -215,18 +214,9 @@ export default function HomePage() {
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <LlmThreadUsageBar />
-          <CreateProjectButton onClick={() => setCreateOpen(true)} />
+          <CreateProjectButton />
         </div>
       </div>
-
-      <CreateProjectDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onCreated={() => {
-          setPage(0)
-          fetchProjects(true)
-        }}
-      />
 
       <div className="space-y-3">
         <div className="relative">
@@ -442,7 +432,7 @@ export default function HomePage() {
               ) : (
                 <>
                   <p>{t('home.empty')}</p>
-                  <CreateProjectButton onClick={() => setCreateOpen(true)} />
+                  <CreateProjectButton />
                 </>
               )}
             </CardContent>

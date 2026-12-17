@@ -1,19 +1,71 @@
-import type { ReactNode } from 'react'
+import { useEffect, type CSSProperties, type ReactNode } from 'react'
+import type { ReconOptionId } from './MiningPathSelect'
 import { Badge } from '@/components/ui/badge'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
-import { cn, formatAuditMode, formatMiningPaths } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 import { useI18n } from '@/i18n'
 import type { MessageVars } from '@/i18n/t'
 
 type Translate = (key: string, vars?: MessageVars) => string
 
-function reconSteps(t: Translate) {
+function reconSteps(
+  t: Translate,
+  opts: { sourceExtEnabled: boolean; oldVulnEnabled: boolean; markEnabled: boolean },
+) {
   return [
-    { id: 'map', label: t('flow.preview.map'), hint: t('flow.branch.map') },
-    { id: 'source_ext', label: t('flow.preview.ext'), hint: t('flow.branch.sourceExt') },
-    { id: 'old_vulns', label: t('flow.preview.oldVulns'), hint: t('flow.branch.oldVulns') },
-    { id: 'mark', label: t('flow.preview.mark'), hint: t('flow.branch.mark') },
+    {
+      id: 'map',
+      label: t('flow.preview.mapTitle'),
+      sub: t('flow.preview.mapAuth'),
+      hint: t('flow.branch.map'),
+      locked: true,
+      on: true,
+    },
+    {
+      id: 'source_ext',
+      label: t('flow.preview.ext'),
+      hint: t('flow.branch.sourceExt'),
+      toggleId: 'source_ext' as const,
+      on: opts.sourceExtEnabled,
+    },
+    {
+      id: 'old_vulns',
+      label: t('flow.preview.oldVulns'),
+      hint: t('flow.branch.oldVulns'),
+      toggleId: 'old_vulns' as const,
+      on: opts.oldVulnEnabled,
+    },
+    {
+      id: 'mark',
+      label: t('flow.preview.mark'),
+      hint: t('flow.branch.mark'),
+      toggleId: 'mark' as const,
+      on: opts.markEnabled,
+    },
   ]
+}
+
+export type FlowToggleId =
+  | 'code_intel'
+  | 'heuristic'
+  | 'fast'
+  | 'bypass'
+  | 'unconstrained'
+  | 'verifier'
+  | 'attack_chain'
+
+const TOGGLE_IDS = new Set<string>([
+  'code_intel',
+  'heuristic',
+  'fast',
+  'bypass',
+  'unconstrained',
+  'verifier',
+  'attack_chain',
+])
+
+function isToggleId(id: string): id is FlowToggleId {
+  return TOGGLE_IDS.has(id)
 }
 
 type PreviewProps = {
@@ -31,7 +83,24 @@ type PreviewProps = {
   fastEnabled?: boolean
   bypassEnabled?: boolean
   unconstrainedEnabled?: boolean
+  sourceExtEnabled?: boolean
+  oldVulnEnabled?: boolean
+  markEnabled?: boolean
+  /** Show every optional stage and toggle it by clicking the node. */
+  interactive?: boolean
+  onToggle?: (id: FlowToggleId) => void
+  onReconToggle?: (id: ReconOptionId) => void
+  onHeuristicLiteToggle?: () => void
+  notice?: string
+  /** Box to blink when a toggle is blocked by a missing recon step or the last path. */
+  attention?: { id: string; n: number } | null
   className?: string
+}
+
+function attentionStyle(active: boolean, n: number): CSSProperties | undefined {
+  if (!active) return undefined
+  // Alternate a tiny delay so a second click on the same box restarts the blink.
+  return { animationDelay: n % 2 === 0 ? '0.01s' : '0s' }
 }
 
 type FlowNode = {
@@ -39,9 +108,19 @@ type FlowNode = {
   title: string
   tag?: string
   skipped?: boolean
+  toggleable?: boolean
   body: string
   hint: string
-  chips: { id: string; label: string; hint: string }[]
+  chipLayout?: 'badges' | 'recon'
+  chips: {
+    id: string
+    label: string
+    hint: string
+    sub?: string
+    locked?: boolean
+    toggleId?: ReconOptionId
+    on?: boolean
+  }[]
 }
 
 function buildNodes(t: Translate, {
@@ -53,11 +132,15 @@ function buildNodes(t: Translate, {
   verifierEnabled,
   attackChainEnabled = false,
   codeIntelEnabled = false,
-  heuristicEnabled = true,
+  heuristicEnabled = false,
   heuristicLite = false,
   fastEnabled = false,
   bypassEnabled = false,
-  unconstrainedEnabled = false,
+  unconstrainedEnabled = true,
+  sourceExtEnabled = false,
+  oldVulnEnabled = false,
+  markEnabled = false,
+  interactive = false,
 }: PreviewProps): FlowNode[] {
   const bounty = auditMode !== 'full'
   const verifyMode = dynamicVerifyMode || (dynamicVerifyEnabled ? 'lab' : 'off')
@@ -79,59 +162,69 @@ function buildNodes(t: Translate, {
     hint: t('flow.preview.unconstScopeHint'),
   }
 
-  const mines: FlowNode[] = []
-  if (heuristicOn) {
-    mines.push({
+  const scopeTag = bounty ? t('flow.preview.tag.bounty') : t('flow.preview.tag.full')
+  const offTag = t('flow.preview.ciOff')
+  const mineDefs: FlowNode[] = [
+    {
       id: 'heuristic',
-      title: liteOn ? t('mining.heuristicLite') : t('flow.reports.mine'),
-      tag: bounty ? t('flow.preview.tag.bounty') : t('flow.preview.tag.full'),
-      body: liteOn
-        ? bounty
-          ? t('flow.preview.heuristicLiteBounty')
-          : t('flow.preview.heuristicLiteFull')
-        : bounty
-          ? t('flow.preview.heuristicBounty')
-          : t('flow.preview.heuristicFull'),
-      hint: liteOn
+      title: heuristicOn && liteOn ? t('mining.heuristicLite') : t('flow.reports.mine'),
+      tag: heuristicOn ? scopeTag : offTag,
+      skipped: !heuristicOn,
+      toggleable: interactive,
+      body: heuristicOn
+        ? liteOn
+          ? bounty
+            ? t('flow.preview.heuristicLiteBounty')
+            : t('flow.preview.heuristicLiteFull')
+          : bounty
+            ? t('flow.preview.heuristicBounty')
+            : t('flow.preview.heuristicFull')
+        : t('flow.preview.nodeOff'),
+      hint: liteOn && heuristicOn
         ? t('flow.preview.heuristicLiteHint')
         : t('flow.preview.heuristicHint'),
-      chips: [scopeChip],
-    })
-  }
-  if (fastOn) {
-    mines.push({
+      chips: heuristicOn ? [scopeChip] : [],
+    },
+    {
       id: 'fast',
       title: t('mining.fast'),
-      tag: bounty ? t('flow.preview.tag.bounty') : t('flow.preview.tag.full'),
-      body: bounty
-        ? t('flow.preview.fastBounty')
-        : t('flow.preview.fastFull'),
+      tag: fastOn ? scopeTag : offTag,
+      skipped: !fastOn,
+      toggleable: interactive,
+      body: fastOn
+        ? bounty
+          ? t('flow.preview.fastBounty')
+          : t('flow.preview.fastFull')
+        : t('flow.preview.nodeOff'),
       hint: t('flow.preview.fastHint'),
-      chips: [scopeChip],
-    })
-  }
-  if (bypassOn) {
-    mines.push({
+      chips: fastOn ? [scopeChip] : [],
+    },
+    {
       id: 'bypass',
       title: t('mining.bypass'),
-      tag: bounty ? t('flow.preview.tag.bounty') : t('flow.preview.tag.full'),
-      body: bounty
-        ? t('flow.preview.bypassBounty')
-        : t('flow.preview.bypassFull'),
+      tag: bypassOn ? scopeTag : offTag,
+      skipped: !bypassOn,
+      toggleable: interactive,
+      body: bypassOn
+        ? bounty
+          ? t('flow.preview.bypassBounty')
+          : t('flow.preview.bypassFull')
+        : t('flow.preview.nodeOff'),
       hint: t('flow.preview.bypassHint'),
-      chips: [scopeChip],
-    })
-  }
-  if (unconstrainedOn) {
-    mines.push({
+      chips: bypassOn ? [scopeChip] : [],
+    },
+    {
       id: 'unconstrained',
       title: t('mining.unconstrained'),
-      tag: t('flow.preview.tag.bounty'),
-      body: t('flow.preview.unconstBody'),
+      tag: unconstrainedOn ? t('flow.preview.tag.bounty') : offTag,
+      skipped: !unconstrainedOn,
+      toggleable: interactive,
+      body: unconstrainedOn ? t('flow.preview.unconstBody') : t('flow.preview.nodeOff'),
       hint: t('flow.preview.unconstHint'),
-      chips: [unconstrainedScopeChip],
-    })
-  }
+      chips: unconstrainedOn ? [unconstrainedScopeChip] : [],
+    },
+  ]
+  const mines = interactive ? mineDefs : mineDefs.filter((node) => !node.skipped)
 
   return [
     {
@@ -139,13 +232,21 @@ function buildNodes(t: Translate, {
       title: t('flow.phase.recon'),
       body: t('flow.preview.reconBody'),
       hint: t('flow.preview.reconHint'),
-      chips: [...reconSteps(t)],
+      chipLayout: 'recon',
+      chips: [
+        ...reconSteps(t, {
+          sourceExtEnabled,
+          oldVulnEnabled,
+          markEnabled,
+        }),
+      ],
     },
     {
       id: 'code_intel',
       title: t('flow.phase.codeIntel'),
       tag: codeIntelEnabled ? 'CodeGraph' : t('flow.preview.ciOff'),
       skipped: !codeIntelEnabled,
+      toggleable: interactive,
       body: codeIntelEnabled
         ? t('flow.preview.ciOnBody')
         : t('flow.preview.ciOffBody'),
@@ -209,6 +310,7 @@ function buildNodes(t: Translate, {
       title: t('flow.phase.verifier'),
       tag: verifierEnabled ? 'FOFA' : t('flow.preview.ciOff'),
       skipped: !verifierEnabled,
+      toggleable: interactive,
       body: verifierEnabled
         ? t('flow.preview.verifyOn')
         : t('flow.preview.verifyOff'),
@@ -228,6 +330,7 @@ function buildNodes(t: Translate, {
       title: t('flow.phase.attackChain'),
       tag: attackChainEnabled ? t('flow.preview.chainTag') : t('flow.preview.ciOff'),
       skipped: !attackChainEnabled,
+      toggleable: interactive,
       body: attackChainEnabled
         ? t('flow.preview.chainOn')
         : t('flow.preview.chainOff'),
@@ -254,6 +357,84 @@ function buildNodes(t: Translate, {
   ]
 }
 
+function ReconTiles({
+  chips,
+  interactive,
+  onReconToggle,
+  attention,
+}: {
+  chips: FlowNode['chips']
+  interactive: boolean
+  onReconToggle?: (id: ReconOptionId) => void
+  attention?: { id: string; n: number } | null
+}) {
+  const { t } = useI18n()
+  return (
+    <div className="mt-2 grid grid-cols-2 gap-1.5" data-tour="create-recon">
+      {chips.map((chip) => {
+        const locked = Boolean(chip.locked) || !chip.toggleId
+        const on = chip.on !== false
+        const clickable = interactive && Boolean(chip.toggleId)
+        const flashing = attention?.id === chip.id
+        const tile = (
+          <>
+            <span className="block font-medium">{chip.label}</span>
+            {chip.sub ? <span className="block font-medium">{chip.sub}</span> : null}
+            <span className="mt-0.5 block text-[9px] font-normal opacity-80">
+              {locked
+                ? t('flow.preview.reconLocked')
+                : on
+                  ? t('flow.preview.reconOn')
+                  : t('flow.preview.reconClick')}
+            </span>
+          </>
+        )
+        const className = cn(
+          'rounded-md border px-1.5 py-1 text-left text-[10px] leading-tight',
+          locked && 'border-sky-300/80 bg-sky-400/15 text-sky-50',
+          !locked &&
+            on &&
+            'border-amber-300 bg-amber-400/25 text-amber-50 shadow-[0_0_0_1px_rgba(251,191,36,0.45)]',
+          !locked && !on && 'border-dashed border-amber-300/90 bg-amber-400/5 text-amber-100',
+          clickable && 'cursor-pointer hover:bg-amber-400/30',
+          flashing && 'vh-attn',
+        )
+        if (clickable && chip.toggleId) {
+          const toggleId = chip.toggleId
+          return (
+            <button
+              key={chip.id}
+              type="button"
+              data-flow-flash={chip.id}
+              style={attentionStyle(Boolean(flashing), attention?.n ?? 0)}
+              className={cn(className, 'pointer-events-auto relative z-10')}
+              aria-pressed={on}
+              title={chip.hint}
+              onClick={(e) => {
+                e.stopPropagation()
+                onReconToggle?.(toggleId)
+              }}
+            >
+              {tile}
+            </button>
+          )
+        }
+        return (
+          <div
+            key={chip.id}
+            data-flow-flash={chip.id}
+            style={attentionStyle(Boolean(flashing), attention?.n ?? 0)}
+            className={className}
+            title={chip.hint}
+          >
+            {tile}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 function FlowTip({ hint, children }: { hint: string; children: ReactNode }) {
   return (
     <Tooltip>
@@ -267,36 +448,131 @@ function FlowTip({ hint, children }: { hint: string; children: ReactNode }) {
   )
 }
 
-function FlowBox({ node }: { node: FlowNode }) {
+type BoxActions = {
+  onToggle?: (id: FlowToggleId) => void
+  onReconToggle?: (id: ReconOptionId) => void
+  onHeuristicLiteToggle?: () => void
+  heuristicLite?: boolean
+  interactive?: boolean
+  attention?: { id: string; n: number } | null
+}
+
+function FlowBox({
+  node,
+  onToggle,
+  onReconToggle,
+  onHeuristicLiteToggle,
+  heuristicLite = false,
+  interactive = false,
+  attention = null,
+}: { node: FlowNode } & BoxActions) {
+  const { t } = useI18n()
+  const toggleable = Boolean(node.toggleable && isToggleId(node.id))
+  const flashing = attention?.id === node.id
   return (
     <div
+      data-flow-flash={node.id}
+      style={attentionStyle(flashing, attention?.n ?? 0)}
       className={cn(
-        'flex h-full w-full flex-col rounded-lg border px-3 py-2.5 transition-colors',
+        'relative flex h-full w-full flex-col rounded-lg border px-3 py-2.5 transition-colors',
         node.skipped
           ? 'border-dashed border-border/80 bg-transparent'
           : 'border-blue-500/35 bg-blue-500/10',
+        toggleable && node.skipped && 'hover:border-foreground/35 hover:bg-muted/40',
+        toggleable && !node.skipped && 'hover:border-blue-400/70 hover:bg-blue-500/15',
+        toggleable && 'focus-within:ring-2 focus-within:ring-ring',
+        flashing && 'vh-attn',
       )}
     >
-      <FlowTip hint={node.hint}>
-        <div className="flex items-center gap-1.5">
-          <span className="text-sm font-medium">{node.title}</span>
-          {node.tag ? (
-            <Badge variant={node.skipped ? 'outline' : 'info'} className="h-4 px-1.5 text-[10px]">
-              {node.tag}
-            </Badge>
-          ) : null}
-        </div>
-      </FlowTip>
-      <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{node.body}</p>
-      {node.chips.length > 0 ? (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {node.chips.map((chip) => (
-            <FlowTip key={chip.id} hint={chip.hint}>
-              <Badge variant="outline">{chip.label}</Badge>
-            </FlowTip>
-          ))}
-        </div>
+      {toggleable ? (
+        <button
+          type="button"
+          className="absolute inset-0 z-0 cursor-pointer rounded-[inherit] focus-visible:outline-none"
+          title={node.hint}
+          aria-pressed={!node.skipped}
+          aria-label={`${node.title}. ${node.skipped ? t('flow.preview.toggleOff') : t('flow.preview.toggleOn')}`}
+          onClick={() => {
+            if (isToggleId(node.id)) onToggle?.(node.id)
+          }}
+        />
       ) : null}
+      <div className={cn('relative z-10', toggleable && 'pointer-events-none')}>
+        <FlowTip hint={node.hint}>
+          <div className="flex items-center gap-1.5">
+            <span className="text-sm font-medium">{node.title}</span>
+            {node.tag ? (
+              <Badge variant={node.skipped ? 'outline' : 'info'} className="h-4 px-1.5 text-[10px]">
+                {node.tag}
+              </Badge>
+            ) : null}
+          </div>
+        </FlowTip>
+        <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{node.body}</p>
+        {node.chipLayout === 'recon' && node.chips.length > 0 ? (
+          <ReconTiles
+            chips={node.chips}
+            interactive={interactive}
+            onReconToggle={onReconToggle}
+            attention={attention}
+          />
+        ) : node.chips.length > 0 ? (
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {node.chips.map((chip) => {
+              const optional = Boolean(chip.toggleId)
+              const off = optional && chip.on === false
+              const badge = (
+                <Badge variant={off ? 'outline' : 'info'} className={off ? 'border-dashed' : undefined}>
+                  {chip.label}
+                </Badge>
+              )
+              if (interactive && chip.toggleId) {
+                return (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    className="pointer-events-auto relative z-10 inline-flex cursor-pointer"
+                    aria-pressed={chip.on !== false}
+                    title={chip.hint}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      if (chip.toggleId) onReconToggle?.(chip.toggleId)
+                    }}
+                  >
+                    {badge}
+                  </button>
+                )
+              }
+              return (
+                <FlowTip key={chip.id} hint={chip.hint}>
+                  {badge}
+                </FlowTip>
+              )
+            })}
+          </div>
+        ) : null}
+        {toggleable && node.id === 'heuristic' && !node.skipped ? (
+          <button
+            type="button"
+            className={cn(
+              'pointer-events-auto relative z-10 mt-2 w-full rounded-md border px-1.5 py-1 text-left text-[10px] leading-tight',
+              heuristicLite
+                ? 'border-amber-300 bg-amber-400/25 text-amber-50 shadow-[0_0_0_1px_rgba(251,191,36,0.45)]'
+                : 'border-dashed border-amber-300/90 bg-amber-400/5 text-amber-100 hover:bg-amber-400/30',
+            )}
+            aria-pressed={heuristicLite}
+            title={t('comp.mine.liteHint')}
+            onClick={(e) => {
+              e.stopPropagation()
+              onHeuristicLiteToggle?.()
+            }}
+          >
+            <span className="block font-medium">{t('flow.preview.liteBox')}</span>
+            <span className="mt-0.5 block text-[9px] font-normal opacity-80">
+              {heuristicLite ? t('flow.preview.reconOn') : t('flow.preview.reconClick')}
+            </span>
+          </button>
+        ) : null}
+      </div>
     </div>
   )
 }
@@ -319,18 +595,31 @@ function FlowConnector({ down, back }: { down?: string; back?: string }) {
   )
 }
 
-function FlowFork({ nodes }: { nodes: FlowNode[] }) {
+function FlowFork({ nodes, ...actions }: { nodes: FlowNode[] } & BoxActions) {
   if (nodes.length === 0) return null
   if (nodes.length === 1) {
     return (
-      <div>
+      <div data-tour="create-mines">
         <FlowConnector />
-        <FlowBox node={nodes[0]} />
+        <FlowBox node={nodes[0]} {...actions} />
+      </div>
+    )
+  }
+  if (nodes.length >= 4) {
+    return (
+      <div data-tour="create-mines">
+        <FlowConnector />
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
+          {nodes.map((node) => (
+            <FlowBox key={node.id} node={node} {...actions} />
+          ))}
+        </div>
+        <FlowConnector />
       </div>
     )
   }
   return (
-    <div>
+    <div data-tour="create-mines">
       <div className="mx-auto h-3 w-px bg-slate-600" aria-hidden />
       <div
         className={cn(
@@ -349,7 +638,7 @@ function FlowFork({ nodes }: { nodes: FlowNode[] }) {
           <div key={node.id} className="flex min-w-0 flex-col items-center">
             <div className="h-3 w-px shrink-0 bg-slate-600" aria-hidden />
             <div className="w-full">
-              <FlowBox node={node} />
+              <FlowBox node={node} {...actions} />
             </div>
             <div className="min-h-3 w-px flex-1 bg-slate-600" aria-hidden />
           </div>
@@ -370,79 +659,43 @@ function isMineNode(id: string) {
   return id === 'heuristic' || id === 'fast' || id === 'bypass' || id === 'unconstrained'
 }
 
-function summaryText(t: Translate, {
-  auditMode,
-  dynamicVerifyEnabled,
-  dynamicVerifyMode,
-  manualLab,
-  dockerLabBuildEnabled = true,
-  verifierEnabled,
-  attackChainEnabled = false,
-  codeIntelEnabled = false,
-  heuristicEnabled = true,
-  heuristicLite = false,
-  fastEnabled = false,
-  bypassEnabled = false,
-  unconstrainedEnabled = false,
-}: PreviewProps): string {
-  const mode = formatAuditMode(auditMode)
-  const paths = formatMiningPaths({
-    heuristic_enabled: heuristicEnabled,
-    heuristic_lite: heuristicLite,
-    fast_enabled: fastEnabled,
-    bypass_enabled: bypassEnabled,
-    unconstrained_enabled: unconstrainedEnabled,
-  })
-  const onCount =
-    (heuristicEnabled !== false ? 1 : 0) +
-    (fastEnabled === true ? 1 : 0) +
-    (bypassEnabled === true ? 1 : 0) +
-    (unconstrainedEnabled === true ? 1 : 0)
-  const mine = onCount > 1 ? `${mode} · ${paths.replaceAll(' + ', ' ∥ ')}` : `${mode} · ${paths}`
-  const verifyMode = dynamicVerifyMode || (dynamicVerifyEnabled ? 'lab' : 'off')
-  const review =
-    verifyMode === 'lab'
-      ? !dockerLabBuildEnabled || manualLab
-        ? dockerLabBuildEnabled
-          ? t('flow.preview.reviewLabManualFirst')
-          : t('verify.manual')
-        : t('verify.lab')
-      : verifyMode === 'harness'
-        ? t('verify.harness')
-        : t('flow.preview.reviewStaticReview')
-  const post: string[] = []
-  if (verifierEnabled) post.push(t('flow.preview.internetVerify'))
-  if (attackChainEnabled) post.push(t('flow.phase.attackChain'))
-  const tail = post.length > 0 ? t('flow.preview.tail', { post: post.join(' ∥ ') }) : t('flow.phase.done')
-  const head = codeIntelEnabled ? t('flow.preview.headBoth') : t('flow.phase.recon')
-  return t('flow.preview.summaryLine', { head, mine, review, tail })
-}
-
 export function AuditFlowPreview(props: PreviewProps) {
   const { t } = useI18n()
   const nodes = buildNodes(t, props)
-  const summary = summaryText(t, props)
   const recon = nodes.find((n) => n.id === 'recon')
   const codeIntel = nodes.find((n) => n.id === 'code_intel')
   const mines = nodes.filter((n) => isMineNode(n.id))
   const rest = nodes.filter((n) => n.id !== 'recon' && n.id !== 'code_intel' && !isMineNode(n.id))
   const startStages = [recon, codeIntel].filter((n): n is FlowNode => Boolean(n))
+  const actions: BoxActions = {
+    onToggle: props.onToggle,
+    onReconToggle: props.onReconToggle,
+    onHeuristicLiteToggle: props.onHeuristicLiteToggle,
+    heuristicLite: props.heuristicLite,
+    interactive: props.interactive,
+    attention: props.attention,
+  }
+
+  useEffect(() => {
+    if (!props.attention) return
+    const el = document.querySelector(`[data-flow-flash="${props.attention.id}"]`)
+    el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+  }, [props.attention])
 
   return (
     <TooltipProvider delay={200}>
       <section
         className={cn('rounded-xl bg-muted/25 p-3 ring-1 ring-foreground/10', props.className)}
-        aria-label={t('flow.preview.aria')}
+        aria-label={props.interactive ? t('flow.preview.clickAria') : t('flow.preview.aria')}
       >
-        <h2 className="text-xs font-medium text-muted-foreground">{t('flow.preview.title')}</h2>
-        <p className="mt-1 text-[11px] leading-relaxed text-muted-foreground">{summary}</p>
-        <div className="mt-3">
+        {props.notice ? <p className="text-[11px] leading-relaxed text-amber-200">{props.notice}</p> : null}
+        <div>
           <div className="grid grid-cols-2 items-stretch gap-2">
             {startStages.map((node) => (
-              <FlowBox key={node.id} node={node} />
+              <FlowBox key={node.id} node={node} {...actions} />
             ))}
           </div>
-          <FlowFork nodes={mines} />
+          <FlowFork nodes={mines} {...actions} />
           {rest.map((node) => (
             <div key={node.id}>
               {node.id === 'reviewer' ? (
@@ -452,13 +705,10 @@ export function AuditFlowPreview(props: PreviewProps) {
               ) : (
                 <FlowConnector />
               )}
-              <FlowBox node={node} />
+              <FlowBox node={node} {...actions} />
             </div>
           ))}
         </div>
-        <p className="mt-3 text-[11px] leading-relaxed text-muted-foreground">
-          {t('flow.preview.footer')}
-        </p>
       </section>
     </TooltipProvider>
   )

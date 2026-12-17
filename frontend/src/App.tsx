@@ -6,6 +6,7 @@ import HomePage from './pages/HomePage'
 import { LocaleProvider, useI18n } from './i18n'
 import { RuntimeProvider } from './lib/runtime'
 
+const CreateProjectPage = lazy(() => import('./pages/CreateProjectPage'))
 const ProjectDetailPage = lazy(() => import('./pages/ProjectDetailPage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 const VulnsPage = lazy(() => import('./pages/VulnsPage'))
@@ -33,6 +34,7 @@ export default function App() {
               <Route element={<AppLayout />}>
                 <Route path="/" element={<HomePage />} />
                 <Route path="/discover" element={<DiscoverPage />} />
+                <Route path="/projects/new" element={<CreateProjectPage />} />
                 <Route path="/projects/:id" element={<ProjectDetailPage />} />
                 <Route path="/vulns" element={<VulnsPage />} />
                 <Route path="/vulns/:id" element={<VulnsPage />} />
