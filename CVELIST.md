@@ -1,4 +1,4 @@
-共44个。
+共63个。
 
 | 仓库名称                          | 漏洞编号                                                     | 漏洞类型                | CVSS评分 |
 | --------------------------------- | ------------------------------------------------------------ | ----------------------- | -------- |
@@ -25,6 +25,9 @@
 | http4s/http4s                     | [GHSA-674r-3w4m-554c](https://github.com/http4s/http4s/security/advisories/GHSA-674r-3w4m-554c) | CRLF                    | 5.3      |
 | getgrav/grav                      | [GHSA-59qm-58v5-gvc5](https://github.com/getgrav/grav/security/advisories/GHSA-59qm-58v5-gvc5)/[CVE-2026-100668](https://nvd.nist.gov/vuln/detail/CVE-2026-100668) | 沙箱逃逸                | 7.1      |
 | netty/netty                       | [GHSA-q9pg-8h3j-8hvm](https://github.com/netty/netty/security/advisories/GHSA-q9pg-8h3j-8hvm)/[CVE-2026-100659](https://nvd.nist.gov/vuln/detail/CVE-2026-100659) | HTTP路由绕过            | 6.5      |
+| netty/netty                       | [GHSA-79q2-mhf4-2j6j](https://github.com/netty/netty/security/advisories/GHSA-79q2-mhf4-2j6j)/CVE-2026-142448 | 内存泄露                | 6.8      |
+| netty/netty                       | [GHSA-m3w2-2657-46g8](https://github.com/netty/netty/security/advisories/GHSA-m3w2-2657-46g8)/CVE-2026-142447 | TOCTOU                  | 8.3      |
+| netty/netty                       | [GHSA-vwgc-hvc9-2j59](https://github.com/netty/netty/security/advisories/GHSA-vwgc-hvc9-2j59) | CWE-444                 | 6.3      |
 | YunaiV/ruoyi-vue-pro              | NCC-2026-08501                                               | XSS                     | 6.9      |
 | jetty/jetty.project               | NCC-2026-08747                                               | DoS                     | 8.2      |
 | avwo/whistle                      | NCC-2026-08849                                               | 原型链污染              | 7.8      |
@@ -41,6 +44,7 @@
 | xorbitsai/inference               | NCC-2026-10126/[GHSA-2hj6-h88x-mv4j](https://github.com/xorbitsai/inference/security/advisories/GHSA-2hj6-h88x-mv4j)/CVE-2026-49950 | 认证绕过+RCE            | 9.3      |
 | firefly-iii/firefly-iii           | [GHSA-3wcx-g7jc-h9vc](https://github.com/firefly-iii/firefly-iii/security/advisories/GHSA-3wcx-g7jc-h9vc) | 越权                    | 7.1      |
 | vllm-project/vllm                 | [GHSA-5fj9-pfhr-6j48](https://github.com/vllm-project/vllm/security/advisories/GHSA-5fj9-pfhr-6j48)/CVE-2026-105759 | DoS                     | 5.9      |
+| vllm-project/vllm                 | [GHSA-7rxr-ww25-94x6](https://github.com/vllm-project/vllm/security/advisories/GHSA-7rxr-ww25-94x6) | DoS                     | Medium   |
 | librenms/librenms                 | [GHSA-ffjc-4fr5-47c6](https://github.com/librenms/librenms/security/advisories/GHSA-ffjc-4fr5-47c6)/[CVE-2026-109352](https://nvd.nist.gov/vuln/detail/CVE-2026-109352) | XSS                     | Low      |
 | AsyncHttpClient/async-http-client | [GHSA-qjr7-w8pj-pmv9](https://github.com/AsyncHttpClient/async-http-client/security/advisories/GHSA-qjr7-w8pj-pmv9) | 会话固定                | 4.0      |
 | AsyncHttpClient/async-http-client | [GHSA-2jwh-9rmr-j4xf](https://github.com/AsyncHttpClient/async-http-client/security/advisories/GHSA-2jwh-9rmr-j4xf)/[CVE-2026-107228](https://github.com/advisories/GHSA-2jwh-9rmr-j4xf) | 认证不当                | 6.8      |
