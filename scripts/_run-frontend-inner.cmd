@@ -1,5 +1,6 @@
 @echo off
 setlocal EnableExtensions
+title VulnHunter-Frontend
 cd /d "%~dp0.."
 set "ROOT=%cd%"
 set "LOGDIR=%ROOT%\data\logs"

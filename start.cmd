@@ -183,10 +183,11 @@ if defined VULNHUNTER_RELOAD (
 )
 if /I "%VULNHUNTER_HOST%"=="0.0.0.0" echo [VulnHunter] listen   0.0.0.0 ^(LAN^)
 if /I "%VULNHUNTER_HOST%"=="::" echo [VulnHunter] listen   :: ^(LAN^)
-start "VulnHunter-Backend" /MIN "%ROOT%scripts\_run-backend-inner.cmd"
+set "VULNHUNTER_ROOT=%ROOT%"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -WindowStyle Hidden -FilePath (Join-Path $env:VULNHUNTER_ROOT 'scripts\_run-backend-inner.cmd') -WorkingDirectory ($env:VULNHUNTER_ROOT.TrimEnd('\'))"
 
 echo [VulnHunter] frontend http://%SHOW_HOST%:%VULNHUNTER_FRONTEND_PORT%
-start "VulnHunter-Frontend" /MIN "%ROOT%scripts\_run-frontend-inner.cmd"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -WindowStyle Hidden -FilePath (Join-Path $env:VULNHUNTER_ROOT 'scripts\_run-frontend-inner.cmd') -WorkingDirectory ($env:VULNHUNTER_ROOT.TrimEnd('\'))"
 
 echo [VulnHunter] waiting for ports...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
@@ -220,10 +221,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "} catch {}"
 echo   Note: reachable on this network. Prefer VULNHUNTER_ACCESS_TOKEN.
 :after_lan
-echo   Stop: stop.cmd
+echo   Stop: press any key in this window
+echo   Or:   stop.cmd
 echo   Dev:  start.cmd --reload
 echo   Ports: start.cmd --backend-port N --frontend-port N
 echo   LAN:   start.cmd --lan   ^(or --host 0.0.0.0^)
 echo   Logs: data\logs\
 echo.
+echo [VulnHunter] press any key to stop backend and frontend...
+pause >nul
+call "%ROOT%scripts\stop.cmd"
 endlocal
