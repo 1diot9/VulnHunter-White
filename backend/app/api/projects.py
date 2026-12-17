@@ -98,7 +98,8 @@ from ..services.lab import (
 )
 from ..services.live_log import live_log
 from ..services.llm_settings import normalize_project_llm_model
-from ..services.token_budget import maybe_pause_for_token_budget, parse_max_token_usage
+from ..services.llm_pricing import load_llm_model_prices_raw, project_fallback_model, sum_usages_spend_usd
+from ..services.spend_budget import maybe_pause_for_spend_budget, parse_max_llm_spend_usd
 from ..services import custom_audit_modes as cam
 from ..services.paths import ensure_project_dirs, force_rmtree, project_dir, project_root
 _ZIP_WRITE_CHUNK = 1024 * 1024
@@ -187,7 +188,7 @@ _PROJECT_LIST_LOAD = (
     Project.fast_stopped,
     Project.bypass_stopped,
     Project.llm_model,
-    Project.max_token_usage,
+    Project.max_llm_spend_usd,
     Project.error,
     Project.worker_concurrency,
     Project.created_at,
@@ -216,6 +217,7 @@ def _empty_project_summary() -> dict[str, int]:
         "tokens_output": 0,
         "tokens_cached": 0,
         "tokens_total": 0,
+        "llm_spend_usd": 0.0,
         "verifier_pending": 0,
     }
 
@@ -341,6 +343,20 @@ def _project_summaries(db, project_ids: list[int]) -> dict[int, dict[str, int]]:
         s["tokens_cached"] = int(row[3] or 0)
         s["tokens_total"] = int(row[4] or 0)
 
+    settings_row = db.query(AppSettings).first()
+    prices = load_llm_model_prices_raw(settings_row)
+    fallbacks = {pid: project_fallback_model(db, pid) for pid in ids}
+    usage_rows = db.query(TokenUsage).filter(TokenUsage.project_id.in_(ids)).all()
+    by_project: dict[int, list] = {}
+    for usage in usage_rows:
+        by_project.setdefault(int(usage.project_id), []).append(usage)
+    for pid in ids:
+        summaries[pid]["llm_spend_usd"] = sum_usages_spend_usd(
+            by_project.get(pid, []),
+            prices=prices,
+            fallback_model=fallbacks.get(pid, ""),
+        )
+
     return summaries
 
 
@@ -406,7 +422,8 @@ def _project_out(
         worker_hint=(getattr(p, "worker_hint", None) or "").strip(),
         bounty_focus=load_bounty_focus(getattr(p, "bounty_focus", None)),
         recon_hint=(getattr(p, "recon_hint", None) or "").strip(),
-        max_token_usage=int(getattr(p, "max_token_usage", 0) or 0),
+        max_llm_spend_usd=float(getattr(p, "max_llm_spend_usd", 0) or 0),
+        llm_spend_usd=float(summary.get("llm_spend_usd") or 0),
         source_sync_error=(getattr(p, "source_sync_error", None) or "").strip() or None,
         source_sync_notice=(getattr(p, "source_sync_notice", None) or "").strip() or None,
         error=p.error,
@@ -483,7 +500,8 @@ def _project_list_out(
         fast_stopped=bool(getattr(p, "fast_stopped", False)),
         bypass_stopped=bool(getattr(p, "bypass_stopped", False)),
         llm_model=normalize_project_llm_model(getattr(p, "llm_model", None)) or "",
-        max_token_usage=int(getattr(p, "max_token_usage", 0) or 0),
+        max_llm_spend_usd=float(getattr(p, "max_llm_spend_usd", 0) or 0),
+        llm_spend_usd=float(summary.get("llm_spend_usd") or 0),
         source_sync_error=(getattr(p, "source_sync_error", None) or "").strip() or None,
         source_sync_notice=(getattr(p, "source_sync_notice", None) or "").strip() or None,
         error=p.error,
@@ -808,7 +826,7 @@ def create_project_github(body: ProjectCreate) -> ProjectOut:
         worker_hint = normalize_worker_hint(body.worker_hint)
         focus = parse_bounty_focus(body.bounty_focus)
         recon_hint = normalize_recon_hint(body.recon_hint)
-        max_token_usage = parse_max_token_usage(body.max_token_usage)
+        max_llm_spend_usd = parse_max_llm_spend_usd(body.max_llm_spend_usd)
         heuristic_enabled, fast_enabled, bypass_enabled, unconstrained_enabled = parse_mining_paths(
             heuristic_enabled=body.heuristic_enabled,
             fast_enabled=body.fast_enabled,
@@ -862,7 +880,7 @@ def create_project_github(body: ProjectCreate) -> ProjectOut:
             llm_model=normalize_project_llm_model(body.llm_model),
             worker_hint=worker_hint or None,
             recon_hint=recon_hint or None,
-            max_token_usage=max_token_usage,
+            max_llm_spend_usd=max_llm_spend_usd,
             **code_intel_create_fields(enabled=bool(body.code_intel_enabled)),
         )
         if custom_preset is not None:
@@ -913,7 +931,7 @@ async def create_project_zip(
     llm_model: str = Form(""),
     worker_hint: str = Form(""),
     recon_hint: str = Form(""),
-    max_token_usage: str = Form("0"),
+    max_llm_spend_usd: str = Form("0"),
 ) -> ProjectOut:
     raw_name = name.strip() or _upload_zip_stem(file.filename)
     try:
@@ -923,7 +941,7 @@ async def create_project_zip(
         prompt = normalize_manual_lab_prompt(manual_lab_prompt)
         hint = normalize_worker_hint(worker_hint)
         recon = normalize_recon_hint(recon_hint)
-        token_cap = parse_max_token_usage(max_token_usage)
+        spend_cap = parse_max_llm_spend_usd(max_llm_spend_usd)
         heuristic_on, fast_on, bypass_on, unconstrained_on = parse_mining_paths(
             heuristic_enabled=heuristic_enabled,
             fast_enabled=fast_enabled,
@@ -981,7 +999,7 @@ async def create_project_zip(
             llm_model=normalize_project_llm_model(llm_model),
             worker_hint=hint or None,
             recon_hint=recon or None,
-            max_token_usage=token_cap,
+            max_llm_spend_usd=spend_cap,
             **code_intel_create_fields(enabled=bool(code_intel_enabled)),
         )
         if custom_preset is not None:
@@ -1031,7 +1049,7 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
         and body.worker_hint is None
         and body.bounty_focus is None
         and body.recon_hint is None
-        and body.max_token_usage is None
+        and body.max_llm_spend_usd is None
     ):
         raise HTTPException(400, "没有需要更新的字段")
     mode = None
@@ -1039,7 +1057,7 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
     prompt = None
     hint = None
     recon = None
-    token_cap = None
+    spend_cap = None
     try:
         if body.audit_mode is not None:
             mode = parse_audit_mode(body.audit_mode)
@@ -1053,8 +1071,8 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
             parse_bounty_focus(body.bounty_focus)
         if body.recon_hint is not None:
             recon = normalize_recon_hint(body.recon_hint)
-        if body.max_token_usage is not None:
-            token_cap = parse_max_token_usage(body.max_token_usage)
+        if body.max_llm_spend_usd is not None:
+            spend_cap = parse_max_llm_spend_usd(body.max_llm_spend_usd)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     paths_changed = False
@@ -1081,7 +1099,7 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
         old_llm_model = normalize_project_llm_model(getattr(p, "llm_model", None))
         old_worker_hint = (getattr(p, "worker_hint", None) or "").strip()
         old_recon_hint = (getattr(p, "recon_hint", None) or "").strip()
-        old_max_token_usage = int(getattr(p, "max_token_usage", 0) or 0)
+        old_max_llm_spend_usd = float(getattr(p, "max_llm_spend_usd", 0) or 0)
         if kind is not None:
             if p.status not in TARGET_KIND_EDITABLE_STATUSES:
                 raise HTTPException(400, "审计对象仅在项目暂停或完成后可更改")
@@ -1209,8 +1227,8 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
             p.bounty_focus = json.dumps(parse_bounty_focus(body.bounty_focus))
         if recon is not None:
             p.recon_hint = recon or None
-        if token_cap is not None:
-            p.max_token_usage = token_cap
+        if spend_cap is not None:
+            p.max_llm_spend_usd = spend_cap
         try:
             assert_verify_mode_allowed_for_runtime(
                 project_verify_mode(p),
@@ -1305,15 +1323,17 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
                 live_log.system(project_id, "Recon 提示已更新，下一轮侦察生效")
             else:
                 live_log.system(project_id, "Recon 提示已清空，下一轮侦察不再注入")
-        if token_cap is not None and token_cap != old_max_token_usage:
-            if token_cap:
+        if spend_cap is not None and spend_cap != old_max_llm_spend_usd:
+            from ..services.llm_pricing import format_usd
+
+            if spend_cap:
                 live_log.system(
                     project_id,
-                    f"Token 上限已改为 {token_cap}（输入+输出），到达后将自动暂停",
+                    f"LLM 费用上限已改为 {format_usd(spend_cap)}，到达后将自动暂停",
                 )
             else:
-                live_log.system(project_id, "已取消 Token 上限")
-            maybe_pause_for_token_budget(project_id)
+                live_log.system(project_id, "已取消 LLM 费用上限")
+            maybe_pause_for_spend_budget(project_id)
             db.refresh(p)
             out = _project_out(db, p)
     if audit_mode_changed:

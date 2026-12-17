@@ -1,5 +1,5 @@
 import { SlidersHorizontal } from 'lucide-react'
-import { MaxTokenUsageField } from './MaxTokenUsageField'
+import { MaxSpendField } from './MaxSpendField'
 import { ProjectModelSelect } from './ProjectModelSelect'
 import { ReconHintFields } from './ReconHintFields'
 import { WorkerHintFields } from './WorkerHintFields'
@@ -18,18 +18,18 @@ import { t } from '@/i18n/t'
 
 export function advancedOptionLabels({
   llmModel,
-  maxTokenUsage,
+  maxSpend,
   workerHint,
   reconHint,
 }: {
   llmModel: string
-  maxTokenUsage: string
+  maxSpend: string
   workerHint: string
   reconHint: string
 }): string[] {
   const items: string[] = []
   if (llmModel.trim()) items.push(t('comp.adv.item.model'))
-  if (maxTokenUsage.trim() && maxTokenUsage.trim() !== '0') items.push(t('comp.adv.item.token'))
+  if (maxSpend.trim() && maxSpend.trim() !== '0') items.push(t('comp.adv.item.spend'))
   if (reconHint.trim()) items.push(t('comp.adv.item.recon'))
   if (workerHint.trim()) items.push(t('comp.adv.item.worker'))
   return items
@@ -40,8 +40,8 @@ export function AdvancedProjectOptions({
   onOpenChange,
   llmModel,
   onLlmModelChange,
-  maxTokenUsage,
-  onMaxTokenUsageChange,
+  maxSpend,
+  onMaxSpendChange,
   workerHint,
   onWorkerHintChange,
   reconHint,
@@ -52,8 +52,8 @@ export function AdvancedProjectOptions({
   onOpenChange: (open: boolean) => void
   llmModel: string
   onLlmModelChange: (value: string) => void
-  maxTokenUsage: string
-  onMaxTokenUsageChange: (value: string) => void
+  maxSpend: string
+  onMaxSpendChange: (value: string) => void
   workerHint: string
   onWorkerHintChange: (value: string) => void
   reconHint: string
@@ -74,7 +74,7 @@ export function AdvancedProjectOptions({
         </DialogHeader>
         <div className="space-y-4">
           <ProjectModelSelect value={llmModel} onValueChange={onLlmModelChange} />
-          <MaxTokenUsageField value={maxTokenUsage} onChange={onMaxTokenUsageChange} disabled={disabled} />
+          <MaxSpendField value={maxSpend} onChange={onMaxSpendChange} disabled={disabled} />
           <ReconHintFields value={reconHint} onChange={onReconHintChange} disabled={disabled} />
           <WorkerHintFields value={workerHint} onChange={onWorkerHintChange} disabled={disabled} />
         </div>
@@ -89,20 +89,20 @@ export function AdvancedProjectOptions({
 export function AdvancedProjectOptionsButton({
   onClick,
   llmModel,
-  maxTokenUsage,
+  maxSpend,
   workerHint,
   reconHint,
   disabled = false,
 }: {
   onClick: () => void
   llmModel: string
-  maxTokenUsage: string
+  maxSpend: string
   workerHint: string
   reconHint: string
   disabled?: boolean
 }) {
   const { t, locale } = useI18n()
-  const configured = advancedOptionLabels({ llmModel, maxTokenUsage, workerHint, reconHint })
+  const configured = advancedOptionLabels({ llmModel, maxSpend, workerHint, reconHint })
   const listJoin = locale === 'zh' ? '、' : ', '
 
   return (

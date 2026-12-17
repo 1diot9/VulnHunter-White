@@ -43,7 +43,7 @@
         "code_intel_enabled": 0,
         "code_intel_status": "skipped",
         "code_intel_done": 0,
-        "max_token_usage": 0
+        "max_llm_spend_usd": 0
       }
     ],
     "vulns": [

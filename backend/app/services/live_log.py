@@ -337,6 +337,7 @@ class LiveLog:
         output_tokens: int = 0,
         cached: int = 0,
         total: int = 0,
+        cost_usd: float | None = None,
         phase: str | None = None,
         role: str | None = None,
     ) -> None:
@@ -348,6 +349,8 @@ class LiveLog:
             "total": total or (input_tokens + output_tokens),
             "phase": phase,
         }
+        if cost_usd is not None:
+            ev["cost_usd"] = round(float(cost_usd), 6)
         if role:
             ev["role"] = role
         self.emit(project_id, ev)

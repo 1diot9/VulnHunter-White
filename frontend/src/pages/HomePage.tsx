@@ -24,7 +24,8 @@ import {
   writeJsonCache,
 } from '../lib/listCache'
 import { useI18n } from '@/i18n'
-import { formatAuditMode, formatDateTime, formatMiningPaths, formatMiningProgress, formatProjectRunStatus, formatTargetKind, formatTokenUsage, projectRunBucket } from '../lib/utils'
+import { SpendUsage } from '../components/SpendUsage'
+import { formatAuditMode, formatDateTime, formatMiningPaths, formatMiningProgress, formatProjectRunStatus, formatTargetKind, projectRunBucket } from '../lib/utils'
 import { startVisibilityPoll } from '../lib/visibilityPoll'
 
 const PAGE_SIZE = 5
@@ -418,7 +419,13 @@ export default function HomePage() {
                 <span>{t('home.stat.pending', { n: p.vuln_pending })}</span>
                 <span>{t('home.stat.fp', { n: p.vuln_false_positive })}</span>
                 <span>{formatMiningProgress(p)}</span>
-                <span>{formatTokenUsage(p)}</span>
+                <SpendUsage
+                  spendUsd={p.llm_spend_usd}
+                  capUsd={p.max_llm_spend_usd}
+                  tokensInput={p.tokens_input}
+                  tokensOutput={p.tokens_output}
+                  tokensCached={p.tokens_cached}
+                />
               </div>
               <WeightExtBadges exts={p.weight_exts} />
               {p.error ? <p className="text-xs text-red-300">{p.error}</p> : null}

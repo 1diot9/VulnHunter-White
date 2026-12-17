@@ -15,6 +15,7 @@ import PhaseFlow from '../components/PhaseFlow'
 import { normalizeDynamicVerifyMode } from '../components/DynamicVerifyToggle'
 import VulnDetailDialog from '../components/VulnDetailDialog'
 import VulnGroupList from '../components/VulnGroupList'
+import { SpendUsage } from '../components/SpendUsage'
 import { WeightExtBadges } from '../components/WeightExtBadges'
 import LlmThreadUsageBar from '../components/LlmThreadUsageBar'
 import { Badge } from '@/components/ui/badge'
@@ -29,11 +30,10 @@ import {
   formatProjectStatus,
   formatTargetKind,
   formatTargetKindHint,
-  formatTokens,
   projectRunBucket,
   projectStatusBadgeVariant,
   saveBlob,
-  tokenBudgetReached,
+  spendBudgetReached,
 } from '../lib/utils'
 import { useI18n } from '@/i18n'
 import {
@@ -563,10 +563,10 @@ export default function ProjectDetailPage() {
             </Button>
             <Button
               variant="outline"
-              disabled={runBusy || tokenBudgetReached(project)}
+              disabled={runBusy || spendBudgetReached(project)}
               title={
-                tokenBudgetReached(project)
-                  ? t('detail.tokenCap')
+                spendBudgetReached(project)
+                  ? t('detail.spendCap')
                   : undefined
               }
               onClick={() => {
@@ -692,12 +692,13 @@ export default function ProjectDetailPage() {
           <Badge variant="outline" title={project.llm_model ? t('detail.modelProject') : t('detail.modelGlobal')}>
             {project.llm_model || t('common.globalModel')}
           </Badge>
-          <span>
-            tokens {formatTokens(project.tokens_input + project.tokens_output)}
-            {project.max_token_usage > 0
-              ? t('detail.tokenCapSuffix', { cap: formatTokens(project.max_token_usage) })
-              : ''}
-          </span>
+          <SpendUsage
+            spendUsd={project.llm_spend_usd}
+            capUsd={project.max_llm_spend_usd}
+            tokensInput={project.tokens_input}
+            tokensOutput={project.tokens_output}
+            tokensCached={project.tokens_cached}
+          />
           <span>{formatMiningProgress(project)}</span>
           <span>
             {t('detail.vulnCounts', {

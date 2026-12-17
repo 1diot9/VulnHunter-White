@@ -799,6 +799,7 @@ class AgentLoop:
                 output_tokens=usage.get("completion_tokens", 0),
                 cached=usage.get("cached_tokens", 0),
                 total=usage.get("total_tokens", 0),
+                cost_usd=self._usage_cost_usd(usage),
                 phase=self.phase,
                 role=self.role,
             )
@@ -1509,6 +1510,22 @@ class AgentLoop:
             first_payload.set()
             stop_hb.set()
 
+    def _usage_cost_usd(self, usage: dict[str, int]) -> float | None:
+        try:
+            from ..services.llm_pricing import load_llm_model_prices, usage_cost_usd
+
+            model = (getattr(self.llm, "model", None) or "").strip()
+            return usage_cost_usd(
+                usage.get("prompt_tokens", 0),
+                usage.get("completion_tokens", 0),
+                usage.get("cached_tokens", 0),
+                model=model,
+                prices=load_llm_model_prices(),
+                fallback_model=model,
+            )
+        except Exception:  # noqa: BLE001
+            return None
+
     def _enforce_token_budget(self) -> bool:
         """Pause the project when input+output spend hits the configured cap."""
         if self.silent or not self.project_id:
@@ -1537,6 +1554,7 @@ class AgentLoop:
                             project_id=self.project_id,
                             phase=self.phase,
                             role=self.role,
+                            model=(self.llm.model or "").strip() or None,
                             tokens_input=usage.get("prompt_tokens", 0),
                             tokens_output=usage.get("completion_tokens", 0),
                             tokens_cached=usage.get("cached_tokens", 0),

@@ -1026,9 +1026,9 @@ def _sync_github_before_unpause(project_id: int) -> None:
 
 
 def request_resume(project_id: int) -> None:
-    from .token_budget import token_budget_block_reason
+    from .spend_budget import spend_budget_block_reason
 
-    blocked = token_budget_block_reason(project_id)
+    blocked = spend_budget_block_reason(project_id)
     if blocked:
         raise ValueError(blocked)
     _sync_github_before_unpause(project_id)

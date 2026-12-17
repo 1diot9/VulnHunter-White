@@ -55,6 +55,8 @@ class AppSettings(Base):
     jar_analyzer_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     # SHA-256 hex of the global access token. None = fall back to VULNHUNTER_ACCESS_TOKEN.
     access_token_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # JSON object: model name -> {input_per_million, output_per_million, cache_per_million} (USD / 1M tokens)
+    llm_model_prices: Mapped[str | None] = mapped_column(Text, nullable=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
@@ -143,8 +145,10 @@ class Project(Base):
     worker_hint: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Recon 额外人工提示：注入侦察各小阶段每轮用户消息
     recon_hint: Mapped[str | None] = mapped_column(Text, nullable=True)
-    # 项目 Token 上限（输入+输出合计）；0 = 不限制，到达后自动暂停
+    # 项目 Token 上限（输入+输出合计）；0 = 不限制 — 遗留字段，已由 max_llm_spend_usd 取代
     max_token_usage: Mapped[int] = mapped_column(Integer, default=0)
+    # 项目 LLM 费用上限（美元估算）；0 = 不限制
+    max_llm_spend_usd: Mapped[float] = mapped_column(Float, default=0.0)
     # 重启时同步上游失败原因；成功或未检查则为空
     source_sync_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     # 最近一次成功拉取上游的说明（提交与变更摘要）；无更新则保留上次
@@ -415,6 +419,7 @@ class TokenUsage(Base):
     project_id: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
     phase: Mapped[str] = mapped_column(String(64), nullable=False)
     role: Mapped[str] = mapped_column(String(64), default="")
+    model: Mapped[str | None] = mapped_column(String(256), nullable=True)
     tokens_input: Mapped[int] = mapped_column(Integer, default=0)
     tokens_output: Mapped[int] = mapped_column(Integer, default=0)
     tokens_cached: Mapped[int] = mapped_column(Integer, default=0)
@@ -516,6 +521,7 @@ def _ensure_columns() -> None:
             "codegraph_path": "VARCHAR(1024)",
             "jar_analyzer_path": "VARCHAR(1024)",
             "access_token_hash": "TEXT",
+            "llm_model_prices": "TEXT",
         },
         "file_weights": {
             "claimed_at": "DATETIME",
@@ -523,6 +529,7 @@ def _ensure_columns() -> None:
         },
         "tool_logs": {"error_class": "VARCHAR(32)"},
         "phase_runs": {"file_path": "VARCHAR(1024)"},
+        "token_usages": {"model": "VARCHAR(256)"},
         "projects": {
             "audit_mode": "VARCHAR(32) DEFAULT 'bounty'",
             "bounty_focus": "TEXT",
@@ -554,6 +561,7 @@ def _ensure_columns() -> None:
             "worker_hint": "TEXT",
             "recon_hint": "TEXT",
             "max_token_usage": "INTEGER DEFAULT 0",
+            "max_llm_spend_usd": "REAL DEFAULT 0",
             "code_intel_enabled": "BOOLEAN DEFAULT 0",
             "code_intel_status": "VARCHAR(32) DEFAULT 'pending'",
             "code_intel_done": "BOOLEAN DEFAULT 0",

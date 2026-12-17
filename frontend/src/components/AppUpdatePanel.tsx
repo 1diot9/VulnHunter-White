@@ -218,7 +218,7 @@ export function AppUpdateCard() {
 
   return (
     <>
-      <Card id="app-update">
+      <Card id="app-update" className="scroll-mt-28">
         <CardContent className="space-y-3 p-4">
           <div className="space-y-1.5">
             <LabelRow

@@ -5,7 +5,7 @@ import { manualLabHint, manualLabPlaceholder } from './ManualLabFields'
 import { dockerManualLabHint } from './dockerLabCopy'
 import { MiningPathSelect } from './MiningPathSelect'
 import { ProjectModelSelect } from './ProjectModelSelect'
-import { MaxTokenUsageField, formatMaxTokenUsageInput, parseMaxTokenUsageInput } from './MaxTokenUsageField'
+import { MaxSpendField, formatMaxSpendInput, parseMaxSpendInput } from './MaxSpendField'
 import { TargetKindSelect } from './TargetKindSelect'
 import { VerifierToggle } from './VerifierToggle'
 import { AttackChainToggle } from './AttackChainToggle'
@@ -57,7 +57,7 @@ export function ProjectSettingsButton({
   const [workerHint, setWorkerHint] = useState(project.worker_hint || '')
   const [bountyFocus, setBountyFocus] = useState<string[]>(project.bounty_focus || [...BOUNTY_FOCUS_IDS])
   const [reconHint, setReconHint] = useState(project.recon_hint || '')
-  const [maxTokenUsage, setMaxTokenUsage] = useState(formatMaxTokenUsageInput(project.max_token_usage))
+  const [maxSpend, setMaxSpend] = useState(formatMaxSpendInput(project.max_llm_spend_usd))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const canEditKind = project.status === 'paused' || project.status === 'completed'
@@ -79,7 +79,7 @@ export function ProjectSettingsButton({
     setWorkerHint(project.worker_hint || '')
     setBountyFocus(project.bounty_focus || [...BOUNTY_FOCUS_IDS])
     setReconHint(project.recon_hint || '')
-    setMaxTokenUsage(formatMaxTokenUsageInput(project.max_token_usage))
+    setMaxSpend(formatMaxSpendInput(project.max_llm_spend_usd))
     setError('')
   }, [
     open,
@@ -99,7 +99,7 @@ export function ProjectSettingsButton({
     project.worker_hint,
     project.bounty_focus,
     project.recon_hint,
-    project.max_token_usage,
+    project.max_llm_spend_usd,
   ])
 
   const close = () => {
@@ -132,7 +132,7 @@ export function ProjectSettingsButton({
         worker_hint: workerHint.trim(),
         ...(project.audit_mode === 'bounty' ? { bounty_focus: bountyFocus } : {}),
         recon_hint: reconHint.trim(),
-        max_token_usage: parseMaxTokenUsageInput(maxTokenUsage),
+        max_llm_spend_usd: parseMaxSpendInput(maxSpend),
         ...(canEditKind ? { target_kind: targetKind } : {}),
         ...(canEditPaths
           ? {
@@ -186,7 +186,7 @@ export function ProjectSettingsButton({
               disabled={!canEditKind}
             />
             <ProjectModelSelect value={llmModel} onValueChange={setLlmModel} />
-            <MaxTokenUsageField value={maxTokenUsage} onChange={setMaxTokenUsage} disabled={saving} />
+            <MaxSpendField value={maxSpend} onChange={setMaxSpend} disabled={saving} />
             <ReconHintFields value={reconHint} onChange={setReconHint} disabled={saving} />
             <CodeIntelToggle
               enabled={codeIntel}

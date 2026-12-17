@@ -8,7 +8,7 @@ import { DynamicVerifyToggle, type DynamicVerifyMode } from './DynamicVerifyTogg
 import { ManualLabToggle } from './ManualLabFields'
 import { MiningPathSelect } from './MiningPathSelect'
 import { AdvancedProjectOptions, AdvancedProjectOptionsButton } from './AdvancedProjectOptions'
-import { parseMaxTokenUsageInput } from './MaxTokenUsageField'
+import { parseMaxSpendInput } from './MaxSpendField'
 import { TargetKindSelect } from './TargetKindSelect'
 import { VerifierToggle } from './VerifierToggle'
 import { CodeIntelToggle } from './CodeIntelToggle'
@@ -73,7 +73,7 @@ export function CreateProjectDialog({
   const [llmModel, setLlmModel] = useState('')
   const [workerHint, setWorkerHint] = useState('')
   const [reconHint, setReconHint] = useState('')
-  const [maxTokenUsage, setMaxTokenUsage] = useState('')
+  const [maxSpend, setMaxSpend] = useState('')
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const advancedOpenRef = useRef(false)
   const [busy, setBusy] = useState(false)
@@ -164,7 +164,7 @@ export function CreateProjectDialog({
       llm_model: llmModel,
       worker_hint: workerHint,
       recon_hint: reconHint,
-      max_token_usage: parseMaxTokenUsageInput(maxTokenUsage),
+      max_llm_spend_usd: parseMaxSpendInput(maxSpend),
     }
   }
 
@@ -260,7 +260,7 @@ export function CreateProjectDialog({
               <AdvancedProjectOptionsButton
                 onClick={() => setAdvancedOpen(true)}
                 llmModel={llmModel}
-                maxTokenUsage={maxTokenUsage}
+                maxSpend={maxSpend}
                 workerHint={workerHint}
                 reconHint={reconHint}
                 disabled={busy}
@@ -387,8 +387,8 @@ export function CreateProjectDialog({
         onOpenChange={setAdvancedOpen}
         llmModel={llmModel}
         onLlmModelChange={setLlmModel}
-        maxTokenUsage={maxTokenUsage}
-        onMaxTokenUsageChange={setMaxTokenUsage}
+        maxSpend={maxSpend}
+        onMaxSpendChange={setMaxSpend}
         workerHint={workerHint}
         onWorkerHintChange={setWorkerHint}
         reconHint={reconHint}

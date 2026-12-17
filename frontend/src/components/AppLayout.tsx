@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Link, NavLink, Outlet } from 'react-router-dom'
+import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { Separator } from '@/components/ui/separator'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -22,6 +22,10 @@ export default function AppLayout() {
   const showUpdateNag = updateAvailable && updateMode === 'user'
   const { required, lock } = useAuth()
   const { t } = useI18n()
+  const settingsWide = useLocation().pathname === '/settings'
+  const frame = settingsWide
+    ? 'mx-auto w-full max-w-[1720px] px-4 lg:px-6'
+    : 'mx-auto w-full max-w-7xl px-4'
   const links = [
     { to: '/', label: t('nav.projects') },
     { to: '/discover', label: t('nav.discover') },
@@ -61,7 +65,7 @@ export default function AppLayout() {
   return (
     <div className="flex min-h-screen flex-col bg-background text-foreground">
       <header className="sticky top-0 z-40 shrink-0 border-b border-border bg-background/95 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl items-center gap-6 px-4 py-3">
+        <div className={cn(frame, 'flex items-center gap-6 py-3')}>
           <Link to="/" className="shrink-0 text-lg font-semibold tracking-tight">
             <BrandLogo />
           </Link>
@@ -107,7 +111,7 @@ export default function AppLayout() {
         <AppUpdateBanner available={showUpdateNag} version={updateVersion} sha={updateSha} />
         <Separator />
       </header>
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6">
+      <main className={cn(frame, 'flex-1 py-6')}>
         <Outlet />
       </main>
       <AppFooter />

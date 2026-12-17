@@ -49,7 +49,8 @@ export type Project = {
   llm_model: string
   worker_hint?: string
   recon_hint?: string
-  max_token_usage: number
+  max_llm_spend_usd: number
+  llm_spend_usd: number
   source_sync_error?: string | null
   source_sync_notice?: string | null
   error: string | null
@@ -414,6 +415,7 @@ export type LogEvent = {
   output_tokens?: number
   cached?: number
   total?: number
+  cost_usd?: number
   phase?: string
   phase_label?: string
   tool?: string
@@ -494,6 +496,13 @@ export type LlmPoolEndpoint = {
   disabled: boolean
 }
 
+export type LlmModelPrice = {
+  model: string
+  input_per_million: number
+  output_per_million: number
+  cache_per_million: number
+}
+
 export type Settings = {
   llm_providers: Array<{
     id: string
@@ -522,6 +531,7 @@ export type Settings = {
   codegraph_path: string
   jar_analyzer_path?: string
   access_token_set: boolean
+  llm_model_prices: LlmModelPrice[]
 }
 
 export type LlmEndpointUsage = {
@@ -1040,7 +1050,7 @@ export const api = {
       llm_model?: string
       worker_hint?: string
       recon_hint?: string
-      max_token_usage?: number
+      max_llm_spend_usd?: number
     } = {},
   ) =>
     request<Project>('/api/projects', {
@@ -1069,7 +1079,7 @@ export const api = {
         llm_model: (opts.llm_model || '').trim(),
         worker_hint: opts.worker_hint || '',
         recon_hint: opts.recon_hint || '',
-        max_token_usage: opts.max_token_usage || 0,
+        max_llm_spend_usd: opts.max_llm_spend_usd || 0,
       }),
     }),
   uploadZip: async (
@@ -1095,7 +1105,7 @@ export const api = {
       llm_model?: string
       worker_hint?: string
       recon_hint?: string
-      max_token_usage?: number
+      max_llm_spend_usd?: number
     } = {},
   ) => {
     const fd = new FormData()
@@ -1125,7 +1135,7 @@ export const api = {
     fd.append('llm_model', (opts.llm_model || '').trim())
     fd.append('worker_hint', opts.worker_hint || '')
     fd.append('recon_hint', opts.recon_hint || '')
-    fd.append('max_token_usage', String(opts.max_token_usage || 0))
+    fd.append('max_llm_spend_usd', String(opts.max_llm_spend_usd || 0))
     return request<Project>('/api/projects/upload', {
       method: 'POST',
       body: fd,
@@ -1154,7 +1164,7 @@ export const api = {
       llm_model?: string
       worker_hint?: string
       recon_hint?: string
-      max_token_usage?: number
+      max_llm_spend_usd?: number
     },
   ) =>
     request<Project>(`/api/projects/${id}`, {

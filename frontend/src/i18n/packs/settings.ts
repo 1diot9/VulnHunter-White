@@ -15,6 +15,15 @@ export const settingsPack = {
     'llm.reasonWithDetail': '{kind}：{detail}',
 
     'settings.title': '设置',
+    'settings.nav.label': '本页目录',
+    'settings.nav.update': '软件更新',
+    'settings.nav.token': '访问令牌',
+    'settings.nav.llm': '模型商',
+    'settings.nav.pricing': '模型单价',
+    'settings.nav.accounts': '账号与代理',
+    'settings.nav.tools': '工具',
+    'settings.nav.custom': '挖掘模式',
+    'settings.nav.log': '日志',
     'settings.token.configured': '访问令牌（已配置）',
     'settings.token.unset': '访问令牌（未配置）',
     'settings.token.hint':
@@ -77,6 +86,15 @@ export const settingsPack = {
       '智谱 BigModel 通用端点填 https://open.bigmodel.cn/api/paas/v4；GLM Coding Plan 填 https://open.bigmodel.cn/api/coding/paas/v4，不要填 /api/v1。',
     'settings.fallbackModel': '回退模型',
     'settings.fallbackHint': '端点未填模型时使用；项目级模型仍优先于端点与回退模型。',
+    'settings.pricing.label': '模型单价（$ / 100 万 Token）',
+    'settings.pricing.hint':
+      '用于估算项目 LLM 费用与费用上限，保存后写入 data/model_prices.json。每条用量按模型名匹配单价：费用 = (输入 − 缓存) × 输入单价 + 缓存 × 缓存单价 + 输出 × 输出单价，再除以 1,000,000。未配置单价的模型按 $0 计；缓存单价留空时按输入单价计。',
+    'settings.pricing.colModel': '模型',
+    'settings.pricing.colInput': '输入',
+    'settings.pricing.colOutput': '输出',
+    'settings.pricing.colCache': '缓存',
+    'settings.pricing.sync': '同步端点模型',
+    'settings.pricing.addRow': '添加模型',
     'settings.probe.hint.anthropic':
       '各端点可单独拉取 / 连通测试并选模型。拉取走 GET /models，连通测试发一条极短 POST /messages。',
     'settings.probe.hint.responses':
@@ -275,6 +293,15 @@ export const settingsPack = {
     'llm.reasonWithDetail': '{kind}: {detail}',
 
     'settings.title': 'Settings',
+    'settings.nav.label': 'On this page',
+    'settings.nav.update': 'Updates',
+    'settings.nav.token': 'Access token',
+    'settings.nav.llm': 'Providers',
+    'settings.nav.pricing': 'Prices',
+    'settings.nav.accounts': 'Accounts & proxy',
+    'settings.nav.tools': 'Tools',
+    'settings.nav.custom': 'Mining modes',
+    'settings.nav.log': 'Logs',
     'settings.token.configured': 'Access token (configured)',
     'settings.token.unset': 'Access token (not set)',
     'settings.token.hint':
@@ -340,6 +367,15 @@ export const settingsPack = {
     'settings.fallbackModel': 'Fallback model',
     'settings.fallbackHint':
       'Used when an endpoint has no model. Project-level model still wins over endpoint and fallback.',
+    'settings.pricing.label': 'Model prices ($ / 1M tokens)',
+    'settings.pricing.hint':
+      'Used to estimate project LLM spend and spend caps. Saved to data/model_prices.json. Each usage row is priced by model: cost = (input − cached) × input + cached × cache + output × output, divided by 1,000,000. Models without prices count as $0; empty cache price uses the input price.',
+    'settings.pricing.colModel': 'Model',
+    'settings.pricing.colInput': 'Input',
+    'settings.pricing.colOutput': 'Output',
+    'settings.pricing.colCache': 'Cache',
+    'settings.pricing.sync': 'Sync endpoint models',
+    'settings.pricing.addRow': 'Add model',
     'settings.probe.hint.anthropic':
       'Each endpoint can fetch models / test connectivity and pick a model. Fetch uses GET /models; the test sends a tiny POST /messages.',
     'settings.probe.hint.responses':

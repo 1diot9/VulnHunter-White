@@ -106,7 +106,7 @@ export function CustomAuditModesCard() {
 
   return (
     <>
-      <Card>
+      <Card id="settings-custom" className="scroll-mt-28">
         <CardContent className="space-y-4 p-4">
           <div className="space-y-1.5">
             <Label>{t('settings.custom.label')}</Label>

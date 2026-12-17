@@ -44,6 +44,7 @@ from ..services.llm_settings import (
     apply_endpoints_to_settings_row,
     assert_safe_llm_base_url,
     load_pool_endpoints_raw,
+    apply_model_prices_to_row,
     load_providers_raw,
     merge_endpoints_update,
     merge_providers_update,
@@ -148,6 +149,11 @@ def update_settings(body: SettingsUpdate) -> SettingsOut:
             row.codegraph_path = (body.codegraph_path or "").strip() or None
         if body.jar_analyzer_path is not None:
             row.jar_analyzer_path = (body.jar_analyzer_path or "").strip() or None
+        if body.llm_model_prices is not None:
+            apply_model_prices_to_row(
+                row,
+                [p.model_dump() for p in body.llm_model_prices],
+            )
         db.commit()
         db.refresh(row)
         out = settings_out_from_row(row)

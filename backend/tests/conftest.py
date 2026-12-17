@@ -54,6 +54,8 @@ def tmp_env(tmp_path, monkeypatch):
     import app.services.github_probe as github_probe
     import app.services.pipeline as pipeline
     import app.services.token_budget as token_budget
+    import app.services.spend_budget as spend_budget
+    import app.services.llm_pricing as llm_pricing
     import app.services.verifier as verifier_service
     import app.services.harness_ask as harness_ask
     import app.services.vuln_followup as vuln_followup
@@ -105,6 +107,8 @@ def tmp_env(tmp_path, monkeypatch):
         asset_proof,
         pipeline,
         token_budget,
+        spend_budget,
+        llm_pricing,
         sink_queue,
         bypass_queue,
         conversation_service,

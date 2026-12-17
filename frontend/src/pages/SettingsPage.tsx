@@ -1,9 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
-import { api, formatApiError, setAccessToken, type LlmEndpointUsage, type Settings } from '../api'
+import {
+  api,
+  formatApiError,
+  setAccessToken,
+  type LlmEndpointUsage,
+  type LlmModelPrice,
+  type Settings,
+} from '../api'
 import { CustomAuditModesCard } from '../components/CustomAuditModesCard'
 import { AppUpdateCard } from '../components/AppUpdatePanel'
 import { endpointCooldownReason, endpointSkipLabel } from '../components/LlmThreadUsageBar'
 import { useI18n } from '@/i18n'
+import { cn } from '@/lib/utils'
 import { startVisibilityPoll } from '../lib/visibilityPoll'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -170,6 +178,35 @@ const responsesEndpointHints: EndpointHint[] = [
 type WireApi = 'chat' | 'responses' | 'anthropic'
 type EndpointWire = '' | WireApi
 
+type ModelPriceDraft = {
+  model: string
+  input_per_million: string
+  output_per_million: string
+  cache_per_million: string
+}
+
+function priceDraftFromApi(row: LlmModelPrice): ModelPriceDraft {
+  const fmt = (n: number) => (n > 0 ? String(n) : '')
+  return {
+    model: row.model || '',
+    input_per_million: fmt(row.input_per_million),
+    output_per_million: fmt(row.output_per_million),
+    cache_per_million: fmt(row.cache_per_million),
+  }
+}
+
+function emptyPriceRow(model = ''): ModelPriceDraft {
+  return { model, input_per_million: '', output_per_million: '', cache_per_million: '' }
+}
+
+function parsePriceField(raw: string): number {
+  const text = raw.trim().replace(/,/g, '')
+  if (!text) return 0
+  const n = Number(text)
+  if (!Number.isFinite(n) || n < 0) return 0
+  return n
+}
+
 type EndpointDraft = {
   id: string
   base_url: string
@@ -245,6 +282,69 @@ function draftFromApi(
   }
 }
 
+const SETTINGS_NAV = [
+  { id: 'app-update', labelKey: 'settings.nav.update' },
+  { id: 'settings-token', labelKey: 'settings.nav.token' },
+  { id: 'settings-llm', labelKey: 'settings.nav.llm' },
+  { id: 'settings-pricing', labelKey: 'settings.nav.pricing' },
+  { id: 'settings-accounts', labelKey: 'settings.nav.accounts' },
+  { id: 'settings-tools', labelKey: 'settings.nav.tools' },
+  { id: 'settings-custom', labelKey: 'settings.nav.custom' },
+  { id: 'settings-log', labelKey: 'settings.nav.log' },
+] as const
+
+function SettingsNav() {
+  const { t } = useI18n()
+  const [active, setActive] = useState(SETTINGS_NAV[0].id)
+
+  useEffect(() => {
+    const line = 112
+    function update() {
+      let current: (typeof SETTINGS_NAV)[number]['id'] = SETTINGS_NAV[0].id
+      for (const item of SETTINGS_NAV) {
+        const el = document.getElementById(item.id)
+        if (!el) continue
+        if (el.getBoundingClientRect().top <= line) current = item.id
+      }
+      setActive(current)
+    }
+    update()
+    window.addEventListener('scroll', update, { passive: true })
+    return () => window.removeEventListener('scroll', update)
+  }, [])
+
+  return (
+    <nav
+      aria-label={t('settings.nav.label')}
+      className="mb-4 lg:sticky lg:top-20 lg:mb-0 lg:max-h-[calc(100vh-6.5rem)] lg:overflow-y-auto"
+    >
+      <div className="flex gap-1 overflow-x-auto lg:flex-col lg:gap-0.5">
+        {SETTINGS_NAV.map((item) => {
+          const on = active === item.id
+          return (
+            <button
+              key={item.id}
+              type="button"
+              aria-current={on ? 'location' : undefined}
+              className={cn(
+                'shrink-0 rounded-md px-2.5 py-1.5 text-left text-sm whitespace-nowrap text-muted-foreground hover:bg-muted/60 hover:text-foreground lg:w-full lg:whitespace-normal',
+                on && 'bg-muted font-medium text-foreground',
+              )}
+              onClick={() => {
+                document.getElementById(item.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                history.replaceState(null, '', `#${item.id}`)
+                setActive(item.id)
+              }}
+            >
+              {t(item.labelKey)}
+            </button>
+          )
+        })}
+      </div>
+    </nav>
+  )
+}
+
 export default function SettingsPage() {
   const { t } = useI18n()
   const [s, setS] = useState<Settings | null>(null)
@@ -298,6 +398,7 @@ export default function SettingsPage() {
   const [tokenOk, setTokenOk] = useState<boolean | null>(null)
   const [tokenSaving, setTokenSaving] = useState(false)
   const [epUsage, setEpUsage] = useState<LlmEndpointUsage[]>([])
+  const [modelPrices, setModelPrices] = useState<ModelPriceDraft[]>([])
 
   useEffect(
     () =>
@@ -350,8 +451,31 @@ export default function SettingsPage() {
       setJadxPath(x.jadx_path || '')
       setCodegraphPath(x.codegraph_path || '')
       setJarAnalyzerPath(x.jar_analyzer_path || '')
+      setModelPrices((x.llm_model_prices || []).map(priceDraftFromApi))
     })
   }, [])
+
+  function syncModelPricesFromEndpoints() {
+    const names = new Set<string>()
+    const dm = defaultModel.trim()
+    if (dm) names.add(dm)
+    for (const ep of endpoints) {
+      const m = ep.model.trim()
+      if (m) names.add(m)
+    }
+    setModelPrices((prev) => {
+      const byModel = new Map(prev.map((r) => [r.model.trim(), r] as const))
+      const out: ModelPriceDraft[] = []
+      for (const name of Array.from(names).sort((a, b) => a.localeCompare(b))) {
+        out.push(byModel.get(name) || emptyPriceRow(name))
+      }
+      for (const row of prev) {
+        const m = row.model.trim()
+        if (m && !names.has(m)) out.push(row)
+      }
+      return out
+    })
+  }
 
   const filteredModels = useMemo(() => {
     const q = modelFilter.trim().toLowerCase()
@@ -689,6 +813,14 @@ export default function SettingsPage() {
         reviewer: { provider_id: 'default', model: roleModel, reasoning_effort: '' },
         verifier: { provider_id: 'default', model: roleModel, reasoning_effort: '' },
       }
+      body.llm_model_prices = modelPrices
+        .filter((row) => row.model.trim())
+        .map((row) => ({
+          model: row.model.trim(),
+          input_per_million: parsePriceField(row.input_per_million),
+          output_per_million: parsePriceField(row.output_per_million),
+          cache_per_million: parsePriceField(row.cache_per_million),
+        }))
       const next = await api.putSettings(body)
       setS(next)
       const nextEps =
@@ -708,6 +840,7 @@ export default function SettingsPage() {
       const nextProvider = next.llm_providers?.find((p) => p.id === 'default') || next.llm_providers?.[0]
       if (nextProvider?.wire_api) setWireApi(parseWireApi(nextProvider.wire_api))
       if (next.default_model) setDefaultModel(next.default_model)
+      setModelPrices((next.llm_model_prices || []).map(priceDraftFromApi))
       if (Number.isFinite(next.llm_min_request_interval_sec)) {
         setMinRequestInterval(next.llm_min_request_interval_sec)
       }
@@ -789,6 +922,16 @@ export default function SettingsPage() {
     }
   }
 
+  useEffect(() => {
+    if (!s) return
+    const id = window.location.hash.replace(/^#/, '')
+    if (!id) return
+    const timer = window.setTimeout(() => {
+      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [s])
+
   if (!s) return <div className="text-slate-400">{t('common.loading')}</div>
 
   const endpointHints =
@@ -811,10 +954,12 @@ export default function SettingsPage() {
         : t('settings.help.desc.chat')
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
+    <div className="lg:grid lg:grid-cols-[12.5rem_minmax(0,1fr)] lg:items-start lg:gap-8">
+      <SettingsNav />
+      <div className="min-w-0 space-y-4">
       <h1 className="text-2xl font-semibold">{t('settings.title')}</h1>
       <AppUpdateCard />
-      <Card>
+      <Card id="settings-token" className="scroll-mt-28">
         <CardContent className="space-y-3 p-4">
           <div className="space-y-1.5">
             <Label>
@@ -869,7 +1014,7 @@ export default function SettingsPage() {
           </div>
         </CardContent>
       </Card>
-      <Card>
+      <Card id="settings-llm" className="scroll-mt-28">
         <CardContent className="space-y-3 p-4">
         <div className="space-y-1.5">
           <Label>{t('settings.wire.label')}</Label>
@@ -1165,6 +1310,77 @@ export default function SettingsPage() {
             )}
           </div>
         </div>
+        <div id="settings-pricing" className="scroll-mt-28 space-y-4">
+        <div className="space-y-2">
+          <Label>{t('settings.pricing.label')}</Label>
+          <p className="text-xs leading-relaxed text-muted-foreground">{t('settings.pricing.hint')}</p>
+          <div className="overflow-x-auto rounded-md border border-input">
+            <table className="w-full min-w-[32rem] text-left text-xs">
+              <thead className="bg-muted/40 text-muted-foreground">
+                <tr>
+                  <th className="px-2 py-1.5 font-medium">{t('settings.pricing.colModel')}</th>
+                  <th className="px-2 py-1.5 font-medium">{t('settings.pricing.colInput')}</th>
+                  <th className="px-2 py-1.5 font-medium">{t('settings.pricing.colOutput')}</th>
+                  <th className="px-2 py-1.5 font-medium">{t('settings.pricing.colCache')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {modelPrices.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-2 py-3 text-muted-foreground">
+                      —
+                    </td>
+                  </tr>
+                ) : (
+                  modelPrices.map((row, idx) => (
+                    <tr key={`${row.model}-${idx}`} className="border-t border-input/60">
+                      <td className="px-2 py-1">
+                        <Input
+                          value={row.model}
+                          onChange={(e) =>
+                            setModelPrices((prev) =>
+                              prev.map((r, i) => (i === idx ? { ...r, model: e.target.value } : r)),
+                            )
+                          }
+                          className="h-8 text-xs"
+                        />
+                      </td>
+                      {(['input_per_million', 'output_per_million', 'cache_per_million'] as const).map((field) => (
+                        <td key={field} className="px-2 py-1">
+                          <Input
+                            type="number"
+                            min={0}
+                            step={0.01}
+                            value={row[field]}
+                            onChange={(e) =>
+                              setModelPrices((prev) =>
+                                prev.map((r, i) => (i === idx ? { ...r, [field]: e.target.value } : r)),
+                              )
+                            }
+                            className="h-8 text-xs"
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={syncModelPricesFromEndpoints}>
+              {t('settings.pricing.sync')}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setModelPrices((prev) => [...prev, emptyPriceRow()])}
+            >
+              {t('settings.pricing.addRow')}
+            </Button>
+          </div>
+        </div>
         <div className="space-y-1.5">
           <Label>{t('settings.contextWindow')}</Label>
           <Input
@@ -1173,6 +1389,8 @@ export default function SettingsPage() {
             onChange={(e) => setContextWindow(Number(e.target.value) || 128000)}
           />
         </div>
+        </div>
+        <div id="settings-accounts" className="scroll-mt-28 space-y-3">
         <div className="space-y-1.5">
           <Label>
             {s.github_pat_set ? t('settings.github.configured') : t('settings.github.private')}
@@ -1255,6 +1473,8 @@ export default function SettingsPage() {
           />
           <div className="text-xs text-slate-500">{t('settings.chatProxy.hint')}</div>
         </div>
+        </div>
+        <div id="settings-tools" className="scroll-mt-28 space-y-3">
         <div className="space-y-1.5">
           <Label>{t('settings.cliDir')}</Label>
           <Input
@@ -1339,6 +1559,7 @@ export default function SettingsPage() {
           ) : null}
           <div className="text-xs text-slate-500">{t('settings.jarAnalyzer.hint')}</div>
         </div>
+        </div>
         <div className="flex items-center gap-3">
           <Button onClick={save}>{t('common.save')}</Button>
           {msg ? <span className="text-sm text-slate-300">{msg}</span> : null}
@@ -1346,7 +1567,7 @@ export default function SettingsPage() {
         </CardContent>
       </Card>
       <CustomAuditModesCard />
-      <Card>
+      <Card id="settings-log" className="scroll-mt-28">
         <CardContent className="space-y-3 p-4">
           <div className="space-y-1.5">
             <Label>{t('settings.log.title')}</Label>
@@ -1457,6 +1678,7 @@ export default function SettingsPage() {
           </div>
         </DialogContent>
       </Dialog>
+      </div>
     </div>
   )
 }

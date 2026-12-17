@@ -2,12 +2,12 @@ export const componentsPack = {
   zh: {
     'comp.adv.title': '高级选项',
     'comp.adv.body':
-      '可选。项目模型、Token 上限、Recon 提示与挖掘 Worker 提示不影响挖掘路径和验证方式；下一轮 Agent 生效。',
+      '可选。项目模型、LLM 费用上限、Recon 提示与挖掘 Worker 提示不影响挖掘路径和验证方式；下一轮 Agent 生效。',
     'comp.adv.configured': '已设置 {n} 项',
-    'comp.adv.summary': '项目模型、Token 上限、Recon 提示与挖掘 Worker 提示。',
+    'comp.adv.summary': '项目模型、LLM 费用上限、Recon 提示与挖掘 Worker 提示。',
     'comp.adv.setList': ' 已设置：{items}。',
     'comp.adv.item.model': '项目模型',
-    'comp.adv.item.token': 'Token 上限',
+    'comp.adv.item.spend': '费用上限',
     'comp.adv.item.recon': 'Recon 提示',
     'comp.adv.item.worker': '挖掘提示',
     'comp.attackChain.title': '攻击链串联',
@@ -22,7 +22,7 @@ export const componentsPack = {
       '与侦察并列。勾选后由地图 Agent 点名 CodeGraph（src/）与/或 Jar Analyzer（业务 jar）再建图，供 Worker / Reviewer 查询。失败会降级，不阻塞审计。默认关闭以省磁盘；关闭会删除该项目索引。',
     'comp.create.title': '创建项目',
     'comp.create.body':
-      '导入 GitHub 仓库或源码 zip。可选择审计对象、赏金/全量/自定义模式、代码库阶段、挖掘路径与验证方式；项目模型、Token 上限与阶段提示在高级选项中。',
+      '导入 GitHub 仓库或源码 zip。可选择审计对象、赏金/全量/自定义模式、代码库阶段、挖掘路径与验证方式；项目模型、LLM 费用上限与阶段提示在高级选项中。',
     'comp.create.needCustom': '请先选择自定义审计模式（可在设置页创建）',
     'comp.create.needManual': '人工靶场须填写环境说明（地址/账号等）',
     'comp.create.zipTimeout': '源码 zip 上传超时，请检查体积后重试，或改用 GitHub 导入',
@@ -46,15 +46,15 @@ export const componentsPack = {
       '适用于需人工搭建的漏洞环境。填写地址/账号等说明后，审核时优先用该描述，不可达再回退 Docker 靶场。创建后也可在项目配置中补充，下一轮审核生效。',
     'comp.manual.placeholder':
       '例如：靶场 http://127.0.0.1:8080 ，账号 admin/admin，登录入口 /login。也可补充路径、鉴权头等。',
-    'comp.token.hint':
-      '按本项目全部 Agent 的输入 + 输出 Token 合计。到达后自动暂停全部阶段；在项目配置中提高上限（或改为不限制）后再续跑。留空或 0 表示不限制。',
-    'comp.token.unlimited': '不限制',
-    'comp.token.m100': '100 万',
-    'comp.token.m500': '500 万',
-    'comp.token.m1000': '1000 万',
-    'comp.token.invalid': 'Token 上限必须是非负整数，0 表示不限制',
-    'comp.token.label': '最大 Token 使用量',
-    'comp.token.placeholder': '0 或不填表示不限制',
+    'comp.spend.hint':
+      '按设置页各模型单价估算本项目全部 Agent 的 LLM 费用。到达上限后自动暂停；在项目配置中提高上限或改为不限制后再续跑。未填单价的模型按 $0 计。单价为每 100 万 Token；缓存 Token 从输入中扣除后按缓存单价计。',
+    'comp.spend.unlimited': '不限制',
+    'comp.spend.p10': '$10',
+    'comp.spend.p50': '$50',
+    'comp.spend.p100': '$100',
+    'comp.spend.invalid': '费用上限必须是非负数，0 表示不限制',
+    'comp.spend.label': '最大 LLM 费用',
+    'comp.spend.placeholder': '0 或不填表示不限制',
     'comp.mine.title': '挖掘路径',
     'comp.mine.heuristic': '启发式挖掘',
     'comp.mine.heuristicHint':
@@ -88,7 +88,7 @@ export const componentsPack = {
     'comp.run.doneNoPause': '已完成项目不可暂停',
     'comp.run.alreadyPaused': '项目已暂停',
     'comp.run.stoppedNoPause': '已停止项目无需暂停',
-    'comp.run.tokenCap': '已达到 Token 上限，请在项目配置中提高上限后再启动',
+    'comp.run.spendCap': '已达到 LLM 费用上限，请在项目配置中提高上限后再启动',
     'comp.run.alreadyRunning': '项目已在运行',
     'comp.run.pauseAria': '暂停项目',
     'comp.run.startAria': '启动项目',
@@ -99,10 +99,10 @@ export const componentsPack = {
     'comp.settings.btn': '项目配置',
     'comp.settings.title': '项目配置',
     'comp.settings.bodyHead':
-      '审计运行中也可修改模型、Token 上限、Recon 提示、挖掘提示、验证方式与互联网验证。审计对象、代码库与挖掘路径仅在项目暂停或完成后可改',
+      '审计运行中也可修改模型、费用上限、Recon 提示、挖掘提示、验证方式与互联网验证。审计对象、代码库与挖掘路径仅在项目暂停或完成后可改',
     'comp.settings.bodyDocker': '；人工靶场说明仅靶场动态下生效',
     'comp.settings.bodyManual': '；人工靶场须填写环境说明',
-    'comp.settings.bodyTail': '。模型与阶段提示对下一轮 Agent 生效。到达 Token 上限后会自动暂停，提高上限后再续跑。',
+    'comp.settings.bodyTail': '。模型与阶段提示对下一轮 Agent 生效。到达费用上限后会自动暂停，提高上限后再续跑。',
     'comp.settings.manualDesc': '人工靶场描述',
     'comp.settings.saving': '保存中…',
     'comp.reconHint.hint':
@@ -299,12 +299,12 @@ export const componentsPack = {
   en: {
     'comp.adv.title': 'Advanced options',
     'comp.adv.body':
-      'Optional. Project model, token cap, Recon hint, and mining Worker hint do not change mining paths or verification; they apply on the next Agent round.',
+      'Optional. Project model, LLM spend cap, Recon hint, and mining Worker hint do not change mining paths or verification; they apply on the next Agent round.',
     'comp.adv.configured': '{n} set',
-    'comp.adv.summary': 'Project model, token cap, Recon hint, and mining Worker hint.',
+    'comp.adv.summary': 'Project model, LLM spend cap, Recon hint, and mining Worker hint.',
     'comp.adv.setList': ' Set: {items}.',
     'comp.adv.item.model': 'Project model',
-    'comp.adv.item.token': 'Token cap',
+    'comp.adv.item.spend': 'Spend cap',
     'comp.adv.item.recon': 'Recon hint',
     'comp.adv.item.worker': 'Mining hint',
     'comp.attackChain.title': 'Attack chaining',
@@ -319,7 +319,7 @@ export const componentsPack = {
       'Beside Recon. When checked, the map Agent names CodeGraph (src/) and/or Jar Analyzer (business jars) before build; Worker / Reviewer query the graphs. Failures degrade and do not block the audit. Off by default to save disk; turning it off deletes this project’s index.',
     'comp.create.title': 'Create project',
     'comp.create.body':
-      'Import a GitHub repo or source zip. Choose audit target, bounty / full / custom mode, code intel, mining paths, and verification. Project model, token cap, and phase hints are under Advanced.',
+      'Import a GitHub repo or source zip. Choose audit target, bounty / full / custom mode, code intel, mining paths, and verification. Project model, LLM spend cap, and phase hints are under Advanced.',
     'comp.create.needCustom': 'Choose a custom audit mode first (create one on Settings).',
     'comp.create.needManual': 'Manual lab requires environment notes (URL, accounts, etc.).',
     'comp.create.zipTimeout': 'Source zip upload timed out. Check size and retry, or import from GitHub.',
@@ -344,15 +344,15 @@ export const componentsPack = {
       'For labs you set up yourself. After you fill URL/accounts, review prefers that description and falls back to Docker if unreachable. You can also add notes later in project settings; they apply on the next review round.',
     'comp.manual.placeholder':
       'e.g. lab http://127.0.0.1:8080, account admin/admin, login /login. You can also add paths or auth headers.',
-    'comp.token.hint':
-      'Sum of all Agent input + output tokens for this project. Hitting the cap pauses every stage; raise it (or set unlimited) in project settings, then resume. Empty or 0 means unlimited.',
-    'comp.token.unlimited': 'Unlimited',
-    'comp.token.m100': '1M',
-    'comp.token.m500': '5M',
-    'comp.token.m1000': '10M',
-    'comp.token.invalid': 'Token cap must be a non-negative integer; 0 means unlimited',
-    'comp.token.label': 'Max token usage',
-    'comp.token.placeholder': '0 or empty = unlimited',
+    'comp.spend.hint':
+      'Estimated LLM cost for all Agents on this project, using per-model prices from Settings. Hitting the cap pauses every stage; raise it or set unlimited in project settings, then resume. Models without prices count as $0. Prices are $ per 1M tokens; cached tokens are subtracted from input and billed at the cache price.',
+    'comp.spend.unlimited': 'Unlimited',
+    'comp.spend.p10': '$10',
+    'comp.spend.p50': '$50',
+    'comp.spend.p100': '$100',
+    'comp.spend.invalid': 'Spend cap must be a non-negative number; 0 means unlimited',
+    'comp.spend.label': 'Max LLM spend',
+    'comp.spend.placeholder': '0 or empty = unlimited',
     'comp.mine.title': 'Mining paths',
     'comp.mine.heuristic': 'Heuristic mining',
     'comp.mine.heuristicHint':
@@ -388,7 +388,7 @@ export const componentsPack = {
     'comp.run.doneNoPause': 'Completed projects cannot be paused',
     'comp.run.alreadyPaused': 'Project is already paused',
     'comp.run.stoppedNoPause': 'Stopped projects do not need pause',
-    'comp.run.tokenCap': 'Token cap reached. Raise it in project settings, then start.',
+    'comp.run.spendCap': 'LLM spend cap reached. Raise it in project settings, then start.',
     'comp.run.alreadyRunning': 'Project is already running',
     'comp.run.pauseAria': 'Pause project',
     'comp.run.startAria': 'Start project',
@@ -399,11 +399,11 @@ export const componentsPack = {
     'comp.settings.btn': 'Project settings',
     'comp.settings.title': 'Project settings',
     'comp.settings.bodyHead':
-      'You can change model, token cap, Recon hint, mining hint, verification, and internet verify while the audit runs. Audit target, code intel, and mining paths only change when paused or completed',
+      'You can change model, spend cap, Recon hint, mining hint, verification, and internet verify while the audit runs. Audit target, code intel, and mining paths only change when paused or completed',
     'comp.settings.bodyDocker': '; manual-lab notes apply only in lab dynamic mode',
     'comp.settings.bodyManual': '; manual lab requires environment notes',
     'comp.settings.bodyTail':
-      '. Model and phase hints apply on the next Agent round. Hitting the token cap pauses automatically; raise it, then resume.',
+      '. Model and phase hints apply on the next Agent round. Hitting the spend cap pauses automatically; raise it, then resume.',
     'comp.settings.manualDesc': 'Manual lab description',
     'comp.settings.saving': 'Saving…',
     'comp.reconHint.hint':

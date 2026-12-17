@@ -4,6 +4,7 @@ import { Input } from '@/components/ui/input'
 import type { LogEvent } from '../api'
 import { useI18n } from '@/i18n'
 import { t as translate } from '@/i18n/t'
+import { formatCacheRate, formatTokens, formatUsd } from '@/lib/utils'
 
 type Props = {
   events: LogEvent[]
@@ -177,11 +178,7 @@ function LogLine({ ev }: { ev: LogEvent }) {
       (ev.text || ev.output || translate('flow.log.toolFail')) +
       (ev.traceback ? `\n${ev.traceback}` : '')
   } else if (k === 'tokens') {
-    const cached = Number(ev.cached) || 0
-    body =
-      `tokens: ${ev.total ?? 0} (in ${ev.input ?? 0} / out ${ev.output_tokens ?? ev.output ?? 0}` +
-      (cached > 0 ? ` / cache ${cached}` : '') +
-      ')'
+    body = ''
   } else if (k === 'error') {
     body = ev.text || ''
   } else if (k === 'system') {
@@ -216,16 +213,30 @@ function LogLine({ ev }: { ev: LogEvent }) {
         {tag}
       </span>
       {label ? <span className="vh-log-phase">{label}</span> : null}
-      <span
-        className={
-          'vh-log-body' +
-          (k === 'cmd' || k === 'tool_exec_error' ? ' cmd-text' : '') +
-          (k === 'error' || k === 'tool_exec_error' ? ' error-text' : '')
-        }
-        onClick={collapsible && !expanded ? () => setExpanded(true) : undefined}
-      >
-        {shown}
-      </span>
+      {k === 'tokens' ? (
+        <span className="vh-log-body inline-flex flex-col leading-tight">
+          <span>{typeof ev.cost_usd === 'number' ? formatUsd(ev.cost_usd) : '—'}</span>
+          <span className="text-[10px] opacity-70">
+            {translate('tokens.usage', {
+              spend: typeof ev.cost_usd === 'number' ? formatUsd(ev.cost_usd) : formatUsd(0),
+              input: formatTokens(Number(ev.input ?? 0)),
+              output: formatTokens(Number(ev.output_tokens ?? ev.output ?? 0)),
+              cache: formatCacheRate(Number(ev.cached ?? 0), Number(ev.input ?? 0)),
+            })}
+          </span>
+        </span>
+      ) : (
+        <span
+          className={
+            'vh-log-body' +
+            (k === 'cmd' || k === 'tool_exec_error' ? ' cmd-text' : '') +
+            (k === 'error' || k === 'tool_exec_error' ? ' error-text' : '')
+          }
+          onClick={collapsible && !expanded ? () => setExpanded(true) : undefined}
+        >
+          {shown}
+        </span>
+      )}
       {collapsible ? (
         <>
           {!expanded && hidden > 0 ? <span className="vh-line-hint">{translate('flow.log.hiddenLines', { hidden })}</span> : null}

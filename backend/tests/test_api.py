@@ -823,7 +823,7 @@ def test_create_github_audit_mode_defaults_bounty(tmp_env, monkeypatch):
         assert created.json()["llm_model"] == ""
         assert created.json()["worker_hint"] == ""
         assert created.json()["recon_hint"] == ""
-        assert created.json()["max_token_usage"] == 0
+        assert created.json()["max_llm_spend_usd"] == 0
         full = client.post(
             "/api/projects",
             json={

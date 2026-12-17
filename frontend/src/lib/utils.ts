@@ -663,33 +663,30 @@ export function formatCacheRate(
   return `${pct.toFixed(1).replace(/\.0$/, '')}%`
 }
 
-export function formatTokenUsage(p: {
-  tokens_input?: number | null
-  tokens_output?: number | null
-  tokens_cached?: number | null
-  max_token_usage?: number | null
-}): string {
-  const input = p.tokens_input ?? 0
-  const output = p.tokens_output ?? 0
-  const cached = p.tokens_cached ?? 0
-  const cap = p.max_token_usage ?? 0
-  const used = t('tokens.usage', {
-    input: formatTokens(input),
-    output: formatTokens(output),
-    cache: formatCacheRate(cached, input),
-  })
-  if (cap > 0) return t('tokens.usageCap', { used, cap: formatTokens(cap) })
-  return used
+export function formatUsd(amount: number | null | undefined): string {
+  const n = Number(amount ?? 0)
+  if (!Number.isFinite(n) || n <= 0) return '$0'
+  if (n >= 100) return `$${n.toFixed(2)}`
+  if (n >= 1) return `$${n.toFixed(2)}`
+  if (n >= 0.01) return `$${n.toFixed(2)}`
+  return `$${n.toFixed(4)}`
 }
 
-export function tokenBudgetReached(p: {
-  tokens_input?: number | null
-  tokens_output?: number | null
-  max_token_usage?: number | null
+export function spendBudgetReached(p: {
+  llm_spend_usd?: number | null
+  max_llm_spend_usd?: number | null
 }): boolean {
-  const cap = p.max_token_usage ?? 0
+  const cap = p.max_llm_spend_usd ?? 0
   if (cap <= 0) return false
-  return (p.tokens_input ?? 0) + (p.tokens_output ?? 0) >= cap
+  return (p.llm_spend_usd ?? 0) >= cap - 1e-9
+}
+
+/** @deprecated use spendBudgetReached */
+export function tokenBudgetReached(p: {
+  llm_spend_usd?: number | null
+  max_llm_spend_usd?: number | null
+}): boolean {
+  return spendBudgetReached(p)
 }
 
 export function saveBlob(blob: Blob, filename: string) {

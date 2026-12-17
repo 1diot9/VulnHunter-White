@@ -54,6 +54,20 @@ class LlmRoleAssignment(BaseModel):
     reasoning_effort: str = ""
 
 
+class LlmModelPriceIn(BaseModel):
+    model: str = Field(min_length=1, max_length=256)
+    input_per_million: float = Field(default=0, ge=0)
+    output_per_million: float = Field(default=0, ge=0)
+    cache_per_million: float = Field(default=0, ge=0)
+
+
+class LlmModelPriceOut(BaseModel):
+    model: str
+    input_per_million: float = 0
+    output_per_million: float = 0
+    cache_per_million: float = 0
+
+
 class SettingsOut(BaseModel):
     llm_providers: list[LlmProviderOut] = Field(default_factory=list)
     llm_roles: dict[str, LlmRoleAssignment] = Field(default_factory=dict)
@@ -74,6 +88,7 @@ class SettingsOut(BaseModel):
     codegraph_path: str = ""
     jar_analyzer_path: str = ""
     access_token_set: bool = False
+    llm_model_prices: list[LlmModelPriceOut] = Field(default_factory=list)
 
 
 class LlmEndpointUsageOut(BaseModel):
@@ -113,6 +128,7 @@ class SettingsUpdate(BaseModel):
     jadx_path: str | None = None
     codegraph_path: str | None = None
     jar_analyzer_path: str | None = None
+    llm_model_prices: list[LlmModelPriceIn] | None = None
 
 
 class AccessTokenUpdate(BaseModel):
@@ -436,7 +452,7 @@ class ProjectCreate(BaseModel):
     llm_model: str = Field(default="", max_length=256)
     worker_hint: str = Field(default="", max_length=WORKER_HINT_MAX)
     recon_hint: str = Field(default="", max_length=RECON_HINT_MAX)
-    max_token_usage: int = Field(default=0, ge=0, le=1_000_000_000_000)
+    max_llm_spend_usd: float = Field(default=0, ge=0, le=1_000_000_000)
 
 
 class ProjectUpdate(BaseModel):
@@ -459,7 +475,7 @@ class ProjectUpdate(BaseModel):
     llm_model: str | None = Field(default=None, max_length=256)
     worker_hint: str | None = Field(default=None, max_length=WORKER_HINT_MAX)
     recon_hint: str | None = Field(default=None, max_length=RECON_HINT_MAX)
-    max_token_usage: int | None = Field(default=None, ge=0, le=1_000_000_000_000)
+    max_llm_spend_usd: float | None = Field(default=None, ge=0, le=1_000_000_000)
 
 
 class WeightExtOut(BaseModel):
@@ -511,7 +527,8 @@ class ProjectOut(BaseModel):
     llm_model: str = ""
     worker_hint: str = ""
     recon_hint: str = ""
-    max_token_usage: int = 0
+    max_llm_spend_usd: float = 0
+    llm_spend_usd: float = 0
     source_sync_error: str | None = None
     source_sync_notice: str | None = None
     error: str | None = None
@@ -593,7 +610,8 @@ class ProjectListItemOut(BaseModel):
     fast_stopped: bool = False
     bypass_stopped: bool = False
     llm_model: str = ""
-    max_token_usage: int = 0
+    max_llm_spend_usd: float = 0
+    llm_spend_usd: float = 0
     source_sync_error: str | None = None
     source_sync_notice: str | None = None
     error: str | None = None

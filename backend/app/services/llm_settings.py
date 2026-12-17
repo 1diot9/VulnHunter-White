@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 from ..models import AppSettings, Project, SessionLocal
 from ..config import settings
 from ..schemas import (
+    LlmModelPriceOut,
     LlmPoolEndpointIn,
     LlmPoolEndpointOut,
     LlmProviderIn,
@@ -19,6 +20,7 @@ from ..schemas import (
     LlmRoleAssignment,
     SettingsOut,
 )
+from .llm_pricing import load_llm_model_prices_raw, merge_prices_update, prices_for_api
 from .access_token import is_access_token_configured
 from .llm_gate import clamp_min_request_interval
 
@@ -588,6 +590,20 @@ def _proxy_for_api(row: AppSettings, field: str, *env_attrs: str) -> str:
     return ""
 
 
+def _model_prices_for_settings(row: AppSettings | None) -> list[LlmModelPriceOut]:
+    return [LlmModelPriceOut(**item) for item in prices_for_api(load_llm_model_prices_raw(row))]
+
+
+def apply_model_prices_to_row(row: AppSettings, incoming: list[dict[str, Any]] | None) -> None:
+    if incoming is None:
+        return
+    merged = merge_prices_update({}, incoming)
+    row.llm_model_prices = json.dumps(merged, ensure_ascii=False)
+    from .llm_pricing import write_price_file
+
+    write_price_file(merged)
+
+
 def settings_out_from_row(row: AppSettings) -> SettingsOut:
     endpoints = endpoints_for_api(row)
     enabled_caps = [ep.max_inflight for ep in endpoints if not ep.disabled]
@@ -621,6 +637,7 @@ def settings_out_from_row(row: AppSettings) -> SettingsOut:
         jar_analyzer_path=(getattr(row, "jar_analyzer_path", None) or "").strip()
         or (getattr(settings, "jar_analyzer_path", None) or "").strip(),
         access_token_set=is_access_token_configured(row),
+        llm_model_prices=_model_prices_for_settings(row),
     )
 
 
