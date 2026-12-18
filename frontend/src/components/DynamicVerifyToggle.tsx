@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { useI18n } from '@/i18n'
 import { t } from '@/i18n/t'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -87,6 +88,7 @@ export function DynamicVerifyToggle({
   onModeChange,
   onEnabledChange,
   dockerLabBuildEnabled = true,
+  guideOpen = false,
 }: {
   mode?: string | null
   enabled?: boolean
@@ -94,8 +96,10 @@ export function DynamicVerifyToggle({
   onEnabledChange?: (enabled: boolean) => void
   /** False in Docker Desktop edition — hide auto Docker lab, show 人工靶场. */
   dockerLabBuildEnabled?: boolean
+  guideOpen?: boolean
 }) {
   const { t } = useI18n()
+  const [menuOpen, setMenuOpen] = useState(false)
   const value = normalizeDynamicVerifyMode(mode, enabled)
   const options = verifyOptionsForRuntime(dockerLabBuildEnabled)
   return (
@@ -103,7 +107,13 @@ export function DynamicVerifyToggle({
       <div className="text-sm font-medium">{t('verify.title')}</div>
       <Select
         value={value}
+        open={guideOpen || menuOpen}
+        modal={!guideOpen}
+        onOpenChange={(open) => {
+          if (!guideOpen) setMenuOpen(open)
+        }}
         onValueChange={(next) => {
+          if (guideOpen) return
           if (next !== 'off' && next !== 'lab' && next !== 'harness') return
           onModeChange?.(next)
           onEnabledChange?.(next !== 'off')
@@ -112,7 +122,12 @@ export function DynamicVerifyToggle({
         <SelectTrigger className="mt-1.5 w-auto min-w-36">
           <SelectValue>{formatDynamicVerifyMode(value, enabled, dockerLabBuildEnabled)}</SelectValue>
         </SelectTrigger>
-        <SelectContent className="w-auto min-w-80 max-w-96" alignItemWithTrigger={false} align="start">
+        <SelectContent
+          className="w-auto min-w-80 max-w-96"
+          alignItemWithTrigger={false}
+          align="start"
+          data-guide-target={guideOpen ? 'verify' : undefined}
+        >
           {options.map((opt) => (
             <SelectItem key={opt.value} value={opt.value} className="items-start py-2">
               <span className="flex max-w-80 flex-col gap-0.5 whitespace-normal">

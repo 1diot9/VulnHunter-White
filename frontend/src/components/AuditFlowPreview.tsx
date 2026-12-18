@@ -114,6 +114,7 @@ type FlowNode = {
   id: string
   title: string
   tag?: string
+  recommended?: boolean
   skipped?: boolean
   toggleable?: boolean
   body: string
@@ -209,6 +210,7 @@ function buildNodes(t: Translate, {
     {
       id: 'bypass',
       title: t('mining.bypass'),
+      recommended: interactive,
       tag: bypassOn ? scopeTag : offTag,
       skipped: !bypassOn,
       toggleable: interactive,
@@ -223,6 +225,7 @@ function buildNodes(t: Translate, {
     {
       id: 'unconstrained',
       title: t('mining.unconstrained'),
+      recommended: interactive,
       tag: unconstrainedOn ? t('flow.preview.tag.bounty') : offTag,
       skipped: !unconstrainedOn,
       toggleable: interactive,
@@ -377,7 +380,7 @@ function ReconTiles({
 }) {
   const { t } = useI18n()
   return (
-    <div className="mt-2 grid grid-cols-2 gap-1.5" data-tour="create-recon">
+    <div className="mt-2 grid grid-cols-2 gap-1.5">
       {chips.map((chip) => {
         const locked = Boolean(chip.locked) || !chip.toggleId
         const on = chip.on !== false
@@ -497,7 +500,11 @@ function FlowBox({
           className="absolute inset-0 z-0 cursor-pointer rounded-[inherit] focus-visible:outline-none"
           title={node.hint}
           aria-pressed={!node.skipped}
-          aria-label={`${node.title}. ${node.skipped ? t('flow.preview.toggleOff') : t('flow.preview.toggleOn')}`}
+          aria-label={[
+            node.title,
+            node.recommended ? t('flow.preview.recommended') : null,
+            node.skipped ? t('flow.preview.toggleOff') : t('flow.preview.toggleOn'),
+          ].filter(Boolean).join(' · ')}
           onClick={() => {
             if (isToggleId(node.id)) onToggle?.(node.id)
           }}
@@ -505,8 +512,13 @@ function FlowBox({
       ) : null}
       <div className={cn('relative z-10', toggleable && 'pointer-events-none')}>
         <FlowTip hint={node.hint}>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
             <span className="text-sm font-medium">{node.title}</span>
+            {node.recommended ? (
+              <Badge variant="warning" className="h-4 px-1.5 text-[10px] text-amber-800 dark:text-amber-200">
+                {t('flow.preview.recommended')}
+              </Badge>
+            ) : null}
             {node.tag ? (
               <Badge variant={node.skipped ? 'outline' : 'info'} className="h-4 px-1.5 text-[10px]">
                 {node.tag}
@@ -606,7 +618,7 @@ function FlowFork({ nodes, ...actions }: { nodes: FlowNode[] } & BoxActions) {
   if (nodes.length === 0) return null
   if (nodes.length === 1) {
     return (
-      <div data-tour="create-mines">
+      <div data-guide-anchor="mines">
         <FlowConnector />
         <FlowBox node={nodes[0]} {...actions} />
       </div>
@@ -614,7 +626,7 @@ function FlowFork({ nodes, ...actions }: { nodes: FlowNode[] } & BoxActions) {
   }
   if (nodes.length >= 4) {
     return (
-      <div data-tour="create-mines">
+      <div data-guide-anchor="mines">
         <FlowConnector />
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {nodes.map((node) => (
@@ -626,7 +638,7 @@ function FlowFork({ nodes, ...actions }: { nodes: FlowNode[] } & BoxActions) {
     )
   }
   return (
-    <div data-tour="create-mines">
+    <div data-guide-anchor="mines">
       <div className="mx-auto h-3 w-px bg-slate-600" aria-hidden />
       <div
         className={cn(
@@ -697,7 +709,7 @@ export function AuditFlowPreview(props: PreviewProps) {
       >
         {props.notice ? <p className="text-[11px] leading-relaxed text-amber-200">{props.notice}</p> : null}
         <div>
-          <div className="grid grid-cols-2 items-stretch gap-2">
+          <div className="grid grid-cols-2 items-stretch gap-2" data-guide-anchor="recon">
             {startStages.map((node) => (
               <FlowBox key={node.id} node={node} {...actions} />
             ))}

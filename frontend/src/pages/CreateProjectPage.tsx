@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, formatApiError, type CustomAuditMode } from '../api'
 import { AuditModeDialog, AuditModeDialogButton } from '../components/AuditModeDialog'
-import { BOUNTY_FOCUS_IDS } from '../components/BountyFocusDialog'
+import { DEFAULT_BOUNTY_FOCUS_IDS } from '../components/BountyFocusDialog'
 import { AuditFlowPreview, type FlowToggleId } from '../components/AuditFlowPreview'
-import { CreateProjectGuide, createGuideSeen } from '../components/CreateProjectGuide'
+import { CreateProjectGuide, createGuideSeen, markCreateGuideSeen, type CreateGuideStep } from '../components/CreateProjectGuide'
 import { DynamicVerifyToggle, type DynamicVerifyMode } from '../components/DynamicVerifyToggle'
 import { ManualLabToggle } from '../components/ManualLabFields'
 import { applyMiningPathToggle, applyReconToggle, type ReconOptionId } from '../components/MiningPathSelect'
@@ -16,7 +16,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { cn, VULN_CATEGORY_VALUES, type AuditMode, type TargetKind, type VulnCategory } from '@/lib/utils'
+import { cn, type AuditMode, type TargetKind, type VulnCategory } from '@/lib/utils'
 import { useRuntime } from '@/lib/runtime'
 import { useI18n } from '@/i18n'
 import { dockerManualLabHint } from '../components/dockerLabCopy'
@@ -39,9 +39,9 @@ export default function CreateProjectPage() {
   const initialTargetKind = readTargetKind(searchParams.get('kind'))
   const [url, setUrl] = useState(initialUrl)
   const [auditMode, setAuditMode] = useState<AuditMode>('bounty')
-  const [bountyFocus, setBountyFocus] = useState<string[]>([...BOUNTY_FOCUS_IDS])
+  const [bountyFocus, setBountyFocus] = useState<string[]>([...DEFAULT_BOUNTY_FOCUS_IDS])
   const [modeOpen, setModeOpen] = useState(false)
-  const [vulnCategories, setVulnCategories] = useState<VulnCategory[]>([...VULN_CATEGORY_VALUES])
+  const [vulnCategories, setVulnCategories] = useState<VulnCategory[]>(['frontend'])
   const [targetKind, setTargetKind] = useState<TargetKind>(initialTargetKind || 'web')
   const [verifyTouched, setVerifyTouched] = useState(false)
   const [customModes, setCustomModes] = useState<CustomAuditMode[]>([])
@@ -60,7 +60,7 @@ export default function CreateProjectPage() {
   const [fastEnabled, setFastEnabled] = useState(false)
   const [bypassEnabled, setBypassEnabled] = useState(false)
   const [unconstrainedEnabled, setUnconstrainedEnabled] = useState(true)
-  const [guideOpen, setGuideOpen] = useState(false)
+  const [guideStep, setGuideStep] = useState<CreateGuideStep | null>(null)
   const [llmModel, setLlmModel] = useState('')
   const [workerHint, setWorkerHint] = useState('')
   const [reconHint, setReconHint] = useState('')
@@ -87,7 +87,7 @@ export default function CreateProjectPage() {
   }, [])
 
   useEffect(() => {
-    if (!createGuideSeen()) setGuideOpen(true)
+    if (!createGuideSeen()) setGuideStep('target')
   }, [])
 
   useEffect(() => {
@@ -284,6 +284,20 @@ export default function CreateProjectPage() {
     }
   }
 
+  function closeGuide() {
+    markCreateGuideSeen()
+    setGuideStep(null)
+  }
+
+  const guide = guideStep ? (
+    <CreateProjectGuide
+      step={guideStep}
+      onStepChange={setGuideStep}
+      onClose={closeGuide}
+      dockerLabBuildEnabled={dockerLabBuildEnabled}
+    />
+  ) : null
+
   return (
     <div className="w-full space-y-4">
       <div>
@@ -297,9 +311,11 @@ export default function CreateProjectPage() {
         <h1 className="mt-1 text-2xl font-semibold">{t('comp.create.title')}</h1>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] lg:items-start">
-        <div className="space-y-3">
-          <TargetKindSelect value={targetKind} onValueChange={onTargetKindChange} />
+      <div className="grid gap-4 lg:grid-cols-[minmax(0,23rem)_minmax(0,1fr)] lg:items-start lg:gap-x-6 xl:grid-cols-[minmax(0,24rem)_minmax(0,1fr)]">
+        <div className="min-w-0 space-y-3 lg:-ml-2">
+          <div data-guide-anchor="target">
+            <TargetKindSelect value={targetKind} onValueChange={onTargetKindChange} />
+          </div>
           <AuditModeDialogButton
             onClick={() => setModeOpen(true)}
             auditMode={auditMode}
@@ -315,17 +331,20 @@ export default function CreateProjectPage() {
             reconHint={reconHint}
             disabled={busy}
           />
-          <DynamicVerifyToggle
-            mode={dynamicVerifyMode}
-            dockerLabBuildEnabled={dockerLabBuildEnabled}
-            onModeChange={(mode) => {
-              setVerifyTouched(true)
-              setDynamicVerifyMode(mode)
-              if (mode === 'lab' && !dockerLabBuildEnabled) {
-                setManualLab(true)
-              }
-            }}
-          />
+          <div data-guide-anchor="verify">
+            <DynamicVerifyToggle
+              mode={dynamicVerifyMode}
+              dockerLabBuildEnabled={dockerLabBuildEnabled}
+              guideOpen={guideStep === 'verify'}
+              onModeChange={(mode) => {
+                setVerifyTouched(true)
+                setDynamicVerifyMode(mode)
+                if (mode === 'lab' && !dockerLabBuildEnabled) {
+                  setManualLab(true)
+                }
+              }}
+            />
+          </div>
           {labMode && dockerLabBuildEnabled ? (
             <ManualLabToggle
               enabled={manualLab}
@@ -353,7 +372,7 @@ export default function CreateProjectPage() {
         </div>
         <div className="lg:sticky lg:top-20">
           <div className="mb-2 flex justify-end">
-            <Button type="button" variant="outline" className="h-7 px-2 text-xs" onClick={() => setGuideOpen(true)}>
+            <Button type="button" variant="outline" className="h-7 px-2 text-xs" onClick={() => setGuideStep('target')}>
               {t('guide.open')}
             </Button>
           </div>
@@ -387,11 +406,12 @@ export default function CreateProjectPage() {
         </div>
       </div>
 
-      <CreateProjectGuide open={guideOpen} onClose={() => setGuideOpen(false)} />
+      {guideStep !== 'mode' && guideStep !== 'advanced' ? guide : null}
 
       <AuditModeDialog
-        open={modeOpen}
-        onOpenChange={setModeOpen}
+        open={modeOpen || guideStep === 'mode'}
+        onOpenChange={guideStep === 'mode' ? closeGuide : setModeOpen}
+        guide={guideStep === 'mode' ? guide : null}
         value={auditMode}
         bountyFocus={bountyFocus}
         onBountyFocusChange={setBountyFocus}
@@ -407,7 +427,7 @@ export default function CreateProjectPage() {
 
       <div
         className="sticky bottom-0 z-10 -mx-4 space-y-3 border-t border-border bg-background/95 px-4 py-4 backdrop-blur"
-        data-tour="create-submit"
+        data-guide-anchor="submit"
       >
         {uploadingFile ? <ZipUploadStatus file={uploadingFile} /> : null}
         {error ? <p className="text-sm text-red-300">{error}</p> : null}
@@ -442,8 +462,9 @@ export default function CreateProjectPage() {
       </div>
 
       <AdvancedProjectOptions
-        open={advancedOpen}
-        onOpenChange={setAdvancedOpen}
+        open={advancedOpen || guideStep === 'advanced'}
+        onOpenChange={guideStep === 'advanced' ? closeGuide : setAdvancedOpen}
+        guide={guideStep === 'advanced' ? guide : null}
         llmModel={llmModel}
         onLlmModelChange={setLlmModel}
         maxSpend={maxSpend}

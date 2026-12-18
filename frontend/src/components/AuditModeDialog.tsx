@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { AuditModeSelect } from './AuditModeSelect'
 import { VulnCategorySelect } from './VulnCategorySelect'
 import type { CustomAuditMode } from '../api'
@@ -13,7 +14,7 @@ import {
 } from '@/components/ui/dialog'
 import { useI18n } from '@/i18n'
 import { t } from '@/i18n/t'
-import { formatAuditMode, formatVulnCategories, type AuditMode, type VulnCategory } from '@/lib/utils'
+import { cn, formatAuditMode, formatVulnCategories, type AuditMode, type VulnCategory } from '@/lib/utils'
 
 type ModeProps = {
   value: string | null | undefined
@@ -38,34 +39,47 @@ export function AuditModeDialog({
   vulnCategories,
   onVulnCategoriesChange,
   disabled = false,
+  guide,
   ...mode
 }: ModeProps &
   CategoryProps & {
     open: boolean
     onOpenChange: (open: boolean) => void
     disabled?: boolean
+    guide?: ReactNode
   }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg" showCloseButton={!disabled}>
+      <DialogContent
+        className={cn('max-h-[90dvh] max-w-xl', guide ? 'flex flex-col overflow-hidden' : 'overflow-y-auto')}
+        showCloseButton={!disabled && !guide}
+      >
         <DialogHeader>
           <DialogTitle>{t('comp.mode.title')}</DialogTitle>
           <DialogDescription>{t('comp.mode.body')}</DialogDescription>
         </DialogHeader>
-        <div className="space-y-5">
-          <div className="space-y-2">
-            <p className="text-sm font-medium">{t('comp.mode.audit')}</p>
-            <AuditModeSelect {...mode} />
+        <div
+          className={cn(guide && 'min-h-0 overflow-y-auto rounded-lg p-2 ring-2 ring-amber-400')}
+        >
+          <div className="space-y-5" inert={Boolean(guide)}>
+            <div className="space-y-2">
+              <p className="text-sm font-medium">{t('comp.mode.audit')}</p>
+              <AuditModeSelect {...mode} />
+            </div>
+            <VulnCategorySelect
+              value={vulnCategories}
+              onChange={onVulnCategoriesChange}
+              disabled={disabled}
+            />
           </div>
-          <VulnCategorySelect
-            value={vulnCategories}
-            onChange={onVulnCategoriesChange}
-            disabled={disabled}
-          />
         </div>
-        <DialogFooter>
-          <DialogClose render={<Button type="button" disabled={disabled} />}>{t('common.done')}</DialogClose>
-        </DialogFooter>
+        {guide ? (
+          <div className="flex min-h-0 max-h-[40dvh] shrink-0 flex-col rounded-lg border border-amber-400/70">{guide}</div>
+        ) : (
+          <DialogFooter>
+            <DialogClose render={<Button type="button" disabled={disabled} />}>{t('common.done')}</DialogClose>
+          </DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   )
