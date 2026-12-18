@@ -45,6 +45,7 @@ def _run_code(ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def register_run_code_tool() -> None:
+    registry.set_group("审核")
     registry.register(
         ToolSpec(
             name="RunCode",
@@ -101,6 +102,7 @@ def register_run_code_tool() -> None:
             handler=_run_code,
         )
     )
+    registry.set_group("")
 
 
 register_run_code_tool()

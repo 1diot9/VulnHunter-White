@@ -92,6 +92,7 @@ def _finish_sink(ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def register_fast_tools() -> None:
+    registry.set_group("挖掘")
     registry.register(
         ToolSpec(
             name="FinishSinkTriage",
@@ -142,6 +143,7 @@ def register_fast_tools() -> None:
             handler=_finish_sink,
         )
     )
+    registry.set_group("")
 
 
 register_fast_tools()

@@ -453,6 +453,7 @@ def _finish_verifier(ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def register_verifier_tools() -> None:
+    registry.set_group("验证")
     registry.register(
         ToolSpec(
             name="FofaSearch",
@@ -593,6 +594,7 @@ def register_verifier_tools() -> None:
             handler=_finish_verifier,
         )
     )
+    registry.set_group("")
 
 
 register_verifier_tools()

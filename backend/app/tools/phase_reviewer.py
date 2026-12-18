@@ -1173,6 +1173,7 @@ def _search_tools(ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def register_reviewer_tools() -> None:
+    registry.set_group("审核")
     registry.register(
         ToolSpec(
             name="SearchTools",
@@ -1689,6 +1690,7 @@ def register_reviewer_tools() -> None:
             handler=_finish_lab,
         )
     )
+    registry.set_group("")
 
 
 register_reviewer_tools()

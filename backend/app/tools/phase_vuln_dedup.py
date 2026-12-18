@@ -390,6 +390,7 @@ def _finish_vuln_dedup(ctx, args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+registry.set_group("其他")
 registry.register(
     ToolSpec(
         name="RecordVulnDedup",
@@ -446,3 +447,4 @@ registry.register(
         handler=_finish_vuln_dedup,
     )
 )
+registry.set_group("")

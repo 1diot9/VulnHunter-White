@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .api import auth, discoveries, docker, projects, settings, vulns
+from .api import auth, catalog, discoveries, docker, projects, settings, vulns
 from .auth import AccessTokenMiddleware
 from .config import ROOT_DIR
 from .models import init_db
@@ -31,6 +31,7 @@ app.include_router(vulns.router)
 app.include_router(settings.router)
 app.include_router(docker.router)
 app.include_router(discoveries.router)
+app.include_router(catalog.router)
 
 _FRONTEND_DIST = ROOT_DIR / "frontend" / "dist"
 _FRONTEND_INDEX = _FRONTEND_DIST / "index.html"

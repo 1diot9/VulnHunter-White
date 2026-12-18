@@ -701,6 +701,7 @@ def _finish_attack_chain(ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def register_attack_chain_tools() -> None:
+    registry.set_group("攻击链")
     registry.register(
         ToolSpec(
             name="SubmitAttackChain",
@@ -812,6 +813,7 @@ def register_attack_chain_tools() -> None:
             handler=_finish_attack_chain,
         )
     )
+    registry.set_group("")
 
 
 register_attack_chain_tools()

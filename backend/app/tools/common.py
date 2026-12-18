@@ -1321,6 +1321,7 @@ def _search_old_vuln_handler(ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def register_common_tools() -> None:
+    registry.set_group("通用")
     registry.register(
         ToolSpec(
             name="Read",
@@ -1588,6 +1589,7 @@ def register_common_tools() -> None:
             parallel_safe=True,
         )
     )
+    registry.set_group("")
 
 
 register_common_tools()

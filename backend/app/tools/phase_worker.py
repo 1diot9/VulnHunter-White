@@ -864,6 +864,7 @@ def _finish_fix(ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def register_worker_tools() -> None:
+    registry.set_group("挖掘")
     registry.register(
         ToolSpec(
             name="SubmitVuln",
@@ -1136,6 +1137,7 @@ def register_worker_tools() -> None:
             handler=_finish_fix,
         )
     )
+    registry.set_group("")
 
 
 register_worker_tools()

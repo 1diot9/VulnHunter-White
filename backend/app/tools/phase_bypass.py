@@ -76,6 +76,7 @@ def _finish_bypass(ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def register_bypass_tools() -> None:
+    registry.set_group("挖掘")
     registry.register(
         ToolSpec(
             name="FinishBypass",
@@ -98,6 +99,7 @@ def register_bypass_tools() -> None:
             handler=_finish_bypass,
         )
     )
+    registry.set_group("")
 
 
 register_bypass_tools()

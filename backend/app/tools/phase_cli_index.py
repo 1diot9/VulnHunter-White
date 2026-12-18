@@ -54,6 +54,7 @@ def _finish_index(ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def register_cli_index_tools() -> None:
+    registry.set_group("其他")
     registry.register(
         ToolSpec(
             name="FinishIndex",
@@ -82,6 +83,7 @@ def register_cli_index_tools() -> None:
             handler=_finish_index,
         )
     )
+    registry.set_group("")
 
 
 register_cli_index_tools()

@@ -81,6 +81,7 @@ def _set_cve_record_field(ctx, args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+registry.set_group("挖掘")
 registry.register(
     ToolSpec(
         name="ReadCveRecord",
@@ -138,3 +139,4 @@ registry.register(
         handler=_set_cve_record_field,
     )
 )
+registry.set_group("")

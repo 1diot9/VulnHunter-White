@@ -88,6 +88,7 @@ def _prune(ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def register_fact_intent_tools() -> None:
+    registry.set_group("挖掘")
     registry.register(
         ToolSpec(
             name="FigShow",
@@ -198,6 +199,7 @@ def register_fact_intent_tools() -> None:
             handler=_prune,
         )
     )
+    registry.set_group("")
 
 
 register_fact_intent_tools()
