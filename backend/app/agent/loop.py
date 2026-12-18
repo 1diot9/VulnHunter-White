@@ -290,10 +290,13 @@ class AgentLoop:
         self.cancel_event = cancel_event or threading.Event()
         self.pause_event = pause_event
         self.timeout_sec = timeout_sec or settings.timeout_worker_round
-        self.context_window = context_window or settings.default_context_window
         self.stop_when = stop_when
         self._llm_injected = llm is not None
         self.llm = llm or resolve_llm(llm_role_for_agent(role), project_id=project_id or None)
+        self._default_context_window = (
+            context_window or self.llm.default_context_window or settings.default_context_window
+        )
+        self.context_window = self._default_context_window
         self._slot_handle: SlotHandle | None = None
         self._sticky_endpoint = ""
         self._sticky_model = ""
@@ -355,12 +358,14 @@ class AgentLoop:
             # Test / anonymous override bucket — keep injected ResolvedLlm as-is
             if handle.endpoint_id == "_anon":
                 return
-        url, key, model, wire = llm_thread_limiter.endpoint_creds(handle.endpoint_id)
-        if not url:
+        bucket = llm_thread_limiter.get_endpoint(handle.endpoint_id)
+        self.context_window = self._default_context_window
+        if bucket is None or not bucket.base_url:
             # Fall back to resolved pool entry
             for ep in pool_endpoints_resolved():
                 if ep.id == handle.endpoint_id:
                     self.llm = bind_llm_to_endpoint(self.llm, ep)
+                    self.context_window = ep.context_window or self._default_context_window
                     self._remember_bound_llm(handle)
                     return
             return
@@ -370,13 +375,14 @@ class AgentLoop:
             self.llm,
             PoolEndpoint(
                 id=handle.endpoint_id,
-                base_url=url,
-                api_key=key or self.llm.api_key,
-                model=model,
+                base_url=bucket.base_url,
+                api_key=bucket.api_key or self.llm.api_key,
+                model=bucket.model,
                 max_inflight=1,
-                wire_api=wire or self.llm.wire_api,
+                wire_api=bucket.wire_api or self.llm.wire_api,
             ),
         )
+        self.context_window = bucket.context_window or self._default_context_window
         self._remember_bound_llm(handle)
 
     def _remember_bound_llm(self, handle: SlotHandle) -> None:
@@ -661,25 +667,7 @@ class AgentLoop:
                 self._rescue_conclude(messages)
                 return result
 
-            tools = self._openai_tools()
-            est = estimate_tokens(messages, tools)
-            if needs_compress(
-                messages,
-                self.context_window,
-                tools=tools,
-                last_prompt_tokens=self._last_prompt_tokens,
-            ):
-                self._live.system(
-                    self.project_id,
-                    (
-                        f"上下文压缩：估计 {est} token / 窗口 {self.context_window}"
-                        f"（上回 API prompt {self._last_prompt_tokens}），已落盘并新开上下文"
-                    ),
-                    phase=self.phase,
-                )
-                messages = self._compress(messages)
-                self._last_prompt_tokens = 0
-                self._persist(messages)
+            self._compress_if_needed(messages, self._openai_tools())
 
             self._maybe_unlock_unconstrained_finish_round(messages)
             tools = self._openai_tools()
@@ -1241,6 +1229,7 @@ class AgentLoop:
         last_err: Exception | None = None
         self._pace_waited = 0.0
         est_tokens = estimate_tokens(messages, tools)
+        checked_window = self.context_window
         # Allow extra attempts when failing over across endpoints
         max_attempts = max(
             settings.request_backoff_retries,
@@ -1256,6 +1245,10 @@ class AgentLoop:
             ):
                 if self._try_rebind_endpoint("当前端点已禁用或已移出模型商池"):
                     continue
+            if self.context_window < checked_window:
+                self._compress_if_needed(messages, tools)
+                est_tokens = estimate_tokens(messages, tools)
+            checked_window = self.context_window
             _anthropic, url, headers, body, consume = self._rebuild_chat_request(messages, tools)
             for drop_key in list(self.state.get("_chat_drop_keys") or []):
                 body.pop(drop_key, None)
@@ -1746,6 +1739,25 @@ class AgentLoop:
             phase=self.phase,
             role=self.role,
         )
+        self._persist(messages)
+
+    def _compress_if_needed(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> None:
+        if not needs_compress(
+            messages, self.context_window, tools=tools, last_prompt_tokens=self._last_prompt_tokens
+        ):
+            return
+        est = estimate_tokens(messages, tools)
+        self._live.system(
+            self.project_id,
+            (
+                f"上下文压缩：估计 {est} token / 窗口 {self.context_window}"
+                f"（上回 API prompt {self._last_prompt_tokens}），已落盘并新开上下文"
+            ),
+            phase=self.phase,
+        )
+        messages[:] = self._compress(messages)
+        self._live_messages = messages
+        self._last_prompt_tokens = 0
         self._persist(messages)
 
     def _compress(self, messages: list[dict[str, Any]], force_summary: str | None = None) -> list[dict[str, Any]]:

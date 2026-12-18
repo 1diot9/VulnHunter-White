@@ -277,6 +277,51 @@ def test_llm_endpoint_wire_api_override_and_inherit(tmp_env):
         assert wire == "responses"
 
 
+def test_llm_context_window_override_roundtrip(tmp_env):
+    from app.main import app
+    from app.services.llm_settings import pool_endpoints_resolved, resolve_llm
+    from app.services.llm_thread import llm_thread_limiter
+
+    endpoint = {"id": "ep-1", "base_url": "https://pool.example/v1"}
+    with TestClient(app) as client:
+        saved = client.put("/api/settings", json={
+            "context_window": 128000,
+            "llm_endpoints": [endpoint],
+        })
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["llm_endpoints"][0]["context_window"] is None
+
+        saved = client.put("/api/settings", json={
+            "context_window": 96000,
+            "llm_endpoints": [{**endpoint, "context_window": 32000}],
+        })
+        assert saved.status_code == 200, saved.text
+        settings = client.get("/api/settings").json()
+        assert settings["context_window"] == 96000
+        assert settings["llm_endpoints"][0]["context_window"] == 32000
+        assert settings["llm_providers"][0]["endpoints"][0]["context_window"] == 32000
+        assert resolve_llm().default_context_window == 96000
+        assert pool_endpoints_resolved()[0].context_window == 32000
+        assert llm_thread_limiter.get_endpoint("ep-1").context_window == 32000
+
+        saved = client.put("/api/settings", json={"llm_endpoints": [endpoint]})
+        assert saved.json()["llm_endpoints"][0]["context_window"] == 32000
+
+        invalid = client.put("/api/settings", json={
+            "llm_endpoints": [{**endpoint, "context_window": -1}],
+        })
+        assert invalid.status_code == 422
+        assert client.put("/api/settings", json={"context_window": 0}).status_code == 422
+
+        cleared = client.put("/api/settings", json={
+            "llm_endpoints": [{**endpoint, "context_window": None}],
+        })
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["llm_endpoints"][0]["context_window"] is None
+        assert pool_endpoints_resolved()[0].context_window is None
+        assert llm_thread_limiter.get_endpoint("ep-1").context_window is None
+
+
 def test_llm_endpoint_disabled_skips_pool(tmp_env):
     from app.main import app
     from app.services.llm_settings import pool_endpoints_resolved

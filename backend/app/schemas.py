@@ -32,6 +32,7 @@ class LlmPoolEndpointIn(BaseModel):
     api_key: str | None = None
     model: str = ""
     wire_api: str | None = None
+    context_window: int | None = Field(default=None, gt=0, le=9_007_199_254_740_991)
     max_inflight: int = 6
     weight: float = 1.0
     disabled: bool = False
@@ -43,6 +44,7 @@ class LlmPoolEndpointOut(BaseModel):
     api_key_set: bool = False
     model: str = ""
     wire_api: str = ""
+    context_window: int | None = None
     max_inflight: int = 6
     weight: float = 1.0
     disabled: bool = False
@@ -121,7 +123,7 @@ class SettingsUpdate(BaseModel):
     default_model: str | None = None
     default_base_url: str | None = None
     default_api_key: str | None = None
-    context_window: int | None = None
+    context_window: int | None = Field(default=None, gt=0, le=9_007_199_254_740_991)
     http_proxy: str | None = None
     chat_proxy: str | None = None
     cli_tools_dir: str | None = None

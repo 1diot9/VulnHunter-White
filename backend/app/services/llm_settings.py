@@ -166,6 +166,7 @@ class ResolvedLlm:
     api_key: str
     source: str
     endpoint_id: str = ""
+    default_context_window: int | None = None
 
 
 @dataclass(frozen=True)
@@ -177,6 +178,7 @@ class PoolEndpoint:
     max_inflight: int = DEFAULT_ENDPOINT_INFLIGHT
     wire_api: str = ""
     weight: float = DEFAULT_ENDPOINT_WEIGHT
+    context_window: int | None = None
 
 
 def _parse_json(raw: str | None, default: Any) -> Any:
@@ -274,6 +276,7 @@ def _normalize_endpoint_dicts(
                 "api_key": key,
                 "model": model,
                 "wire_api": stored_endpoint_wire(item),
+                "context_window": item.get("context_window"),
                 "max_inflight": _clamp_inflight(item.get("max_inflight")),
                 "weight": clamp_endpoint_weight(item.get("weight")),
                 "disabled": endpoint_disabled(item),
@@ -350,6 +353,7 @@ def endpoints_for_api(row: AppSettings | None) -> list[LlmPoolEndpointOut]:
             api_key_set=bool(str(ep.get("api_key") or "").strip()),
             model=str(ep.get("model") or "").strip(),
             wire_api=stored_endpoint_wire(ep),
+            context_window=ep.get("context_window"),
             max_inflight=_clamp_inflight(ep.get("max_inflight")),
             weight=clamp_endpoint_weight(ep.get("weight")),
             disabled=endpoint_disabled(ep),
@@ -398,6 +402,7 @@ def pool_endpoints_resolved(row: AppSettings | None = None) -> list[PoolEndpoint
                 max_inflight=_clamp_inflight(ep.get("max_inflight")),
                 weight=clamp_endpoint_weight(ep.get("weight")),
                 wire_api=ep_wire,
+                context_window=ep.get("context_window"),
             )
         )
     return out
@@ -441,6 +446,11 @@ def merge_endpoints_update(
                 "api_key": api_key,
                 "model": (item.model or "").strip(),
                 "wire_api": ep_wire,
+                "context_window": (
+                    item.context_window
+                    if "context_window" in item.model_fields_set
+                    else prev.get("context_window")
+                ),
                 "max_inflight": _clamp_inflight(item.max_inflight),
                 "weight": clamp_endpoint_weight(item.weight),
                 "disabled": bool(item.disabled),
@@ -550,6 +560,7 @@ def providers_for_api(row: AppSettings | None) -> list[LlmProviderOut]:
                         api_key_set=bool(str(ep.get("api_key") or "").strip()),
                         model=str(ep.get("model") or "").strip(),
                         wire_api=stored_endpoint_wire(ep),
+                        context_window=ep.get("context_window"),
                         max_inflight=_clamp_inflight(ep.get("max_inflight")),
                         weight=clamp_endpoint_weight(ep.get("weight")),
                         disabled=endpoint_disabled(ep),
@@ -626,7 +637,7 @@ def settings_out_from_row(row: AppSettings) -> SettingsOut:
         or (endpoints[0].base_url if endpoints else ""),
         default_api_key_set=bool((row.default_api_key or "").strip())
         or any(ep.api_key_set for ep in endpoints),
-        context_window=int(row.context_window or 128000),
+        context_window=int(row.context_window or settings.default_context_window),
         http_proxy=_proxy_for_api(row, "http_proxy", "https_proxy", "http_proxy"),
         chat_proxy=_proxy_for_api(row, "chat_proxy", "chat_proxy"),
         cli_tools_dir=(getattr(row, "cli_tools_dir", None) or "").strip() or "tools/cli",
@@ -725,6 +736,7 @@ def resolve_llm(role: LlmRole = "worker", *, project_id: int | None = None) -> R
             project_model = normalize_project_llm_model(
                 getattr(proj, "llm_model", None) if proj else None
             )
+    default_context_window = getattr(row, "context_window", None) or settings.default_context_window
     providers = load_providers_raw(row)
     roles = load_roles_raw(row)
     assignment = roles.get(role) if isinstance(roles.get(role), dict) else {}
@@ -753,6 +765,7 @@ def resolve_llm(role: LlmRole = "worker", *, project_id: int | None = None) -> R
                 api_key=first.api_key,
                 source=f"provider:{provider_id}" + ("+project" if project_model else ""),
                 endpoint_id=first.id,
+                default_context_window=default_context_window,
             )
         base_url = assert_safe_llm_base_url(str(provider.get("base_url") or ""))
         api_key = str(provider.get("api_key") or "").strip()
@@ -767,6 +780,7 @@ def resolve_llm(role: LlmRole = "worker", *, project_id: int | None = None) -> R
             model=model,
             api_key=api_key,
             source=f"provider:{provider_id}" + ("+project" if project_model else ""),
+            default_context_window=default_context_window,
         )
 
     # Fallback defaults
@@ -780,6 +794,7 @@ def resolve_llm(role: LlmRole = "worker", *, project_id: int | None = None) -> R
             api_key=first.api_key,
             source="default" + ("+project" if project_model else ""),
             endpoint_id=first.id,
+            default_context_window=default_context_window,
         )
     base_url = (
         assert_safe_llm_base_url((row.default_base_url if row else "") or "")
@@ -793,6 +808,7 @@ def resolve_llm(role: LlmRole = "worker", *, project_id: int | None = None) -> R
         model=model,
         api_key=api_key,
         source="default" + ("+project" if project_model else ""),
+        default_context_window=default_context_window,
     )
 
 
@@ -809,6 +825,7 @@ def bind_llm_to_endpoint(llm: ResolvedLlm, endpoint: PoolEndpoint) -> ResolvedLl
         api_key=endpoint.api_key,
         source=llm.source,
         endpoint_id=endpoint.id,
+        default_context_window=llm.default_context_window,
     )
 
 

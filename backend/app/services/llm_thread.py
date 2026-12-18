@@ -41,6 +41,7 @@ class _EndpointBucket:
     model: str = ""
     wire_api: str = ""
     weight: float = _DEFAULT_ENDPOINT_WEIGHT
+    context_window: int | None = None
 
 
 def _read_pool_from_settings() -> list[dict[str, Any]]:
@@ -56,6 +57,7 @@ def _read_pool_from_settings() -> list[dict[str, Any]]:
                     "api_key": ep.api_key,
                     "model": ep.model,
                     "wire_api": ep.wire_api,
+                    "context_window": ep.context_window,
                     "max_inflight": ep.max_inflight,
                     "weight": ep.weight,
                 }
@@ -194,6 +196,7 @@ class LlmThreadLimiter:
                             "api_key": "",
                             "model": str(getattr(ep, "model", "") or ""),
                             "wire_api": str(getattr(ep, "wire_api", "") or ""),
+                            "context_window": getattr(ep, "context_window", None),
                             "max_inflight": int(getattr(ep, "max_inflight", DEFAULT_LLM_THREAD_LIMIT) or DEFAULT_LLM_THREAD_LIMIT),
                             "weight": getattr(ep, "weight", None),
                             "disabled": bool(getattr(ep, "disabled", False)),
@@ -251,6 +254,7 @@ class LlmThreadLimiter:
                     model=model,
                     wire_api=wire,
                     weight=weight,
+                    context_window=item.get("context_window"),
                 )
                 new_order.append(eid)
             if not new_buckets:

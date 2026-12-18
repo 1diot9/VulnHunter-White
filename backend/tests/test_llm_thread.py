@@ -196,6 +196,7 @@ def test_pipeline_resolved_llm_still_binds_and_failsover_when_endpoint_disabled(
                 "api_key": "k-old",
                 "model": "old-model",
                 "max_inflight": 1,
+                "context_window": 32000,
             },
             {
                 "id": "ep-2",
@@ -219,10 +220,12 @@ def test_pipeline_resolved_llm_still_binds_and_failsover_when_endpoint_disabled(
             api_key="k-old",
             source="provider:default",
             endpoint_id="ep-1",
+            default_context_window=96000,
         ),
     )
     assert loop._acquire_llm_slot()
     assert loop.llm.endpoint_id == "ep-1"
+    assert loop.context_window == 32000
     llm_thread_limiter.refresh_pool(
         [
             {
@@ -246,6 +249,7 @@ def test_pipeline_resolved_llm_still_binds_and_failsover_when_endpoint_disabled(
     assert loop.llm.endpoint_id == "ep-2"
     assert loop.llm.base_url == "https://new.example/v1"
     assert loop.llm.api_key == "k-new"
+    assert loop.context_window == 96000
     loop._release_llm_slot()
     llm_thread_limiter.reset()
 
