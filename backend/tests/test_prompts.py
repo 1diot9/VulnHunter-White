@@ -747,6 +747,26 @@ def test_unconstrained_worker_prompts():
     assert "templates/round-report.md" not in initial
 
 
+def test_unconstrained_round_focus_switches_after_five(tmp_env, project):
+    early = pipeline._unconstrained_round_focus(1)
+    fifth = pipeline._unconstrained_round_focus(5)
+    later = pipeline._unconstrained_round_focus(6)
+
+    assert early == fifth
+    assert "第 1–5 轮只追匿名前台 RCE" in early
+    assert "非 RCE 结果不要 SubmitVuln" in early
+    assert "最终类型由 Reviewer 审核确定" in early
+    assert "第 6 轮起 RCE 优先" in later
+    assert "其他能造成实际危害的高危前台漏洞" in later
+
+    early_system = pipeline._phase_system_prompt(project, "worker-unconstrained.md", round_id=5)
+    later_system = pipeline._phase_system_prompt(project, "worker-unconstrained.md", round_id=6)
+    assert early in early_system
+    assert later not in early_system
+    assert later in later_system
+    assert early not in later_system
+
+
 def test_recon_source_ext_prompt_and_map_does_not_add_ext():
     recon = load_prompt("recon.md")
     initial = load_prompt("initial/recon.md")

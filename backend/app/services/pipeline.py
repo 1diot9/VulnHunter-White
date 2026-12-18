@@ -2386,6 +2386,7 @@ def _phase_system_prompt(
     name: str,
     *,
     verify_mode: str | None = None,
+    round_id: int | None = None,
 ) -> str:
     base = load_prompt(name).rstrip()
     categories = _vuln_categories_overlay(project_id, name)
@@ -2394,7 +2395,10 @@ def _phase_system_prompt(
         return "\n\n".join(p for p in parts if p) + "\n"
     if name == "worker-unconstrained.md":
         overlay = load_prompt("modes/bounty.md").strip()
-        parts = [base, overlay, _target_kind_overlay(project_id), categories]
+        parts = [base]
+        if round_id is not None:
+            parts.append(_unconstrained_round_focus(round_id))
+        parts.extend([overlay, _target_kind_overlay(project_id), categories])
         if name in _POC_PROMPT_PHASES:
             parts.append(load_prompt("poc.md").strip())
         if name in _REPORT_FORMAT_PHASES:
@@ -5357,6 +5361,11 @@ def _run_worker_loop_inner(
             pass
 
 
+def _unconstrained_round_focus(round_id: int) -> str:
+    name = "unconstrained-rce-only.md" if int(round_id) <= 5 else "unconstrained-rce-priority.md"
+    return load_prompt(name).strip()
+
+
 def _next_unconstrained_round_id(project_id: int) -> int:
     from ..agent.compression import list_recent_unconstrained_round_summaries
 
@@ -5472,14 +5481,14 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
             if path_done:
                 return
 
-            system = _phase_system_prompt(project_id, "worker-unconstrained.md")
+            round_id = _next_unconstrained_round_id(project_id)
+            system = _phase_system_prompt(project_id, "worker-unconstrained.md", round_id=round_id)
             run_id = _new_phase_run(
                 project_id, "unconstrained-worker", "unconstrained_worker", worker_id=worker_id
             )
             current_run_id = run_id
             _consume_force_new(project_id, "worker")
             _start_log_session(project_id, "unconstrained-worker", extra="自主巡航")
-            round_id = _next_unconstrained_round_id(project_id)
             try:
                 from ..fact_intent.store import open_round
 
@@ -5502,6 +5511,9 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
                 round_id=round_id,
                 **_agent_prompt_vars(project_id),
             )
+            focus = _unconstrained_round_focus(round_id)
+            if focus:
+                body = f"{body.rstrip()}\n\n{focus}"
             user = _prompt_with_summary("unconstrained-worker", project_id, body)
             loop = AgentLoop(
                 project_id=project_id,
