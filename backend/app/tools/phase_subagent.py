@@ -9,14 +9,19 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import replace
 from typing import Any
 
 from ..services.live_log import live_log
-from ..services.llm_settings import ResolvedLlm, clamp_subagent_max_turns, resolve_llm
+from ..services.llm_settings import (
+    DEFAULT_SUBAGENT_MAX_TURNS,
+    ResolvedLlm,
+    clamp_subagent_max_turns,
+    resolve_llm,
+)
 from . import ToolContext, ToolSpec, registry
 
 MAX_SUBAGENTS = 2
-DEFAULT_SUBAGENT_MAX_TURNS = 16
 SUBAGENT_RESULT_CHARS = 12000
 SUBAGENT_PROMPT_CHARS = 16000
 SUBAGENT_ROLE = "unconstrained_subagent"
@@ -87,32 +92,38 @@ def pin_subagent_model(llm: ResolvedLlm, model: str) -> ResolvedLlm:
     source = source.rstrip(":") or "default"
     if not (source.startswith("provider:") or source.startswith("default")):
         source = "default"
-    return ResolvedLlm(
-        base_url=llm.base_url,
-        wire_api=llm.wire_api,
-        model=want,
-        api_key=llm.api_key,
-        source=source,
-        endpoint_id=llm.endpoint_id,
-        default_context_window=llm.default_context_window,
-    )
+    return replace(llm, model=want, source=source)
+
+
+SUBAGENT_SYSTEM_PROMPT = (
+    "你是无约束扫描主 Agent 派出的子 Agent，只负责用户消息里的这一次调查。\n"
+    "你看不到主 Agent 的对话，也不能再派子 Agent。不要 SubmitVuln，不要改事实-意图图"
+    "（不要 FigShow / FigFact / FigIntend / FigMerge / FigPrune），不要 FinishRound，不要 Write。\n"
+    "用 Read、Grep、Glob、FindSymbol / FindCallers / FindCallees / TraceCalls 收集证据。"
+    "Grep 必须缩 root 并带 glob；需要定位或反编译 jar/class 时，把类名 / jar 路径交给主 Agent。\n"
+    "子 Agent 没有 Shell 和 Write 权限，不要尝试修改仓库文件。\n"
+    "调查完成后直接用中文给出最终回复，不要再调用工具。回复包含：结论、证据（仓库内路径:行号）、"
+    "排除项、未验证项。证据不足就写未证实，不要编造调用链或行号。"
+)
 
 
 def subagent_system_prompt() -> str:
-    return (
-        "你是无约束扫描主 Agent 派出的子 Agent，只负责用户消息里的这一次调查。\n"
-        "你看不到主 Agent 的对话，也不能再派子 Agent。不要 SubmitVuln，不要改事实-意图图"
-        "（不要 FigShow / FigFact / FigIntend / FigMerge / FigPrune），不要 FinishRound，不要 Write。\n"
-        "用 Read、Grep、Glob、FindSymbol / FindCallers / FindCallees / TraceCalls、"
-        "ListBytecode / DecompileJava 收集证据。Grep 必须缩 root 并带 glob。\n"
-        "子 Agent 没有 Shell 和 Write 权限，不要尝试修改仓库文件。\n"
-        "调查完成后直接用中文给出最终回复，不要再调用工具。回复包含：结论、证据（仓库内路径:行号）、"
-        "排除项、未验证项。证据不足就写未证实，不要编造调用链或行号。"
-    )
+    from ..prompts import read_override
+
+    overridden = read_override("unconstrained_subagent.md")
+    if overridden is not None:
+        return overridden
+    return SUBAGENT_SYSTEM_PROMPT
 
 
 def subagent_timeout_sec(max_turns: int) -> int:
-    return max(120, min(900, int(max_turns) * 45))
+    """Wall clock for one child loop. 0 turns has no turn cap and uses the worker-round budget."""
+    turns = int(max_turns)
+    if turns <= 0:
+        from ..config import settings
+
+        return int(settings.timeout_worker_round)
+    return max(120, min(900, turns * 45))
 
 
 def _clip(text: str, limit: int) -> tuple[str, bool]:
@@ -232,6 +243,7 @@ def _agent(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def register_subagent_tools() -> None:
+    registry.set_group("挖掘")
     registry.register(
         ToolSpec(
             name="Agent",
@@ -264,6 +276,7 @@ def register_subagent_tools() -> None:
             handler=_agent,
         )
     )
+    registry.set_group("")
 
 
 register_subagent_tools()
