@@ -4,7 +4,6 @@ import pytest
 
 from app.cvss31 import parse_cvss31
 from app.audit_mode import (
-    AUDIT_MODE_EDITABLE_STATUSES,
     DEFAULT_AUDIT_MODE,
     bounty_confirm_block_reason,
     bounty_submit_block_reason,
@@ -14,10 +13,6 @@ from app.audit_mode import (
     parse_audit_mode,
     uses_bounty_gates,
 )
-
-
-def test_audit_mode_editable_statuses():
-    assert AUDIT_MODE_EDITABLE_STATUSES == frozenset({"paused", "completed"})
 
 
 def test_normalize_and_parse_audit_mode():

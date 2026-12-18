@@ -1059,30 +1059,48 @@ def test_upload_zip_save_failure_rolls_back_project(tmp_env, monkeypatch):
         assert db.query(Project).filter(Project.name == "src").count() == 0
 
 
-def test_patch_audit_mode_only_when_paused_or_completed(tmp_env, project):
+def test_patch_audit_mode_while_running_defers_to_next_round(tmp_env, project):
     from app.main import app
     from app.models import Project, SessionLocal
+    from app.services import pipeline
 
+    pipeline.reset_runtime_state()
+    with SessionLocal() as db:
+        p = db.get(Project, project)
+        p.status = "auditing"
+        db.commit()
     with TestClient(app) as client:
-        denied = client.patch(f"/api/projects/{project}", json={"audit_mode": "full"})
-        assert denied.status_code == 400
-        assert "暂停或完成" in denied.json()["detail"]
-        with SessionLocal() as db:
-            p = db.get(Project, project)
-            p.status = "paused"
-            db.commit()
-        ok = client.patch(f"/api/projects/{project}", json={"audit_mode": "full"})
-        assert ok.status_code == 200
-        assert ok.json()["audit_mode"] == "full"
-        assert ok.json()["status"] == "paused"
-        with SessionLocal() as db:
-            p = db.get(Project, project)
-            p.status = "completed"
-            p.audit_mode = "full"
-            db.commit()
-        done = client.patch(f"/api/projects/{project}", json={"audit_mode": "bounty"})
+        running = client.patch(f"/api/projects/{project}", json={"audit_mode": "full"})
+        assert running.status_code == 200
+        assert running.json()["audit_mode"] == "full"
+        assert running.json()["status"] == "auditing"
+    assert pipeline._phase_generation.get((project, "worker"), 0) == 0
+    assert (project, "worker") not in pipeline._force_new_run
+    assert (project, "reviewer") not in pipeline._force_new_run
+
+    with SessionLocal() as db:
+        p = db.get(Project, project)
+        p.status = "paused"
+        db.commit()
+    with TestClient(app) as client:
+        paused = client.patch(f"/api/projects/{project}", json={"audit_mode": "bounty"})
+        assert paused.status_code == 200
+        assert paused.json()["audit_mode"] == "bounty"
+        assert paused.json()["status"] == "paused"
+    assert pipeline._phase_generation.get((project, "worker"), 0) == 1
+    assert (project, "worker") in pipeline._force_new_run
+    assert (project, "reviewer") in pipeline._force_new_run
+
+    with SessionLocal() as db:
+        p = db.get(Project, project)
+        p.status = "completed"
+        p.audit_mode = "bounty"
+        db.commit()
+    pipeline.reset_runtime_state()
+    with TestClient(app) as client:
+        done = client.patch(f"/api/projects/{project}", json={"audit_mode": "full"})
         assert done.status_code == 200
-        assert done.json()["audit_mode"] == "bounty"
+        assert done.json()["audit_mode"] == "full"
         assert done.json()["status"] == "completed"
 
 

@@ -346,6 +346,14 @@ export function normalizeVulnCategories(
   return picked.length ? picked : [...VULN_CATEGORY_VALUES]
 }
 
+/** Project settings always keep anonymous frontend vulnerabilities in scope. */
+export function normalizeRequiredVulnCategories(
+  value: readonly string[] | null | undefined,
+): VulnCategory[] {
+  const selected = normalizeVulnCategories(value)
+  return selected.includes('frontend') ? selected : ['frontend', ...selected]
+}
+
 export function formatVulnCategories(value: readonly string[] | null | undefined): string {
   const opts = getVulnCategoryOptions()
   const join = getLocale() === 'zh' ? '、' : ', '

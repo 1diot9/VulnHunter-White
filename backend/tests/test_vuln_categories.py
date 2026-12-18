@@ -12,6 +12,7 @@ from app.vuln_categories import (
     CATEGORY_BACKEND,
     CATEGORY_FRONTEND,
     load_vuln_categories,
+    parse_create_vuln_categories,
     parse_vuln_categories,
     prompt_section,
     round_note,
@@ -83,6 +84,14 @@ def test_parse_vuln_categories_accepts_aliases_and_rejects_invalid():
     assert parse_vuln_categories(["后台漏洞", "frontend"]) == [CATEGORY_FRONTEND, CATEGORY_BACKEND]
     assert parse_vuln_categories('["backend"]') == [CATEGORY_BACKEND]
     assert parse_vuln_categories("前台") == [CATEGORY_FRONTEND]
+    assert parse_create_vuln_categories(None) == [CATEGORY_FRONTEND]
+    assert parse_create_vuln_categories("") == [CATEGORY_FRONTEND]
+    assert parse_create_vuln_categories([CATEGORY_FRONTEND, CATEGORY_BACKEND]) == [
+        CATEGORY_FRONTEND,
+        CATEGORY_BACKEND,
+    ]
+    with pytest.raises(ValueError, match="必须选择前台"):
+        parse_create_vuln_categories([CATEGORY_BACKEND])
     with pytest.raises(ValueError, match="至少选择"):
         parse_vuln_categories([])
     with pytest.raises(ValueError, match="漏洞类别无效"):
@@ -157,18 +166,21 @@ def test_category_api_create_update_and_list(tmp_env, monkeypatch):
             "/api/projects",
             json={
                 "source_url": "https://github.com/example/project",
-                "vuln_categories": ["backend"],
+                "vuln_categories": [CATEGORY_FRONTEND, CATEGORY_BACKEND],
             },
         )
         assert created.status_code == 200, created.text
         body = created.json()
-        assert body["vuln_categories"] == [CATEGORY_BACKEND]
+        assert body["vuln_categories"] == [CATEGORY_FRONTEND, CATEGORY_BACKEND]
         project_id = body["id"]
 
-        legacy = client.post("/api/projects", json={"source_url": "https://github.com/example/both"})
-        assert legacy.status_code == 200, legacy.text
-        assert legacy.json()["vuln_categories"] == [CATEGORY_FRONTEND, CATEGORY_BACKEND]
+        defaulted = client.post("/api/projects", json={"source_url": "https://github.com/example/default"})
+        assert defaulted.status_code == 200, defaulted.text
+        assert defaulted.json()["vuln_categories"] == [CATEGORY_FRONTEND]
 
+        assert client.post(
+            "/api/projects", json={"source_url": "https://github.com/example/backend-only", "vuln_categories": [CATEGORY_BACKEND]}
+        ).status_code == 400
         assert client.post(
             "/api/projects", json={"source_url": "https://github.com/example/bad", "vuln_categories": ["root"]}
         ).status_code == 400
@@ -178,22 +190,17 @@ def test_category_api_create_update_and_list(tmp_env, monkeypatch):
 
         listed = client.get("/api/projects").json()
         by_id = {item["id"]: item for item in listed["items"]}
-        assert by_id[project_id]["vuln_categories"] == [CATEGORY_BACKEND]
-        assert by_id[legacy.json()["id"]]["vuln_categories"] == [CATEGORY_FRONTEND, CATEGORY_BACKEND]
+        assert by_id[project_id]["vuln_categories"] == [CATEGORY_FRONTEND, CATEGORY_BACKEND]
+        assert by_id[defaulted.json()["id"]]["vuln_categories"] == [CATEGORY_FRONTEND]
 
-        denied = client.patch(f"/api/projects/{project_id}", json={"vuln_categories": ["frontend"]})
-        assert denied.status_code == 400
-        assert "暂停或完成" in denied.json()["detail"]
-
-        from app.models import Project, SessionLocal
-
-        with SessionLocal() as db:
-            db.get(Project, project_id).status = "paused"
-            db.commit()
         ok = client.patch(f"/api/projects/{project_id}", json={"vuln_categories": ["前台"]})
         assert ok.status_code == 200, ok.text
         assert ok.json()["vuln_categories"] == [CATEGORY_FRONTEND]
+        assert ok.json()["status"] == "pending"
         assert client.patch(f"/api/projects/{project_id}", json={"vuln_categories": []}).status_code == 400
+        assert client.patch(
+            f"/api/projects/{project_id}", json={"vuln_categories": [CATEGORY_BACKEND]}
+        ).status_code == 400
 
 
 def test_category_zip_upload_and_prompts(tmp_env, project, monkeypatch):
@@ -217,6 +224,18 @@ def test_category_zip_upload_and_prompts(tmp_env, project, monkeypatch):
         )
         assert response.status_code == 200, response.text
         uploaded = response.json()
+        defaulted = client.post(
+            "/api/projects/upload",
+            files={"file": ("default.zip", data.getvalue(), "application/zip")},
+        )
+        assert defaulted.status_code == 200, defaulted.text
+        assert defaulted.json()["vuln_categories"] == [CATEGORY_FRONTEND]
+        rejected = client.post(
+            "/api/projects/upload",
+            files={"file": ("backend.zip", data.getvalue(), "application/zip")},
+            data={"vuln_categories": json.dumps([CATEGORY_BACKEND])},
+        )
+        assert rejected.status_code == 400, rejected.text
     assert uploaded["vuln_categories"] == [CATEGORY_FRONTEND]
     with_test = uploaded["id"]
 

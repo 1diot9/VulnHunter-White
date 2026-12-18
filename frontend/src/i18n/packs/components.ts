@@ -134,14 +134,15 @@ export const componentsPack = {
     'comp.settings.reconMining': '侦察与挖掘',
     'comp.settings.verification': '验证与攻击链',
     'comp.settings.modelSpend': '模型与费用',
-    'comp.settings.scopeLocked': '审计对象、挖掘模式、漏洞类别、代码库、侦察选项和挖掘路径可在项目暂停或完成后修改。',
+    'comp.settings.scopeLocked': '运行中也可以改。审计对象、挖掘模式、漏洞类别、代码库、侦察选项和挖掘路径在下一轮生效，不打断当前轮次。',
     'comp.settings.manualDesc': '人工靶场描述',
     'comp.settings.saving': '保存中…',
+    'comp.settings.savedNextRound': '已保存，将在下一轮生效',
     'comp.reconHint.hint':
       '可选。粘贴文本或上传 .txt / .md，作为额外人工提示注入侦察各小阶段（地图/鉴权、扩展名、历史漏洞、盖章）。不要用它跳过门闩任务；运行中可改，下一轮生效。',
     'comp.reconHint.placeholder': '例如：重点画 SSO 与后台管理路由；忽略演示模块；鉴权以 JWT 过滤器为准。',
-    'comp.reconHint.label': 'Recon 提示',
-    'comp.reconHint.tooLong': 'Recon 提示过长，最多 {max} 字',
+    'comp.reconHint.label': '侦察Agent提示',
+    'comp.reconHint.tooLong': '侦察Agent提示过长，最多 {max} 字',
     'comp.workerHint.hint':
       '可选。粘贴文本或上传 .txt / .md，作为额外人工提示注入启发式、快速扫描、历史漏洞绕过和无约束扫描的每轮挖掘。不要用它改焦点；运行中可改，下一轮生效。',
     'comp.workerHint.placeholder': '例如：重点看后台导出与文件下载；忽略演示账号；鉴权以 JWT 过滤器为准。',
@@ -466,9 +467,10 @@ export const componentsPack = {
     'comp.settings.reconMining': 'Recon and mining',
     'comp.settings.verification': 'Verification and attack chains',
     'comp.settings.modelSpend': 'Model and spending',
-    'comp.settings.scopeLocked': 'You can change the audit target, audit mode, vuln categories, code intelligence, recon options, and mining paths when the project is paused or completed.',
+    'comp.settings.scopeLocked': 'These settings can be changed while the project is running. Audit target, audit mode, vuln categories, code intelligence, recon options, and mining paths apply on the next round and do not interrupt the current one.',
     'comp.settings.manualDesc': 'Manual lab description',
     'comp.settings.saving': 'Saving…',
+    'comp.settings.savedNextRound': 'Saved. Changes apply on the next round.',
     'comp.reconHint.hint':
       'Optional. Paste or upload .txt / .md as extra human hint for each Recon subphase (map/auth, extensions, historical vulns, weighting). Do not use it to skip gated tasks; edits apply on the next round.',
     'comp.reconHint.placeholder':

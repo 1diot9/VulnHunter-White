@@ -2,15 +2,24 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.services import runtime
 
 
-def test_create_lab_without_manual_rejected_in_docker(tmp_env, monkeypatch):
-    monkeypatch.setenv("VULNHUNTER_RUNTIME", "docker")
+@pytest.fixture(autouse=True)
+def _docker_runtime(monkeypatch):
+    with monkeypatch.context() as env:
+        env.setenv("VULNHUNTER_RUNTIME", "docker")
+        runtime.reset_runtime_cache()
+        yield
     runtime.reset_runtime_cache()
+
+
+def test_create_lab_without_manual_rejected_in_docker(tmp_env, monkeypatch):
+    monkeypatch.setattr("app.api.projects.start_ingest_and_audit", lambda *a, **k: None)
     with TestClient(app) as client:
         r = client.post(
             "/api/projects",
@@ -21,6 +30,7 @@ def test_create_lab_without_manual_rejected_in_docker(tmp_env, monkeypatch):
                 "manual_lab": False,
                 "manual_lab_prompt": "",
                 "heuristic_enabled": True,
+                "recon_mark_enabled": True,
             },
         )
         assert r.status_code == 400
@@ -29,8 +39,6 @@ def test_create_lab_without_manual_rejected_in_docker(tmp_env, monkeypatch):
 
 
 def test_create_manual_lab_ok_in_docker(tmp_env, monkeypatch):
-    monkeypatch.setenv("VULNHUNTER_RUNTIME", "docker")
-    runtime.reset_runtime_cache()
     monkeypatch.setattr("app.api.projects.start_ingest_and_audit", lambda *a, **k: None)
     with TestClient(app) as client:
         r = client.post(
@@ -42,6 +50,7 @@ def test_create_manual_lab_ok_in_docker(tmp_env, monkeypatch):
                 "manual_lab": True,
                 "manual_lab_prompt": "http://127.0.0.1:18080 admin/admin",
                 "heuristic_enabled": True,
+                "recon_mark_enabled": True,
             },
         )
         assert r.status_code == 200, r.text
@@ -50,9 +59,7 @@ def test_create_manual_lab_ok_in_docker(tmp_env, monkeypatch):
         assert body["manual_lab"] is True
 
 
-def test_health_runtime_fields(tmp_env, monkeypatch):
-    monkeypatch.setenv("VULNHUNTER_RUNTIME", "docker")
-    runtime.reset_runtime_cache()
+def test_health_runtime_fields(tmp_env):
     with TestClient(app) as client:
         r = client.get("/api/health")
         assert r.status_code == 200

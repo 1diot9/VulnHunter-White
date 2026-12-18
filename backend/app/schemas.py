@@ -415,7 +415,7 @@ class ProjectCreate(BaseModel):
     source_url: str | None = None
     audit_mode: Literal["bounty", "full", "custom"] = "bounty"
     target_kind: Literal["web", "library", "mixed"] = "web"
-    # 前台漏洞 / 后台漏洞；None = 两类都选
+    # 前台漏洞 / 后台漏洞；新建时 None = 默认仅前台，且必须包含前台
     vuln_categories: list[str] | None = None
     custom_audit_mode_id: int | None = None
     manual_lab: bool = False

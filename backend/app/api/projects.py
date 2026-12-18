@@ -16,7 +16,6 @@ from sqlalchemy.types import String
 
 from ..audit_mode import (
     AUDIT_MODE_CUSTOM,
-    AUDIT_MODE_EDITABLE_STATUSES,
     normalize_audit_mode,
     parse_audit_mode,
 )
@@ -35,7 +34,6 @@ from ..dynamic_verify import (
 )
 from ..mining_paths import (
     HEURISTIC_LITE_WEIGHT,
-    MINING_PATH_EDITABLE_STATUSES,
     MiningPathError,
     assert_mining_recon_coupling,
     parse_heuristic_lite,
@@ -43,8 +41,8 @@ from ..mining_paths import (
     parse_recon_options,
 )
 from ..code_intelligence.service import create_fields as code_intel_create_fields
+from ..code_intelligence.service import requested_backends
 from ..target_kind import (
-    TARGET_KIND_EDITABLE_STATUSES,
     create_verify_defaults,
     is_component_target,
     normalize_target_kind,
@@ -52,8 +50,8 @@ from ..target_kind import (
     target_kind_label,
 )
 from ..vuln_categories import (
-    VULN_CATEGORY_EDITABLE_STATUSES,
     load_vuln_categories,
+    parse_create_vuln_categories,
     parse_vuln_categories,
     vuln_categories_label,
 )
@@ -853,7 +851,7 @@ def create_project_github(body: ProjectCreate) -> ProjectOut:
     try:
         audit_mode = parse_audit_mode(body.audit_mode)
         target_kind = parse_target_kind(body.target_kind)
-        vuln_categories = parse_vuln_categories(body.vuln_categories)
+        vuln_categories = parse_create_vuln_categories(body.vuln_categories)
         manual_lab_prompt = normalize_manual_lab_prompt(body.manual_lab_prompt)
         worker_hint = normalize_worker_hint(body.worker_hint)
         focus = parse_bounty_focus(body.bounty_focus)
@@ -989,7 +987,7 @@ async def create_project_zip(
         mode = parse_audit_mode(audit_mode)
         focus = parse_bounty_focus(json.loads(bounty_focus) if bounty_focus else None)
         kind = parse_target_kind(target_kind)
-        categories = parse_vuln_categories(vuln_categories)
+        categories = parse_create_vuln_categories(vuln_categories)
         prompt = normalize_manual_lab_prompt(manual_lab_prompt)
         hint = normalize_worker_hint(worker_hint)
         recon = normalize_recon_hint(recon_hint)
@@ -1136,7 +1134,7 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
         if body.target_kind is not None:
             kind = parse_target_kind(body.target_kind)
         if body.vuln_categories is not None:
-            categories = parse_vuln_categories(body.vuln_categories)
+            categories = parse_vuln_categories(body.vuln_categories, require_frontend=True)
         if body.manual_lab_prompt is not None:
             prompt = normalize_manual_lab_prompt(body.manual_lab_prompt)
         if body.worker_hint is not None:
@@ -1179,12 +1177,8 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
         old_recon_hint = (getattr(p, "recon_hint", None) or "").strip()
         old_max_llm_spend_usd = float(getattr(p, "max_llm_spend_usd", 0) or 0)
         if kind is not None:
-            if p.status not in TARGET_KIND_EDITABLE_STATUSES:
-                raise HTTPException(400, "审计对象仅在项目暂停或完成后可更改")
             p.target_kind = kind
         if categories is not None:
-            if p.status not in VULN_CATEGORY_EDITABLE_STATUSES:
-                raise HTTPException(400, "漏洞类别仅在项目暂停或完成后可更改")
             p.vuln_categories = json.dumps(categories)
         mining_or_recon = (
             body.heuristic_enabled is not None
@@ -1197,8 +1191,6 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
             or body.recon_mark_enabled is not None
         )
         if mining_or_recon:
-            if p.status not in MINING_PATH_EDITABLE_STATUSES:
-                raise HTTPException(400, "侦察选项与挖掘路径仅在项目暂停或完成后可更改")
             try:
                 heuristic_on, fast_on, bypass_on, unconstrained_on = parse_mining_paths(
                     heuristic_enabled=old_heuristic if body.heuristic_enabled is None else body.heuristic_enabled,
@@ -1280,13 +1272,6 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
                     turned.append("文件定权" + ("开" if mark_on else "关"))
                 live_log.system(project_id, "侦察选项已改：" + "、".join(turned))
         next_mode = mode if mode is not None else old_mode
-        wants_custom_change = (
-            mode == AUDIT_MODE_CUSTOM
-            or (mode is None and old_mode == AUDIT_MODE_CUSTOM and body.custom_audit_mode_id is not None)
-        )
-        if mode is not None or wants_custom_change:
-            if p.status not in AUDIT_MODE_EDITABLE_STATUSES:
-                raise HTTPException(400, "挖掘模式仅在项目暂停或完成后可更改")
         if next_mode == AUDIT_MODE_CUSTOM and (mode is not None or body.custom_audit_mode_id is not None):
             preset_id = (
                 body.custom_audit_mode_id
@@ -1312,14 +1297,17 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
         if body.attack_chain_enabled is not None:
             p.attack_chain_enabled = bool(body.attack_chain_enabled)
         if body.code_intel_enabled is not None:
-            if p.status not in MINING_PATH_EDITABLE_STATUSES:
-                raise HTTPException(400, "代码库仅在项目暂停或完成后可更改")
             next_ci = bool(body.code_intel_enabled)
             p.code_intel_enabled = next_ci
             if next_ci and not old_code_intel:
                 p.code_intel_status = "pending"
                 p.code_intel_done = False
                 p.code_intel_error = None
+                # 地图门闩含 MarkCodeIntel。尚未点名时清掉 recon_done，下一轮侦察再点名；不打断当前轮。
+                if not requested_backends(project_id):
+                    p.recon_done = False
+                    if (p.phase or "") not in ("pending", "ingesting", "recon"):
+                        p.phase = "recon"
             elif not next_ci and old_code_intel:
                 p.code_intel_status = "skipped"
                 p.code_intel_done = False

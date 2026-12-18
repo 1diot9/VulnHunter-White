@@ -106,7 +106,7 @@ class Project(Base):
     code_intel_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     code_intel_source_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     code_intel_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    # bounty | full | custom — set at create time; change only while paused or completed
+    # bounty | full | custom — set at create time; editable while running, next round picks it up
     audit_mode: Mapped[str] = mapped_column(String(32), default="bounty")
     bounty_focus: Mapped[str | None] = mapped_column(Text, nullable=True)
     # web | library | mixed — audit object profile; orthogonal to audit_mode / mining paths

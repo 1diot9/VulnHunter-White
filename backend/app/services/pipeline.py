@@ -506,6 +506,16 @@ def request_pause(project_id: int, *, reason: str | None = None) -> None:
     live_log.system(project_id, reason or "用户暂停全部阶段")
 
 
+# 这些状态上已有调度循环。改配置只写入库，当前轮用已装入的提示词跑完，下一轮再读新值。
+_DEFER_SCOPE_STATUSES = frozenset({"pending", "ingesting", "recon", "auditing", "reviewing"})
+
+
+def _defer_scope_change_to_next_round(project_id: int) -> bool:
+    with SessionLocal() as db:
+        proj = db.get(Project, project_id)
+        return bool(proj and (proj.status or "") in _DEFER_SCOPE_STATUSES)
+
+
 def note_mining_paths_changed(
     project_id: int,
     *,
@@ -515,13 +525,27 @@ def note_mining_paths_changed(
     unconstrained_enabled: bool = False,
     heuristic_lite: bool = False,
 ) -> None:
-    """Keep paused; next resume uses the new mining paths."""
+    """Apply mining-path changes on the next round. A live round is left running."""
+    label = mining_path_label(
+        heuristic_enabled=heuristic_enabled,
+        fast_enabled=fast_enabled,
+        bypass_enabled=bypass_enabled,
+        unconstrained_enabled=unconstrained_enabled,
+        heuristic_lite=heuristic_lite,
+    )
+    if _defer_scope_change_to_next_round(project_id):
+        live_log.system(
+            project_id,
+            f"挖掘路径已改为{label}，当前轮次继续，下一轮按新路径调度",
+            phase="worker",
+        )
+        return
     _force_new_run.add((project_id, "worker"))
     _abandon_phase_checkpoints(project_id, "worker")
     _bump_phase_generation(project_id, "worker")
     live_log.system(
         project_id,
-        f"挖掘路径已改为{mining_path_label(heuristic_enabled=heuristic_enabled, fast_enabled=fast_enabled, bypass_enabled=bypass_enabled, unconstrained_enabled=unconstrained_enabled, heuristic_lite=heuristic_lite)}，续跑后按新路径调度",
+        f"挖掘路径已改为{label}，续跑后按新路径调度",
         phase="worker",
     )
 
@@ -532,14 +556,21 @@ def note_audit_mode_changed(
     *,
     custom_name: str | None = None,
 ) -> None:
-    """Keep the project paused; next resume must use the new Worker/Reviewer rules."""
+    """Apply audit-mode changes on the next Worker/Reviewer round. A live round keeps its prompt."""
+    label = audit_mode_label(mode, custom_name=custom_name)
+    if _defer_scope_change_to_next_round(project_id):
+        live_log.system(
+            project_id,
+            f"挖掘模式已改为{label}，当前轮次继续，下一轮 Worker/Reviewer 按新规则生效",
+        )
+        return
     for control in ("worker", "reviewer"):
         _force_new_run.add((project_id, control))
         _abandon_phase_checkpoints(project_id, control)
         _bump_phase_generation(project_id, control)
     live_log.system(
         project_id,
-        f"挖掘模式已改为{audit_mode_label(mode, custom_name=custom_name)}，续跑后 Worker/Reviewer 将按新规则新开",
+        f"挖掘模式已改为{label}，续跑后 Worker/Reviewer 将按新规则新开",
     )
 
 

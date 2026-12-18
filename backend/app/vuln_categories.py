@@ -12,8 +12,8 @@ from typing import Any
 CATEGORY_FRONTEND = "frontend"
 CATEGORY_BACKEND = "backend"
 DEFAULT_VULN_CATEGORIES = (CATEGORY_FRONTEND, CATEGORY_BACKEND)
+CREATE_DEFAULT_VULN_CATEGORIES = (CATEGORY_FRONTEND,)
 ALLOWED_VULN_CATEGORIES = frozenset(DEFAULT_VULN_CATEGORIES)
-VULN_CATEGORY_EDITABLE_STATUSES = frozenset({"paused", "completed"})
 
 VULN_CATEGORY_LABELS: dict[str, str] = {
     CATEGORY_FRONTEND: "前台漏洞",
@@ -40,7 +40,7 @@ def _alias_key(raw: Any) -> str:
     return s.lower() if s.isascii() else s
 
 
-def parse_vuln_categories(raw: Any) -> list[str]:
+def parse_vuln_categories(raw: Any, *, require_frontend: bool = False) -> list[str]:
     """Return the chosen categories in canonical order; raise on invalid or empty input."""
     if raw is None:
         return list(DEFAULT_VULN_CATEGORIES)
@@ -66,7 +66,16 @@ def parse_vuln_categories(raw: Any) -> list[str]:
             found.append(category)
     if not found:
         raise ValueError("请至少选择一种漏洞类别")
+    if require_frontend and CATEGORY_FRONTEND not in found:
+        raise ValueError("必须选择前台漏洞")
     return [c for c in DEFAULT_VULN_CATEGORIES if c in found]
+
+
+def parse_create_vuln_categories(raw: Any) -> list[str]:
+    """New projects default to frontend only and must keep frontend in scope."""
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        raw = list(CREATE_DEFAULT_VULN_CATEGORIES)
+    return parse_vuln_categories(raw, require_frontend=True)
 
 
 def _invalid_message() -> str:

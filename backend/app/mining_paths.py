@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from typing import Any
 
-MINING_PATH_EDITABLE_STATUSES = frozenset({"paused", "completed"})
-
 # Per-vuln origin (SubmitVuln); orthogonal to project enable flags.
 MINING_PATH_HEURISTIC = "heuristic"
 MINING_PATH_FAST = "fast"

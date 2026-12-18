@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { api, formatApiError, type CustomAuditMode, type Project } from '../api'
 import { AuditModeSelect } from './AuditModeSelect'
 import { DynamicVerifyToggle, normalizeDynamicVerifyMode, type DynamicVerifyMode } from './DynamicVerifyToggle'
@@ -26,7 +27,7 @@ import {
 } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { normalizeTargetKind, normalizeVulnCategories, type AuditMode, type TargetKind, type VulnCategory } from '@/lib/utils'
+import { normalizeRequiredVulnCategories, normalizeTargetKind, type AuditMode, type TargetKind, type VulnCategory } from '@/lib/utils'
 import { useRuntime } from '@/lib/runtime'
 import { useI18n } from '@/i18n'
 
@@ -57,7 +58,7 @@ export function ProjectSettingsButton({
   const [prompt, setPrompt] = useState(project.manual_lab_prompt || '')
   const [targetKind, setTargetKind] = useState<TargetKind>(normalizeTargetKind(project.target_kind))
   const [vulnCategories, setVulnCategories] = useState<VulnCategory[]>(
-    normalizeVulnCategories(project.vuln_categories),
+    normalizeRequiredVulnCategories(project.vuln_categories),
   )
   const [dynamicVerifyMode, setDynamicVerifyMode] = useState<DynamicVerifyMode>(
     normalizeDynamicVerifyMode(project.dynamic_verify_mode, project.dynamic_verify_enabled),
@@ -79,17 +80,23 @@ export function ProjectSettingsButton({
   const [reconHint, setReconHint] = useState(project.recon_hint || '')
   const [maxSpend, setMaxSpend] = useState(formatMaxSpendInput(project.max_llm_spend_usd))
   const [saving, setSaving] = useState(false)
+  const [savedNotice, setSavedNotice] = useState(0)
   const [error, setError] = useState('')
   const [reconAttention, setReconAttention] = useState<{ id: ReconOptionId; count: number } | null>(null)
-  const canEditScope = project.status === 'paused' || project.status === 'completed'
-  const editable = canEditScope && !saving
+  const editable = !saving
   const selectedCustomId = customModeId ?? (project.audit_mode === 'custom' ? null : customModes[0]?.id ?? null)
   const customModeName = selectedCustomId != null && selectedCustomId === project.custom_audit_mode_id
     ? project.custom_audit_mode_name
     : customModes.find((preset) => preset.id === selectedCustomId)?.name
 
   useEffect(() => {
-    if (!open || !canEditScope) return
+    if (!savedNotice) return
+    const timer = window.setTimeout(() => setSavedNotice(0), 4200)
+    return () => window.clearTimeout(timer)
+  }, [savedNotice])
+
+  useEffect(() => {
+    if (!open) return
     let active = true
     api.listCustomAuditModes()
       .then((modes) => {
@@ -101,14 +108,14 @@ export function ProjectSettingsButton({
     return () => {
       active = false
     }
-  }, [open, canEditScope])
+  }, [open])
 
   function openSettings() {
     setAuditMode(project.audit_mode)
     setCustomModeId(project.custom_audit_mode_id)
     setPrompt(project.manual_lab_prompt || '')
     setTargetKind(normalizeTargetKind(project.target_kind))
-    setVulnCategories(normalizeVulnCategories(project.vuln_categories))
+    setVulnCategories(normalizeRequiredVulnCategories(project.vuln_categories))
     setDynamicVerifyMode(normalizeDynamicVerifyMode(project.dynamic_verify_mode, project.dynamic_verify_enabled))
     setVerifier(Boolean(project.verifier_enabled))
     setAttackChain(Boolean(project.attack_chain_enabled))
@@ -146,9 +153,8 @@ export function ProjectSettingsButton({
       const modeChanged = auditMode !== project.audit_mode || (
         auditMode === 'custom' && selectedCustomId !== project.custom_audit_mode_id
       )
-      if (modeChanged) {
-        if (!canEditScope) throw new Error(t('comp.settings.scopeLocked'))
-        if (auditMode === 'custom' && selectedCustomId == null) throw new Error(t('comp.audit.pickCustom'))
+      if (modeChanged && auditMode === 'custom' && selectedCustomId == null) {
+        throw new Error(t('comp.audit.pickCustom'))
       }
       const text = dynamicVerifyMode === 'lab' ? prompt.trim() : ''
       const next = await api.updateProject(project.id, {
@@ -167,23 +173,20 @@ export function ProjectSettingsButton({
         ...(auditMode === 'bounty' ? { bounty_focus: bountyFocus } : {}),
         recon_hint: reconHint.trim(),
         max_llm_spend_usd: parseMaxSpendInput(maxSpend),
-        ...(canEditScope
-          ? {
-              target_kind: targetKind,
-              vuln_categories: vulnCategories,
-              code_intel_enabled: codeIntel,
-              recon_source_ext_enabled: sourceExtEnabled,
-              recon_old_vuln_enabled: oldVulnEnabled,
-              recon_mark_enabled: markEnabled,
-              heuristic_enabled: heuristicEnabled,
-              heuristic_lite: heuristicLite,
-              fast_enabled: fastEnabled,
-              bypass_enabled: bypassEnabled,
-              unconstrained_enabled: unconstrainedEnabled,
-            }
-          : {}),
+        target_kind: targetKind,
+        vuln_categories: vulnCategories,
+        code_intel_enabled: codeIntel,
+        recon_source_ext_enabled: sourceExtEnabled,
+        recon_old_vuln_enabled: oldVulnEnabled,
+        recon_mark_enabled: markEnabled,
+        heuristic_enabled: heuristicEnabled,
+        heuristic_lite: heuristicLite,
+        fast_enabled: fastEnabled,
+        bypass_enabled: bypassEnabled,
+        unconstrained_enabled: unconstrainedEnabled,
       })
       onSaved(next)
+      setSavedNotice((n) => n + 1)
       setOpen(false)
     } catch (e) {
       setError(formatApiError(e))
@@ -209,7 +212,7 @@ export function ProjectSettingsButton({
         }}
       >
         <DialogContent
-          className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-xl md:max-w-[min(46rem,calc(100%-2rem))]"
+          className="flex max-h-[90dvh] max-w-[52rem] flex-col overflow-hidden"
           showCloseButton={!saving}
         >
           <DialogHeader className="shrink-0 pr-8">
@@ -354,6 +357,18 @@ export function ProjectSettingsButton({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+      {savedNotice > 0
+        ? createPortal(
+            <div
+              key={savedNotice}
+              role="status"
+              className="fixed right-5 bottom-5 z-[80] max-w-xs rounded-lg border border-border bg-popover px-4 py-2.5 text-sm text-popover-foreground shadow-lg animate-in fade-in slide-in-from-bottom-2 duration-200"
+            >
+              {t('comp.settings.savedNextRound')}
+            </div>,
+            document.body,
+          )
+        : null}
     </>
   )
 }

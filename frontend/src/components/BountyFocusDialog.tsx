@@ -9,6 +9,8 @@ export const BOUNTY_FOCUS_IDS = [
   'ssrf', 'disclosure', 'auth', 'idor', 'dos', 'stored_xss', 'csrf', 'secret', 'other',
 ]
 
+export const DEFAULT_BOUNTY_FOCUS_IDS = BOUNTY_FOCUS_IDS.filter((id) => id !== 'dos')
+
 export function BountyFocusDialog({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) {
   const [open, setOpen] = useState(false)
   const { t } = useI18n()
@@ -18,7 +20,7 @@ export function BountyFocusDialog({ value, onChange }: { value: string[]; onChan
       {t('bounty.focus.button')} ({value.length}/{BOUNTY_FOCUS_IDS.length})
     </Button>
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-2xl">
+      <DialogContent className="max-h-[85vh] overflow-y-auto max-w-3xl">
         <DialogHeader>
           <DialogTitle>{t('bounty.focus.title')}</DialogTitle>
           <DialogDescription>{t('bounty.focus.description')}</DialogDescription>

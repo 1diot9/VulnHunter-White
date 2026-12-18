@@ -2,9 +2,9 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
 import { useI18n } from '@/i18n'
-import { getVulnCategoryOptions, normalizeVulnCategories, type VulnCategory } from '@/lib/utils'
+import { getVulnCategoryOptions, normalizeRequiredVulnCategories, type VulnCategory } from '@/lib/utils'
 
-/** 前台漏洞 / 后台漏洞 checkboxes; the last checked category cannot be cleared. */
+/** 前台漏洞固定勾选；后台漏洞可按需追加。 */
 export function VulnCategorySelect({
   value,
   onChange,
@@ -17,7 +17,7 @@ export function VulnCategorySelect({
   hintAfterOptions?: boolean
 }) {
   const { t } = useI18n()
-  const selected = normalizeVulnCategories(value)
+  const selected = normalizeRequiredVulnCategories(value)
   const hint = (
     <p className="text-xs leading-relaxed text-muted-foreground">
       {t('vulnCat.lead', { note: t('vulnCat.note') })}
@@ -38,10 +38,10 @@ export function VulnCategorySelect({
             <Checkbox
               className="mt-0.5"
               checked={checked}
-              disabled={disabled || (checked && selected.length === 1)}
+              disabled={disabled || opt.value === 'frontend' || (checked && selected.length === 1)}
               onCheckedChange={(next) => {
-                if (disabled) return
-                if (next) onChange(normalizeVulnCategories([...selected, opt.value]))
+                if (disabled || opt.value === 'frontend') return
+                if (next) onChange(normalizeRequiredVulnCategories([...selected, opt.value]))
                 else if (selected.length > 1) onChange(selected.filter((item) => item !== opt.value))
               }}
             />

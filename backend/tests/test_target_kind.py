@@ -78,7 +78,7 @@ def test_create_library_respects_explicit_verify(tmp_env, monkeypatch):
         assert body["verifier_enabled"] is True
 
 
-def test_patch_target_kind_only_when_paused(tmp_env, monkeypatch, project):
+def test_patch_target_kind_while_running(tmp_env, monkeypatch, project):
     from app.main import app
     from app.models import Project, SessionLocal
 
@@ -88,15 +88,14 @@ def test_patch_target_kind_only_when_paused(tmp_env, monkeypatch, project):
         p.status = "auditing"
         db.commit()
     with TestClient(app) as client:
-        denied = client.patch(f"/api/projects/{project}", json={"target_kind": "library"})
-        assert denied.status_code == 400
-        with SessionLocal() as db:
-            p = db.get(Project, project)
-            p.status = "paused"
-            db.commit()
+        running = client.patch(f"/api/projects/{project}", json={"target_kind": "library"})
+        assert running.status_code == 200
+        assert running.json()["target_kind"] == "library"
+        assert running.json()["status"] == "auditing"
         ok = client.patch(f"/api/projects/{project}", json={"target_kind": "mixed"})
         assert ok.status_code == 200
         assert ok.json()["target_kind"] == "mixed"
+        assert ok.json()["status"] == "auditing"
 
 
 def test_phase_system_prompt_includes_target_kind(tmp_env, project):
