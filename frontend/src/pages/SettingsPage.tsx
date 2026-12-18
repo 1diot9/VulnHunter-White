@@ -11,7 +11,20 @@ import {
 } from '../api'
 import { CustomAuditModesCard } from '../components/CustomAuditModesCard'
 import { AppUpdateCard } from '../components/AppUpdatePanel'
-import { endpointCooldownReason, endpointSkipLabel } from '../components/LlmThreadUsageBar'
+import {
+  DEFAULT_CONTEXT_WINDOW_K,
+  EndpointPoolEditor,
+  clampWeight,
+  draftFromApi,
+  emptyEndpoint,
+  formatContextWindow,
+  parseContextWindow,
+  parseWireApi,
+  wireApiLabel,
+  type EndpointDraft,
+  type EndpointUpdate,
+  type WireApi,
+} from '../components/EndpointPoolEditor'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { startVisibilityPoll } from '../lib/visibilityPoll'
@@ -28,7 +41,6 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Checkbox } from '@/components/ui/checkbox'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 
 type EndpointHint = {
@@ -177,9 +189,6 @@ const responsesEndpointHints: EndpointHint[] = [
   },
 ]
 
-type WireApi = 'chat' | 'responses' | 'anthropic'
-type EndpointWire = '' | WireApi
-
 type ModelPriceDraft = {
   model: string
   input_per_million: string
@@ -201,6 +210,20 @@ function emptyPriceRow(model = ''): ModelPriceDraft {
   return { model, input_per_million: '', output_per_million: '', cache_per_million: '' }
 }
 
+function serializeEndpoints(eps: EndpointDraft[]) {
+  return eps.map((ep) => ({
+    id: ep.id,
+    base_url: ep.base_url.trim(),
+    api_key: ep.api_key.trim() || null,
+    model: ep.model.trim(),
+    wire_api: ep.wire_api,
+    context_window: ep.context_window === '' ? null : parseContextWindow(ep.context_window),
+    max_inflight: Math.max(1, ep.max_inflight || 1),
+    weight: clampWeight(ep.weight),
+    disabled: !!ep.disabled,
+  }))
+}
+
 function parsePriceField(raw: string): number {
   const text = raw.trim().replace(/,/g, '')
   if (!text) return 0
@@ -209,76 +232,10 @@ function parsePriceField(raw: string): number {
   return n
 }
 
-type EndpointDraft = {
-  id: string
-  base_url: string
-  api_key: string
-  api_key_set: boolean
-  model: string
-  wire_api: EndpointWire
-  context_window: string
-  max_inflight: number
-  weight: number
-  disabled: boolean
-}
-
-const DEFAULT_CONTEXT_WINDOW_K = '300'
 const DEFAULT_CONTEXT_COMPRESS_PERCENT = 75
-
-function parseContextWindow(value: string): number {
-  const parts = /^(\d*)(?:\.(\d{0,3}))?$/.exec(value)
-  if (!parts) return NaN
-  const [, whole, fraction = ''] = parts
-  return Number(whole + fraction.padEnd(3, '0'))
-}
-
-function formatContextWindow(tokens: number): string {
-  const remainder = tokens % 1000
-  const whole = (tokens - remainder) / 1000
-  const fraction = String(remainder).padStart(3, '0').replace(/0+$/, '')
-  return fraction ? `${whole}.${fraction}` : String(whole)
-}
 
 function formatCompressionPercent(ratio: number | undefined): string {
   return String(ratio == null ? DEFAULT_CONTEXT_COMPRESS_PERCENT : Number((ratio * 100).toPrecision(15)))
-}
-
-function parseWireApi(value: string | undefined | null): WireApi {
-  if (value === 'anthropic' || value === 'responses') return value
-  return 'chat'
-}
-
-function parseEndpointWire(value: string | undefined | null): EndpointWire {
-  if (value === 'anthropic' || value === 'responses' || value === 'chat') return value
-  return ''
-}
-
-function wireApiLabel(wire: WireApi): string {
-  if (wire === 'anthropic') return 'Anthropic Messages'
-  if (wire === 'responses') return 'OpenAI Responses'
-  return 'OpenAI Chat Completions'
-}
-
-function clampWeight(value: number | undefined | null): number {
-  const n = Number(value)
-  if (!Number.isFinite(n)) return 1
-  if (n <= 0) return 0.01
-  return Math.min(1, Math.round(n * 100) / 100)
-}
-
-function emptyEndpoint(id: string, model = ''): EndpointDraft {
-  return {
-    id,
-    base_url: '',
-    api_key: '',
-    api_key_set: false,
-    model,
-    wire_api: '',
-    context_window: '',
-    max_inflight: 6,
-    weight: 1,
-    disabled: false,
-  }
 }
 
 function clampSubagentMaxTurns(value: number): number {
@@ -292,34 +249,6 @@ function scrollSettings(edge: 'top' | 'bottom') {
     top: edge === 'top' ? 0 : root.scrollHeight,
     behavior: 'smooth',
   })
-}
-
-function draftFromApi(
-  ep: {
-    id?: string
-    base_url?: string
-    api_key_set?: boolean
-    model?: string
-    wire_api?: string
-    context_window?: number | null
-    max_inflight?: number
-    weight?: number
-    disabled?: boolean
-  },
-  index: number,
-): EndpointDraft {
-  return {
-    id: ep.id || `ep-${index + 1}`,
-    base_url: ep.base_url || '',
-    api_key: '',
-    api_key_set: !!ep.api_key_set,
-    model: ep.model || '',
-    wire_api: parseEndpointWire(ep.wire_api),
-    context_window: ep.context_window == null ? '' : formatContextWindow(ep.context_window),
-    max_inflight: Math.max(1, ep.max_inflight || 6),
-    weight: clampWeight(ep.weight),
-    disabled: !!ep.disabled,
-  }
 }
 
 const SETTINGS_NAV = [
@@ -375,6 +304,7 @@ export default function SettingsPage() {
   const [subagentModel, setSubagentModel] = useState('')
   const [subagentMaxTurns, setSubagentMaxTurns] = useState(0)
   const [endpoints, setEndpoints] = useState<EndpointDraft[]>([emptyEndpoint('ep-1')])
+  const [subagentEndpoints, setSubagentEndpoints] = useState<EndpointDraft[]>([])
   const [wireApi, setWireApi] = useState<WireApi>('chat')
   const [githubPat, setGithubPat] = useState('')
   const [fofaKey, setFofaKey] = useState('')
@@ -390,13 +320,6 @@ export default function SettingsPage() {
   const [codegraphOk, setCodegraphOk] = useState<boolean | null>(null)
   const [codegraphMsg, setCodegraphMsg] = useState('')
   const [msg, setMsg] = useState('')
-  const [models, setModels] = useState<string[]>([])
-  const [modelFilter, setModelFilter] = useState('')
-  const [listing, setListing] = useState(false)
-  const [testing, setTesting] = useState(false)
-  const [probeOk, setProbeOk] = useState<boolean | null>(null)
-  const [probeMsg, setProbeMsg] = useState('')
-  const [probeEndpointId, setProbeEndpointId] = useState<string | null>(null)
   const [fofaTesting, setFofaTesting] = useState(false)
   const [fofaOk, setFofaOk] = useState<boolean | null>(null)
   const [fofaMsg, setFofaMsg] = useState('')
@@ -459,6 +382,7 @@ export default function SettingsPage() {
               },
             ]
       setEndpoints(eps.map((ep, i) => draftFromApi(ep, i)))
+      setSubagentEndpoints((x.subagent_endpoints || []).map((ep, i) => draftFromApi(ep, i, 'sub-ep')))
       if (!x.default_model && eps[0]?.model) {
         setDefaultModel(eps[0].model)
       }
@@ -480,7 +404,7 @@ export default function SettingsPage() {
     const names = new Set<string>()
     const dm = defaultModel.trim()
     if (dm) names.add(dm)
-    for (const ep of endpoints) {
+    for (const ep of [...endpoints, ...subagentEndpoints]) {
       const m = ep.model.trim()
       if (m) names.add(m)
     }
@@ -498,12 +422,6 @@ export default function SettingsPage() {
     })
   }
 
-  const filteredModels = useMemo(() => {
-    const q = modelFilter.trim().toLowerCase()
-    if (!q) return models
-    return models.filter((m) => m.toLowerCase().includes(q))
-  }, [models, modelFilter])
-
   const totalThreadLimit = useMemo(
     () =>
       endpoints.reduce(
@@ -512,35 +430,8 @@ export default function SettingsPage() {
       ),
     [endpoints],
   )
-  const enabledCount = useMemo(
-    () => endpoints.filter((ep) => !ep.disabled).length,
-    [endpoints],
-  )
 
-  function probeBody(endpointId?: string) {
-    const ep =
-      (endpointId ? endpoints.find((e) => e.id === endpointId) : null) || endpoints[0]
-    const body: {
-      endpoint_id?: string
-      base_url?: string
-      api_key?: string
-      model?: string
-      wire_api?: string
-    } = {
-      wire_api: ep?.wire_api || wireApi,
-    }
-    if (ep?.id) body.endpoint_id = ep.id
-    if (ep?.base_url.trim()) body.base_url = ep.base_url.trim()
-    if (ep?.api_key.trim()) body.api_key = ep.api_key.trim()
-    const model = (ep?.model || defaultModel).trim()
-    if (model) body.model = model
-    return body
-  }
-
-  function updateEndpoint(
-    id: string,
-    patch: Partial<Omit<EndpointDraft, 'id' | 'api_key_set'>>,
-  ) {
+  function updateEndpoint(id: string, patch: EndpointUpdate) {
     setEndpoints((prev) => prev.map((ep) => (ep.id === id ? { ...ep, ...patch } : ep)))
   }
 
@@ -567,64 +458,30 @@ export default function SettingsPage() {
     })
   }
 
-  async function fetchModels(endpointId?: string) {
-    setListing(true)
-    setProbeOk(null)
-    setProbeMsg('')
-    setProbeEndpointId(endpointId || endpoints[0]?.id || null)
-    try {
-      const out = await api.listLlmModels(probeBody(endpointId))
-      if (!out.ok) {
-        setModels([])
-        setProbeOk(false)
-        setProbeMsg(out.error || t('settings.fetch.fail'))
-        return
-      }
-      setModels(out.models)
-      setModelFilter('')
-      const targetId = endpointId || endpoints[0]?.id
-      if (targetId && !endpoints.find((e) => e.id === targetId)?.model.trim() && out.models.length === 1) {
-        updateEndpoint(targetId, { model: out.models[0] })
-      }
-      if (!defaultModel.trim() && out.models.length === 1) {
-        setDefaultModel(out.models[0])
-      }
-      const latency = out.latency_ms != null ? ` · ${out.latency_ms}ms` : ''
-      setProbeOk(true)
-      setProbeMsg(t('settings.fetch.ok', { count: out.count, latency }))
-    } catch (e) {
-      setModels([])
-      setProbeOk(false)
-      setProbeMsg(formatApiError(e, t('settings.fetch.timeout')))
-    } finally {
-      setListing(false)
-    }
+  function updateSubagentEndpoint(id: string, patch: EndpointUpdate) {
+    setSubagentEndpoints((prev) => prev.map((ep) => (ep.id === id ? { ...ep, ...patch } : ep)))
   }
 
-  async function testConn(endpointId?: string) {
-    setTesting(true)
-    setProbeOk(null)
-    setProbeMsg('')
-    setProbeEndpointId(endpointId || endpoints[0]?.id || null)
-    try {
-      const out = await api.testLlm(probeBody(endpointId))
-      if (!out.ok) {
-        setProbeOk(false)
-        setProbeMsg(out.error || t('settings.conn.fail'))
-        return
-      }
-      const extraParts: string[] = []
-      if (out.latency_ms != null) extraParts.push(`${out.latency_ms}ms`)
-      if (out.reply) extraParts.push(t('settings.conn.reply', { reply: out.reply }))
-      const extra = extraParts.length ? ` · ${extraParts.join(' · ')}` : ''
-      setProbeOk(true)
-      setProbeMsg(t('settings.conn.ok', { model: out.model, extra }))
-    } catch (e) {
-      setProbeOk(false)
-      setProbeMsg(formatApiError(e, t('settings.conn.timeout')))
-    } finally {
-      setTesting(false)
-    }
+  function addSubagentEndpoint() {
+    setSubagentEndpoints((prev) => {
+      const used = new Set(prev.map((e) => e.id))
+      let n = prev.length + 1
+      while (used.has(`sub-ep-${n}`)) n += 1
+      return [
+        ...prev,
+        emptyEndpoint(`sub-ep-${n}`, subagentModel.trim() || defaultModel.trim()),
+      ]
+    })
+  }
+
+  function removeSubagentEndpoint(id: string) {
+    setSubagentEndpoints((prev) => {
+      const target = prev.find((ep) => ep.id === id)
+      if (!target) return prev
+      const enabledLeft = prev.filter((ep) => ep.id !== id && !ep.disabled).length
+      if (!target.disabled && enabledLeft < 1) return []
+      return prev.filter((ep) => ep.id !== id)
+    })
   }
 
   async function testFofa() {
@@ -722,18 +579,13 @@ export default function SettingsPage() {
         setMsg(t('settings.contextWindow.invalidPercent'))
         return
       }
-      const savedEndpoints = endpoints.map((ep) => ({
-        id: ep.id,
-        base_url: ep.base_url.trim(),
-        api_key: ep.api_key.trim() || null,
-        model: ep.model.trim(),
-        wire_api: ep.wire_api,
-        context_window: ep.context_window === '' ? null : parseContextWindow(ep.context_window),
-        max_inflight: Math.max(1, ep.max_inflight || 1),
-        weight: clampWeight(ep.weight),
-        disabled: !!ep.disabled,
-      }))
-      const windows = [defaultWindow, ...savedEndpoints.flatMap((ep) => ep.context_window ?? [])]
+      const savedEndpoints = serializeEndpoints(endpoints)
+      const savedSubagentEndpoints = serializeEndpoints(subagentEndpoints)
+      const windows = [
+        defaultWindow,
+        ...savedEndpoints.flatMap((ep) => ep.context_window ?? []),
+        ...savedSubagentEndpoints.flatMap((ep) => ep.context_window ?? []),
+      ]
       if (windows.some((value) => !Number.isSafeInteger(value) || value < 1)) {
         setMsg(t('settings.contextWindow.invalid'))
         return
@@ -756,6 +608,7 @@ export default function SettingsPage() {
         cli_tools_dir: cliToolsDir.trim() || 'tools/cli',
         codegraph_path: codegraphPath.trim(),
         llm_endpoints: savedEndpoints,
+        subagent_endpoints: savedSubagentEndpoints,
       }
       if (githubPat.trim()) body.github_pat = githubPat.trim()
       if (fofaKey.trim()) body.fofa_key = fofaKey.trim()
@@ -802,6 +655,7 @@ export default function SettingsPage() {
               },
             ]
       setEndpoints(nextEps.map((ep, i) => draftFromApi(ep, i)))
+      setSubagentEndpoints((next.subagent_endpoints || []).map((ep, i) => draftFromApi(ep, i, 'sub-ep')))
       setContextWindow(formatContextWindow(next.context_window))
       setCompressionPercent(formatCompressionPercent(next.context_compress_ratio))
       const nextProvider = next.llm_providers?.find((p) => p.id === 'default') || next.llm_providers?.[0]
@@ -1057,9 +911,20 @@ export default function SettingsPage() {
             </div>
           </div>
         </div>
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <Label>{t('settings.pool.label')}</Label>
+        <EndpointPoolEditor
+          pool="default"
+          title={t('settings.pool.label')}
+          hint={t('settings.pool.hint', { limit: totalThreadLimit })}
+          endpoints={endpoints}
+          defaultModel={defaultModel}
+          wireApi={wireApi}
+          contextWindow={contextWindow}
+          usageById={usageById}
+          onUpdate={updateEndpoint}
+          onAdd={addEndpoint}
+          onRemove={removeEndpoint}
+          onSingleModelDiscovered={(model) => setDefaultModel(model)}
+          headerActions={
             <Button type="button" variant="ghost" size="sm" onClick={() => setEndpointHelpOpen(true)}>
               {wireApi === 'anthropic'
                 ? t('settings.pool.btn.anthropic')
@@ -1067,10 +932,8 @@ export default function SettingsPage() {
                   ? t('settings.pool.btn.responses')
                   : t('settings.pool.btn.chat')}
             </Button>
-          </div>
-          <div className="text-xs text-slate-500">
-            {t('settings.pool.hint', { limit: totalThreadLimit })}
-          </div>
+          }
+        >
           <div className="flex max-w-xs items-center gap-2">
             <Label className="shrink-0 whitespace-nowrap">{t('settings.pool.interval')}</Label>
             <Input
@@ -1086,245 +949,10 @@ export default function SettingsPage() {
               title={t('settings.pool.intervalTitle')}
             />
           </div>
-          <div className="space-y-3">
-            {endpoints.map((ep, index) => (
-              <div
-                key={ep.id}
-                className={`space-y-2 rounded-lg border border-foreground/10 bg-muted/20 p-3${ep.disabled ? ' opacity-60' : ''}`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    {t('settings.pool.endpoint', { n: index + 1 })}
-                    <span className="ml-1.5 tabular-nums opacity-70">{ep.id}</span>
-                    {ep.disabled ? <span className="ml-1.5 text-red-300">{t('llm.disabled')}</span> : null}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <Label className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
-                      <Checkbox
-                        checked={ep.disabled}
-                        disabled={!ep.disabled && enabledCount <= 1}
-                        title={
-                          !ep.disabled && enabledCount <= 1
-                            ? t('settings.pool.disableKeepOne')
-                            : t('settings.pool.disableHint')
-                        }
-                        onCheckedChange={(checked) =>
-                          updateEndpoint(ep.id, { disabled: checked === true })
-                        }
-                      />
-                      {t('settings.pool.disable')}
-                    </Label>
-                    {endpoints.length > 1 ? (
-                      <Button type="button" variant="ghost" size="sm" onClick={() => removeEndpoint(ep.id)}>
-                        {t('common.delete')}
-                      </Button>
-                    ) : null}
-                  </div>
-                </div>
-                <EndpointHealthLine health={usageById.get(ep.id)} />
-                <div className="space-y-1">
-                  <Label className="text-xs font-normal text-muted-foreground">{t('settings.pool.wire')}</Label>
-                  <Select
-                    value={ep.wire_api || '__inherit__'}
-                    onValueChange={(value) => {
-                      if (value === '__inherit__' || value == null) {
-                        updateEndpoint(ep.id, { wire_api: '' })
-                        return
-                      }
-                      if (value === 'chat' || value === 'responses' || value === 'anthropic') {
-                        updateEndpoint(ep.id, { wire_api: value })
-                      }
-                    }}
-                  >
-                    <SelectTrigger className="w-full">
-                      <SelectValue>
-                        {ep.wire_api
-                          ? wireApiLabel(ep.wire_api)
-                          : t('settings.wire.inherit', { label: wireApiLabel(wireApi) })}
-                      </SelectValue>
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="__inherit__">{t('settings.wire.inherit', { label: wireApiLabel(wireApi) })}</SelectItem>
-                      <SelectItem value="chat">OpenAI Chat Completions</SelectItem>
-                      <SelectItem value="responses">OpenAI Responses</SelectItem>
-                      <SelectItem value="anthropic">Anthropic Messages</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <Input
-                  value={ep.base_url}
-                  onChange={(e) => updateEndpoint(ep.id, { base_url: e.target.value })}
-                  placeholder={
-                    (ep.wire_api || wireApi) === 'anthropic'
-                      ? 'https://api.anthropic.com/v1'
-                      : 'https://api.openai.com/v1'
-                  }
-                />
-                <div className="grid gap-2 sm:grid-cols-[1fr_minmax(8rem,1fr)_6.5rem_5.5rem]">
-                  <Input
-                    type="password"
-                    className="self-end"
-                    value={ep.api_key}
-                    onChange={(e) => updateEndpoint(ep.id, { api_key: e.target.value })}
-                    placeholder={ep.api_key_set ? t('settings.pool.keySet') : 'sk-...'}
-                  />
-                  <Input
-                    className="self-end"
-                    value={ep.model}
-                    onChange={(e) => updateEndpoint(ep.id, { model: e.target.value })}
-                    placeholder={defaultModel.trim() || t('settings.pool.modelName')}
-                    title={t('settings.pool.modelTitle')}
-                  />
-                  <div className="space-y-1">
-                    <Label className="text-xs font-normal text-muted-foreground">
-                      {t('settings.pool.inflightPlaceholder')}
-                    </Label>
-                    <Input
-                      type="number"
-                      min={1}
-                      value={ep.max_inflight}
-                      onChange={(e) =>
-                        updateEndpoint(ep.id, {
-                          max_inflight: Math.max(1, Number(e.target.value) || 1),
-                        })
-                      }
-                      title={t('settings.pool.inflightTitle')}
-                      placeholder={t('settings.pool.inflightPlaceholder')}
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-xs font-normal text-muted-foreground">
-                      {t('settings.pool.weightPlaceholder')}
-                    </Label>
-                    <Input
-                      type="number"
-                      min={0.01}
-                      max={1}
-                      step={0.1}
-                      value={ep.weight}
-                      onChange={(e) =>
-                        updateEndpoint(ep.id, { weight: clampWeight(Number(e.target.value)) })
-                      }
-                      title={t('settings.pool.weightTitle')}
-                      placeholder={t('settings.pool.weightPlaceholder')}
-                    />
-                  </div>
-                </div>
-                <div className="max-w-xs space-y-1">
-                  <Label htmlFor={`endpoint-context-window-${ep.id}`} className="text-xs font-normal text-muted-foreground">
-                    {t('settings.contextWindow.override')}
-                  </Label>
-                  <div className="flex items-center gap-2">
-                    <Input
-                      id={`endpoint-context-window-${ep.id}`}
-                      type="number"
-                      min={0.001}
-                      step={0.001}
-                      value={ep.context_window}
-                      placeholder={contextWindow || DEFAULT_CONTEXT_WINDOW_K}
-                      aria-describedby={`endpoint-context-window-unit-${ep.id} endpoint-context-window-hint-${ep.id}`}
-                      onChange={(e) => updateEndpoint(ep.id, { context_window: e.target.value })}
-                    />
-                    <span id={`endpoint-context-window-unit-${ep.id}`} className="text-sm text-muted-foreground">K</span>
-                  </div>
-                  <div id={`endpoint-context-window-hint-${ep.id}`} className="text-xs text-muted-foreground">
-                    {t('settings.contextWindow.inherit')}
-                  </div>
-                </div>
-                {models.length > 0 && probeEndpointId === ep.id ? (
-                  <>
-                    {models.length > 20 ? (
-                      <Input
-                        value={modelFilter}
-                        onChange={(e) => setModelFilter(e.target.value)}
-                        placeholder={t('settings.pool.filterModels', { n: models.length })}
-                      />
-                    ) : null}
-                    <Select
-                      value={models.includes(ep.model) ? ep.model : '__none__'}
-                      onValueChange={(value) => {
-                        if (value == null || value === '__none__') return
-                        updateEndpoint(ep.id, { model: value })
-                      }}
-                    >
-                      <SelectTrigger className="w-full">
-                        <SelectValue>
-                          {models.includes(ep.model)
-                            ? ep.model
-                            : t('settings.pool.selectFromList', {
-                                filtered: filteredModels.length,
-                                total: models.length,
-                              })}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectContent alignItemWithTrigger={false} align="start" className="max-h-72 w-(--anchor-width)">
-                        <SelectItem value="__none__">
-                          {t('settings.pool.selectFromList', {
-                            filtered: filteredModels.length,
-                            total: models.length,
-                          })}
-                        </SelectItem>
-                        {filteredModels.map((m) => (
-                          <SelectItem key={m} value={m}>
-                            {m}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </>
-                ) : null}
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={listing || testing}
-                    onClick={() => void fetchModels(ep.id)}
-                  >
-                    {listing && probeEndpointId === ep.id ? t('settings.pool.listing') : t('settings.pool.fetchModels')}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={listing || testing}
-                    onClick={() => void testConn(ep.id)}
-                  >
-                    {testing && probeEndpointId === ep.id ? t('settings.pool.testing') : t('settings.pool.testConn')}
-                  </Button>
-                  <span className="text-xs text-slate-500">
-                    {ep.model.trim() || defaultModel.trim() || t('settings.pool.noModel')} ·{' '}
-                    {t('settings.pool.concurrency', { n: ep.max_inflight })}
-                    {' · '}
-                    {t('settings.pool.weightValue', { n: ep.weight })}
-                    {ep.disabled ? t('settings.pool.notAllocated') : ''}
-                  </span>
-                </div>
-                {probeMsg && probeEndpointId === ep.id ? (
-                  <div role="status" className="flex items-start gap-2 text-sm">
-                    {probeOk != null ? (
-                      <Badge variant={probeOk ? 'success' : 'destructive'}>
-                        {probeOk ? t('common.success') : t('common.fail')}
-                      </Badge>
-                    ) : null}
-                    <span className={probeOk === false ? 'text-red-300' : 'text-slate-300'}>
-                      {probeMsg}
-                    </span>
-                  </div>
-                ) : null}
-              </div>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button type="button" variant="outline" onClick={addEndpoint}>
-              {t('settings.pool.addUrl')}
-            </Button>
-            <span className="text-xs text-slate-400">{t('settings.pool.totalLimit', { n: totalThreadLimit })}</span>
-          </div>
-          {wireApi === 'chat' ? (
-            <div className="text-xs text-slate-500">{t('settings.pool.zhipuHint')}</div>
-          ) : null}
-        </div>
+        </EndpointPoolEditor>
+        {wireApi === 'chat' ? (
+          <div className="text-xs text-slate-500">{t('settings.pool.zhipuHint')}</div>
+        ) : null}
         <div className="space-y-1.5">
           <Label>{t('settings.subagent.label')}</Label>
           <div className="grid gap-2 sm:grid-cols-[1fr_8rem]">
@@ -1353,6 +981,21 @@ export default function SettingsPage() {
           </div>
           <div className="text-xs text-slate-500">{t('settings.subagent.hint')}</div>
         </div>
+        <EndpointPoolEditor
+          pool="subagent"
+          title={t('settings.subagent.pool.label')}
+          hint={t('settings.subagent.pool.hint')}
+          emptyMessage={t('settings.subagent.pool.empty')}
+          endpoints={subagentEndpoints}
+          defaultModel={subagentModel.trim() || defaultModel}
+          wireApi={wireApi}
+          contextWindow={contextWindow}
+          usageById={usageById}
+          onUpdate={updateSubagentEndpoint}
+          onAdd={addSubagentEndpoint}
+          onRemove={removeSubagentEndpoint}
+          allowEmpty
+        />
         <div className="space-y-1.5">
           <Label>{t('settings.fallbackModel')}</Label>
           <div className="space-y-2">
@@ -1723,19 +1366,6 @@ export default function SettingsPage() {
           <ChevronDownIcon />
         </Button>
       </div>
-    </div>
-  )
-}
-
-function EndpointHealthLine({ health }: { health: LlmEndpointUsage | undefined }) {
-  if (!health) return null
-  const skip = endpointSkipLabel(health)
-  const reason = skip ? endpointCooldownReason(health) : ''
-  if (!skip) return null
-  return (
-    <div className="text-xs break-all">
-      <span className={health.disabled ? 'text-red-300' : 'text-amber-200'}>{skip}</span>
-      {reason ? <span className="mt-0.5 block whitespace-pre-wrap text-slate-400">{reason}</span> : null}
     </div>
   )
 }

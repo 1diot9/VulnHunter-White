@@ -138,6 +138,7 @@ def list_models(body: LlmProbeIn) -> LlmModelListOut:
             model=body.model,
             wire_api=body.wire_api,
             endpoint_id=body.endpoint_id,
+            pool=body.pool,
         )
     except ValueError as e:
         return LlmModelListOut(ok=False, error=str(e))
@@ -186,6 +187,7 @@ def test_connectivity(body: LlmProbeIn) -> LlmTestOut:
             model=body.model,
             wire_api=body.wire_api,
             endpoint_id=body.endpoint_id,
+            pool=body.pool,
         )
     except ValueError as e:
         return LlmTestOut(ok=False, error=str(e))

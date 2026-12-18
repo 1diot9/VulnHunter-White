@@ -290,6 +290,7 @@ class AgentLoop:
         max_turns: int | None = None,
         summary_dir: Path | str | None = None,
         finish_on_text: bool = False,
+        message_source: Callable[[], list[str]] | None = None,
     ) -> None:
         self.project_id = project_id
         self.role = role
@@ -308,8 +309,8 @@ class AgentLoop:
         self.max_turns = int(max_turns) if max_turns else None
         self.summary_dir = Path(summary_dir) if summary_dir else None
         self.finish_on_text = bool(finish_on_text)
+        self.message_source = message_source
         self._live_messages: list[dict[str, Any]] = []
-        self._subagent_slot_lost = False
         self.cancel_event = cancel_event or threading.Event()
         self.pause_event = pause_event
         self.timeout_sec = timeout_sec or settings.timeout_worker_round
@@ -338,6 +339,11 @@ class AgentLoop:
             self._live = file_event_log(self.log_path)
         else:
             self._live = live_log
+
+    def _endpoint_pool(self) -> str:
+        if self.role == "unconstrained_subagent" or self.phase == "unconstrained-subagent":
+            return "subagent"
+        return "default"
 
     def _pool_failover_enabled(self) -> bool:
         """Whether this loop should bind/rebind across the settings-page endpoint pool.
@@ -384,8 +390,13 @@ class AgentLoop:
         bucket = llm_thread_limiter.get_endpoint(handle.endpoint_id)
         self.context_window = self._default_context_window
         if bucket is None or not bucket.base_url:
-            # Fall back to resolved pool entry
-            for ep in pool_endpoints_resolved():
+            # Fall back to resolved pool entry.
+            from ..services.llm_settings import subagent_endpoints_resolved
+
+            resolved = pool_endpoints_resolved()
+            if self._endpoint_pool() == "subagent":
+                resolved = subagent_endpoints_resolved() + resolved
+            for ep in resolved:
                 if ep.id == handle.endpoint_id:
                     self.llm = bind_llm_to_endpoint(self.llm, ep)
                     self.context_window = ep.context_window or self._default_context_window
@@ -504,6 +515,7 @@ class AgentLoop:
             role=self.role,
             prefer_endpoint=prefer,
             prefer_model=self._prefer_model(),
+            endpoint_pool=self._endpoint_pool(),
         )
         if handle is None:
             return False
@@ -512,6 +524,11 @@ class AgentLoop:
         else:
             self._slot_handle = handle
         return True
+
+    def _ensure_llm_slot(self) -> bool:
+        if self._slot_handle is not None:
+            return True
+        return self._acquire_llm_slot()
 
     def _release_llm_slot(self, *, log: str = "") -> None:
         handle = self._slot_handle
@@ -750,6 +767,10 @@ class AgentLoop:
                     result.stop_reason = "cancelled"
                     return result
                 continue
+            if not self._ensure_llm_slot():
+                result.cancelled = True
+                result.stop_reason = "cancelled"
+                return result
             if self._enforce_token_budget():
                 continue
             remaining = deadline - time.time()
@@ -773,6 +794,8 @@ class AgentLoop:
             tools = self._openai_tools()
             self._maybe_inject_todolist(messages)
             self._maybe_inject_steer(messages)
+            self._maybe_inject_agent_messages(messages)
+            self._maybe_inject_subagent_results(messages)
 
             self._pace_waited = 0.0
             try:
@@ -790,6 +813,7 @@ class AgentLoop:
                         role=self.role,
                         reason="401 密钥无效",
                         prefer_model=self._prefer_model(),
+                        endpoint_pool=self._endpoint_pool(),
                     )
                     if rebound is not None and rebound.endpoint_id != self._slot_handle.endpoint_id:
                         self._bind_slot_endpoint(rebound)
@@ -832,6 +856,7 @@ class AgentLoop:
                         role=self.role,
                         reason="额度用尽" if kind == "quota" else "429 限流",
                         prefer_model=self._prefer_model(),
+                        endpoint_pool=self._endpoint_pool(),
                     )
                     if rebound is not None:
                         if rebound.endpoint_id != eid:
@@ -1074,7 +1099,6 @@ class AgentLoop:
                 runtime_round_id=self.runtime_round_id,
             )
             runcode_park = False
-            self._subagent_slot_lost = False
 
             def _consume(call: dict[str, Any], tr: dict[str, Any]) -> str | None:
                 nonlocal any_failed, runcode_park
@@ -1154,12 +1178,6 @@ class AgentLoop:
                 for call in extras:
                     if _consume(call, overflow) == "awaiting_user":
                         return result
-                if self._subagent_slot_lost:
-                    self._persist(messages)
-                    result.cancelled = True
-                    result.stop_reason = "cancelled"
-                    result.error = "子 Agent 结束后未能重新取得 LLM 名额"
-                    return result
             self._persist(messages)
             self.watchdog.note_tool_results(failed=any_failed)
             if runcode_park:
@@ -1257,24 +1275,11 @@ class AgentLoop:
                     self._persist(messages)
 
     def _dispatch_subagents(self, ctx: ToolContext, calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Run up to two Agent calls together. Release the parent LLM slot so children can acquire one."""
-        if not calls:
-            return []
-        from concurrent.futures import ThreadPoolExecutor
-
-        self._release_llm_slot()
-        try:
-            if len(calls) == 1:
-                call = calls[0]
-                return [registry.dispatch(ctx, call["name"], call["arguments"])]
-            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="vh-subagent") as pool:
-                futures = [
-                    pool.submit(registry.dispatch, ctx, call["name"], call["arguments"])
-                    for call in calls
-                ]
-                return [future.result() for future in futures]
-        finally:
-            self._subagent_slot_lost = not self._acquire_llm_slot()
+        """Start up to two background children without blocking the parent turn."""
+        results = [registry.dispatch(ctx, call["name"], call["arguments"]) for call in calls]
+        if any(isinstance(item, dict) and item.get("status") == "running" for item in results):
+            self._release_llm_slot(log="已派出子 Agent，暂时释放 LLM 名额供子 Agent 运行")
+        return results
 
     def _chat_endpoint_label(self) -> str:
         eid = self.llm.endpoint_id or (
@@ -1340,6 +1345,7 @@ class AgentLoop:
             role=self.role,
             reason=reason,
             prefer_model=self._prefer_model(),
+            endpoint_pool=self._endpoint_pool(),
         )
         if rebound is None:
             return False
@@ -1358,10 +1364,15 @@ class AgentLoop:
         self._pace_waited = 0.0
         est_tokens = estimate_tokens(messages, tools)
         checked_window = self.context_window
-        # Allow extra attempts when failing over across endpoints
+        # Allow extra attempts when failing over across endpoints.
+        pool_size = len(pool_endpoints_resolved())
+        if self._endpoint_pool() == "subagent":
+            from ..services.llm_settings import subagent_endpoints_resolved
+
+            pool_size += len(subagent_endpoints_resolved())
         max_attempts = max(
             settings.request_backoff_retries,
-            settings.request_backoff_retries + max(0, len(pool_endpoints_resolved()) - 1),
+            settings.request_backoff_retries + max(0, pool_size - 1),
         )
         for attempt in range(max_attempts):
             if self._cancelled():
@@ -1776,6 +1787,69 @@ class AgentLoop:
                 role=self.role,
             )
         self._persist(messages)
+
+    def _maybe_inject_agent_messages(self, messages: list[dict[str, Any]]) -> None:
+        if self.message_source is None:
+            return
+        try:
+            pending = self.message_source() or []
+        except Exception as exc:  # noqa: BLE001
+            self._live.system(
+                self.project_id,
+                f"读取主 Agent 消息失败（已跳过）: {exc}",
+                phase=self.phase,
+                role=self.role,
+            )
+            return
+        for text in pending:
+            message = str(text or "").strip()
+            if not message:
+                continue
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        f"## 主 Agent 消息\n{message}\n\n"
+                        "请按以上消息调整后续行动；若主 Agent 要求立即返回，请停止扩查并马上总结。"
+                    ),
+                }
+            )
+            self._live.system(
+                self.project_id,
+                f"收到主 Agent 消息：{message[:120]}{'…' if len(message) > 120 else ''}",
+                phase=self.phase,
+                role=self.role,
+            )
+        if pending:
+            self._persist(messages)
+
+    def _maybe_inject_subagent_results(self, messages: list[dict[str, Any]]) -> None:
+        if not self._is_unconstrained():
+            return
+        from ..tools.phase_subagent import consume_subagent_results
+
+        ready = consume_subagent_results(self.project_id, self.phase_run_id)
+        for payload in ready:
+            agent_id = str(payload.get("agent_id") or "")
+            description = str(payload.get("description") or "")
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        f"## 子 Agent 结果（{agent_id}，{description}）\n"
+                        "以下内容由系统自动注入，请核验证据后写入事实-意图图或用于提交：\n"
+                        f"{json.dumps(payload, ensure_ascii=False)}"
+                    ),
+                }
+            )
+            self._live.system(
+                self.project_id,
+                f"子 Agent 结果已回传：{description}（{agent_id}）",
+                phase=self.phase,
+                role=self.role,
+            )
+        if ready:
+            self._persist(messages)
 
     def _maybe_inject_todolist(self, messages: list[dict[str, Any]]) -> None:
         interval = max(0, int(getattr(settings, "todo_inject_interval", 50) or 0))

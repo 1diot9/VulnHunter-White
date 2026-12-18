@@ -48,14 +48,17 @@ def test_subagent_settings_columns_added_to_legacy_database(tmp_env):
     with engine.begin() as conn:
         conn.execute(text("ALTER TABLE app_settings DROP COLUMN subagent_model"))
         conn.execute(text("ALTER TABLE app_settings DROP COLUMN subagent_max_turns"))
+        conn.execute(text("ALTER TABLE app_settings DROP COLUMN subagent_endpoints"))
     models.ensure_schema()
     columns = {c["name"]: c for c in inspect(engine).get_columns("app_settings")}
     assert "subagent_model" in columns
     assert "subagent_max_turns" in columns
+    assert "subagent_endpoints" in columns
     with Session() as db:
         legacy = db.query(models.AppSettings).first()
         assert legacy.subagent_model is None
         assert legacy.subagent_max_turns == 0
+        assert legacy.subagent_endpoints is None
         db.add(models.AppSettings())
         db.commit()
 

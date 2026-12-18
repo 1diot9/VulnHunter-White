@@ -94,6 +94,7 @@ class SettingsOut(BaseModel):
     llm_model_prices: list[LlmModelPriceOut] = Field(default_factory=list)
     subagent_model: str = ""
     subagent_max_turns: int = 0
+    subagent_endpoints: list[LlmPoolEndpointOut] = Field(default_factory=list)
 
 
 class LlmEndpointUsageOut(BaseModel):
@@ -135,6 +136,7 @@ class SettingsUpdate(BaseModel):
     llm_model_prices: list[LlmModelPriceIn] | None = None
     subagent_model: str | None = None
     subagent_max_turns: int | None = None
+    subagent_endpoints: list[LlmPoolEndpointIn] | None = None
 
 
 class AccessTokenUpdate(BaseModel):
@@ -159,6 +161,7 @@ class AuthLoginOut(BaseModel):
 class LlmProbeIn(BaseModel):
     """Unsaved form values for listing models / connectivity test."""
 
+    pool: Literal["default", "subagent"] = "default"
     endpoint_id: str | None = None
     base_url: str | None = None
     api_key: str | None = None
@@ -510,6 +513,7 @@ class ProjectOut(BaseModel):
     bypass_queue_frozen: bool = False
     unconstrained_enabled: bool = False
     unconstrained_done: bool = False
+    unconstrained_running: bool = False
     heuristic_stopped: bool = False
     fast_stopped: bool = False
     bypass_stopped: bool = False
@@ -542,6 +546,7 @@ class ProjectOut(BaseModel):
     bypass_done: int = 0
     weight_exts: list[WeightExtOut] = Field(default_factory=list)
     worker_rounds: int = 0
+    unconstrained_rounds: int = 0
     tokens_input: int = 0
     tokens_output: int = 0
     tokens_cached: int = 0
@@ -599,6 +604,7 @@ class ProjectListItemOut(BaseModel):
     bypass_queue_frozen: bool = False
     unconstrained_enabled: bool = False
     unconstrained_done: bool = False
+    unconstrained_running: bool = False
     heuristic_stopped: bool = False
     fast_stopped: bool = False
     bypass_stopped: bool = False
@@ -629,6 +635,7 @@ class ProjectListItemOut(BaseModel):
     bypass_done: int = 0
     weight_exts: list[WeightExtOut] = Field(default_factory=list)
     worker_rounds: int = 0
+    unconstrained_rounds: int = 0
     tokens_input: int = 0
     tokens_output: int = 0
     tokens_cached: int = 0

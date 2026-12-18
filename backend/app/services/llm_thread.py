@@ -42,6 +42,7 @@ class _EndpointBucket:
     wire_api: str = ""
     weight: float = _DEFAULT_ENDPOINT_WEIGHT
     context_window: int | None = None
+    pool: str = "default"
 
 
 def _read_pool_from_settings() -> list[dict[str, Any]]:
@@ -98,6 +99,27 @@ def _read_pool_from_settings() -> list[dict[str, Any]]:
     ]
 
 
+def _read_subagent_pool_from_settings() -> list[dict[str, Any]]:
+    try:
+        from .llm_settings import subagent_endpoints_resolved
+
+        return [
+            {
+                "id": ep.id,
+                "base_url": ep.base_url,
+                "api_key": ep.api_key,
+                "model": ep.model,
+                "wire_api": ep.wire_api,
+                "context_window": ep.context_window,
+                "max_inflight": ep.max_inflight,
+                "weight": ep.weight,
+            }
+            for ep in subagent_endpoints_resolved()
+        ]
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def _log_system(
     project_id: int | None,
     phase: str,
@@ -125,6 +147,7 @@ class LlmThreadLimiter:
         self._override: int | None = None
         self._loaded = False
         self._handles: dict[int, str] = {}  # ticket -> endpoint_id while held
+        self._waiting_pools: dict[int, str] = {}
 
     def reset(self) -> None:
         """Drop inflight/waiters. Tests and process isolation only."""
@@ -136,6 +159,7 @@ class LlmThreadLimiter:
             self._override = None
             self._loaded = False
             self._handles.clear()
+            self._waiting_pools.clear()
             self._cond.notify_all()
         llm_gate.reset()
 
@@ -180,14 +204,17 @@ class LlmThreadLimiter:
             self._cond.notify_all()
         return limit
 
-    def refresh_pool(self, endpoints: list[Any] | None = None) -> int:
-        """Reload caps from settings or provided endpoint list; clear cooldowns."""
+    def refresh_pool(
+        self,
+        endpoints: list[Any] | None = None,
+        subagent_endpoints: list[Any] | None = None,
+    ) -> int:
+        """Reload default and optional sub-agent pools; clear cooldowns."""
         llm_gate.clear_on_settings_save()
-        if endpoints is None:
-            raw = _read_pool_from_settings()
-        else:
-            raw = []
-            for ep in endpoints:
+
+        def raw_items(items: list[Any] | None) -> list[dict[str, Any]]:
+            raw: list[dict[str, Any]] = []
+            for ep in items or []:
                 if hasattr(ep, "id"):
                     raw.append(
                         {
@@ -204,59 +231,81 @@ class LlmThreadLimiter:
                     )
                 elif isinstance(ep, dict):
                     raw.append(ep)
-        if not raw:
-            raw = _read_pool_from_settings()
+            return raw
+
+        if endpoints is None:
+            default_raw = _read_pool_from_settings()
+            subagent_raw = _read_subagent_pool_from_settings()
+        else:
+            default_raw = raw_items(endpoints)
+            subagent_raw = raw_items(subagent_endpoints)
+        if not default_raw:
+            default_raw = _read_pool_from_settings()
 
         with self._cond:
             old_used = {bid: b.used for bid, b in self._buckets.items()}
             new_buckets: dict[str, _EndpointBucket] = {}
             new_order: list[str] = []
-            for item in raw:
-                if bool(item.get("disabled")):
-                    continue
-                eid = str(item.get("id") or "").strip()
-                if not eid:
-                    continue
-                cap = max(1, int(item.get("max_inflight") or DEFAULT_LLM_THREAD_LIMIT))
-                try:
-                    from .llm_settings import clamp_endpoint_weight
+            resolved_default: dict[str, Any] = {}
+            resolved_subagent: dict[str, Any] = {}
+            resolved_loaded = False
 
-                    weight = clamp_endpoint_weight(item.get("weight"))
-                except Exception:  # noqa: BLE001
-                    weight = _DEFAULT_ENDPOINT_WEIGHT
-                # Preserve api_key/base_url/model from resolved pool when available
-                key = str(item.get("api_key") or "")
-                url = str(item.get("base_url") or "")
-                model = str(item.get("model") or "").strip()
-                wire = str(item.get("wire_api") or "").strip()
-                if not key or not url or not model or not wire:
+            for pool_name, raw in (("default", default_raw), ("subagent", subagent_raw)):
+                for item in raw:
+                    if bool(item.get("disabled")):
+                        continue
+                    eid = str(item.get("id") or "").strip()
+                    if not eid:
+                        continue
+                    if eid in new_buckets and pool_name == "subagent":
+                        base_id = eid
+                        suffix = 2
+                        while eid in new_buckets:
+                            eid = f"{base_id}-{suffix}"
+                            suffix += 1
+                    cap = max(1, int(item.get("max_inflight") or DEFAULT_LLM_THREAD_LIMIT))
                     try:
-                        from .llm_settings import pool_endpoints_resolved
+                        from .llm_settings import clamp_endpoint_weight
 
-                        for pe in pool_endpoints_resolved():
-                            if pe.id == eid:
-                                key = key or pe.api_key
-                                url = url or pe.base_url
-                                model = model or pe.model
-                                wire = wire or pe.wire_api
-                                if item.get("weight") is None:
-                                    weight = pe.weight
-                                break
+                        weight = clamp_endpoint_weight(item.get("weight"))
                     except Exception:  # noqa: BLE001
-                        pass
-                used = min(old_used.get(eid, 0), cap)
-                new_buckets[eid] = _EndpointBucket(
-                    id=eid,
-                    base_url=url,
-                    api_key=key,
-                    cap=cap,
-                    used=used,
-                    model=model,
-                    wire_api=wire,
-                    weight=weight,
-                    context_window=item.get("context_window"),
-                )
-                new_order.append(eid)
+                        weight = _DEFAULT_ENDPOINT_WEIGHT
+                    key = str(item.get("api_key") or "")
+                    url = str(item.get("base_url") or "")
+                    model = str(item.get("model") or "").strip()
+                    wire = str(item.get("wire_api") or "").strip()
+                    if (not key or not url or not model or not wire) and not resolved_loaded:
+                        try:
+                            from .llm_settings import pool_endpoints_resolved, subagent_endpoints_resolved
+
+                            resolved_default = {ep.id: ep for ep in pool_endpoints_resolved()}
+                            resolved_subagent = {ep.id: ep for ep in subagent_endpoints_resolved()}
+                            resolved_loaded = True
+                        except Exception:  # noqa: BLE001
+                            pass
+                    resolved = resolved_subagent if pool_name == "subagent" else resolved_default
+                    pe = resolved.get(eid)
+                    if pe is not None:
+                        key = key or pe.api_key
+                        url = url or pe.base_url
+                        model = model or pe.model
+                        wire = wire or pe.wire_api
+                        if item.get("weight") is None:
+                            weight = pe.weight
+                    used = min(old_used.get(eid, 0), cap)
+                    new_buckets[eid] = _EndpointBucket(
+                        id=eid,
+                        base_url=url,
+                        api_key=key,
+                        cap=cap,
+                        used=used,
+                        model=model,
+                        wire_api=wire,
+                        weight=weight,
+                        context_window=item.get("context_window"),
+                        pool=pool_name,
+                    )
+                    new_order.append(eid)
             if not new_buckets:
                 new_buckets = {
                     "ep-1": _EndpointBucket(
@@ -343,25 +392,27 @@ class LlmThreadLimiter:
         with self._lock:
             return self._buckets.get(endpoint_id)
 
-    def _pick_endpoint_locked(
-        self, *, prefer: str | None = None, prefer_model: str | None = None
-    ) -> str | None:
-        """Pick a healthy endpoint with remaining capacity.
+    def _candidate_ids_locked(self, pool: str) -> list[str]:
+        if pool == "subagent":
+            return [
+                eid
+                for eid in self._order
+                if self._buckets[eid].pool in ("subagent", "default")
+            ]
+        return [eid for eid in self._order if self._buckets[eid].pool == "default"]
 
-        Same-conversation ``prefer_model`` ranks matching endpoints first so
-        prompt-prefix cache can hit; an empty endpoint model is compatible.
-        Among those, higher ``weight`` (1 is highest) wins, then the lowest
-        utilization (used/cap), then the lowest inflight count. ``prefer`` is a
-        tie-breaker only: a sticky first endpoint is not filled to capacity
-        before other same-model, same-weight pools are used. Quota / 429 / 5xx
-        only skip an endpoint while its cooldown is active; after that it
-        re-enters the pool.
-        """
+    def _pick_from_ids_locked(
+        self,
+        ids: list[str],
+        *,
+        prefer: str | None,
+        prefer_model: str | None,
+    ) -> str | None:
         want = (prefer_model or "").strip()
         now = time.time()
         best_id: str | None = None
         best_key: tuple[int, float, float, int, int, int] | None = None
-        for idx, eid in enumerate(self._order):
+        for idx, eid in enumerate(ids):
             b = self._buckets[eid]
             if b.used >= b.cap:
                 continue
@@ -377,9 +428,51 @@ class LlmThreadLimiter:
                 best_id = eid
         return best_id
 
-    def _wait_deadline_locked(self) -> float:
-        ids = list(self._order)
-        return llm_gate.earliest_available_at(ids)
+    def _pick_endpoint_locked(
+        self,
+        *,
+        prefer: str | None = None,
+        prefer_model: str | None = None,
+        pool: str = "default",
+        allow_fallback: bool = True,
+    ) -> str | None:
+        """Pick from the requested pool, optionally falling back for sub-agents.
+
+        Same-conversation ``prefer_model`` ranks matching endpoints first so
+        prompt-prefix cache can hit; an empty endpoint model is compatible.
+        Among those, higher ``weight`` (1 is highest) wins, then the lowest
+        utilization (used/cap), then the lowest inflight count. ``prefer`` is a
+        tie-breaker only. Quota / 429 / 5xx only skip an endpoint while its
+        cooldown is active; after that it re-enters the pool.
+        """
+        if pool == "subagent":
+            subagent_ids = [eid for eid in self._order if self._buckets[eid].pool == "subagent"]
+            pick = self._pick_from_ids_locked(
+                subagent_ids,
+                prefer=prefer,
+                prefer_model=prefer_model,
+            )
+            if pick is not None or not allow_fallback:
+                return pick
+            pool = "default"
+        return self._pick_from_ids_locked(
+            self._candidate_ids_locked(pool),
+            prefer=prefer,
+            prefer_model=prefer_model,
+        )
+
+    def _wait_deadline_locked(self, pool: str = "default") -> float:
+        return llm_gate.earliest_available_at(self._candidate_ids_locked(pool))
+
+    def _first_for_pool_locked(self, ticket: int, pool: str) -> bool:
+        if pool != "subagent":
+            return bool(self._queue and self._queue[0] == ticket)
+        for queued in self._queue:
+            if queued == ticket:
+                return True
+            if self._waiting_pools.get(queued) == "subagent":
+                return False
+        return False
 
     def acquire(
         self,
@@ -390,6 +483,7 @@ class LlmThreadLimiter:
         role: str = "",
         prefer_endpoint: str | None = None,
         prefer_model: str | None = None,
+        endpoint_pool: str = "default",
     ) -> SlotHandle | None:
         self._ensure_loaded()
         logged_wait = False
@@ -399,6 +493,7 @@ class LlmThreadLimiter:
             ticket = self._next_ticket
             self._next_ticket += 1
             self._queue.append(ticket)
+            self._waiting_pools[ticket] = endpoint_pool
         try:
             while True:
                 granted = False
@@ -412,15 +507,27 @@ class LlmThreadLimiter:
                     used = self._total_used_locked()
                     waiting = len(self._queue)
                     at_front = bool(self._queue and self._queue[0] == ticket)
-                    pick = (
-                        self._pick_endpoint_locked(
-                            prefer=prefer_endpoint, prefer_model=prefer_model
+                    first_for_pool = self._first_for_pool_locked(ticket, endpoint_pool)
+                    pick = None
+                    if endpoint_pool == "subagent" and first_for_pool:
+                        pick = self._pick_endpoint_locked(
+                            prefer=prefer_endpoint,
+                            prefer_model=prefer_model,
+                            pool="subagent",
+                            allow_fallback=False,
                         )
-                        if at_front
-                        else None
-                    )
-                    if at_front and pick is not None:
-                        self._queue.popleft()
+                    if pick is None and at_front:
+                        pick = self._pick_endpoint_locked(
+                            prefer=prefer_endpoint,
+                            prefer_model=prefer_model,
+                            pool=endpoint_pool,
+                        )
+                    if pick is not None:
+                        try:
+                            self._queue.remove(ticket)
+                        except ValueError:
+                            pass
+                        self._waiting_pools.pop(ticket, None)
                         self._buckets[pick].used += 1
                         self._handles[ticket] = pick
                         acquired = True
@@ -439,8 +546,8 @@ class LlmThreadLimiter:
                                 pending_log = (
                                     f"LLM 总线程已满（占用 {used}/{limit}，排队 {waiting}），等待按顺序放行"
                                 )
-                        # Wait for slot release, cooldown end, or cancel
-                        deadline = self._wait_deadline_locked()
+                        # Wait for slot release, cooldown end, or cancel.
+                        deadline = self._wait_deadline_locked(endpoint_pool)
                         now = time.time()
                         timeout = 0.25
                         if deadline > now and deadline != float("inf"):
@@ -465,6 +572,7 @@ class LlmThreadLimiter:
                         self._queue.remove(ticket)
                     except ValueError:
                         pass
+                    self._waiting_pools.pop(ticket, None)
                     self._cond.notify_all()
 
     def rebind(
@@ -478,6 +586,7 @@ class LlmThreadLimiter:
         reason: str = "",
         wait: bool = True,
         prefer_model: str | None = None,
+        endpoint_pool: str = "default",
     ) -> SlotHandle | None:
         """Move an acquired slot to another healthy endpoint. Waits if pool is cold.
 
@@ -498,7 +607,11 @@ class LlmThreadLimiter:
                 if current is None:
                     # Slot already released
                     return None
-                pick = self._pick_endpoint_locked(prefer=None, prefer_model=prefer_model)
+                pick = self._pick_endpoint_locked(
+                    prefer=None,
+                    prefer_model=prefer_model,
+                    pool=endpoint_pool,
+                )
                 if pick is not None and pick != current:
                     # Transfer occupancy
                     if current in self._buckets:
@@ -524,7 +637,7 @@ class LlmThreadLimiter:
                     return None
                 any_not_disabled = any(
                     llm_gate.is_available(eid) or llm_gate.cooldown_remaining(eid) != float("inf")
-                    for eid in self._order
+                    for eid in self._candidate_ids_locked(endpoint_pool)
                 )
                 if not any_not_disabled:
                     return None
@@ -541,7 +654,7 @@ class LlmThreadLimiter:
                     pending = msg
                 else:
                     pending = None
-                deadline = self._wait_deadline_locked()
+                deadline = self._wait_deadline_locked(endpoint_pool)
                 now = time.time()
                 timeout = 0.25
                 if deadline > now and deadline != float("inf"):
@@ -584,6 +697,7 @@ def llm_thread_slot(
     role: str = "",
     prefer_endpoint: str | None = None,
     prefer_model: str | None = None,
+    endpoint_pool: str = "default",
 ) -> Iterator[SlotHandle | None]:
     handle = llm_thread_limiter.acquire(
         cancel_event,
@@ -592,6 +706,7 @@ def llm_thread_slot(
         role=role,
         prefer_endpoint=prefer_endpoint,
         prefer_model=prefer_model,
+        endpoint_pool=endpoint_pool,
     )
     try:
         yield handle

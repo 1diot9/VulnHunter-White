@@ -49,6 +49,7 @@ MIN_ENDPOINT_WEIGHT = 0.01
 DEFAULT_SUBAGENT_MAX_TURNS = 0
 MIN_SUBAGENT_MAX_TURNS = 4
 MAX_SUBAGENT_MAX_TURNS = 40
+SUBAGENT_ENDPOINT_PREFIX = "sub-"
 _METADATA_HOSTS = frozenset(
     {
         "metadata.google.internal",
@@ -277,16 +278,22 @@ def _normalize_endpoint_dicts(
     fallback_url: str = "",
     fallback_key: str = "",
     fallback_inflight: int = DEFAULT_ENDPOINT_INFLIGHT,
+    synthesize_fallback: bool = True,
+    id_prefix: str = "",
 ) -> list[dict[str, Any]]:
-    """Normalize endpoint dicts; synthesize one from legacy fields when empty."""
+    """Normalize endpoint dicts; synthesize one from legacy fields when requested."""
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
     for idx, item in enumerate(raw_list or []):
         if not isinstance(item, dict):
             continue
         eid = str(item.get("id") or "").strip() or _new_endpoint_id(seen, idx + 1)
+        if id_prefix and not eid.startswith(id_prefix):
+            eid = f"{id_prefix}{eid}"
         if eid in seen:
             eid = _new_endpoint_id(seen, idx + 1)
+            if id_prefix and not eid.startswith(id_prefix):
+                eid = f"{id_prefix}{eid}"
         seen.add(eid)
         url = normalize_llm_base_url(str(item.get("base_url") or ""))
         key = str(item.get("api_key") or "").strip()
@@ -304,7 +311,7 @@ def _normalize_endpoint_dicts(
                 "disabled": endpoint_disabled(item),
             }
         )
-    if out:
+    if out or not synthesize_fallback:
         return out
     url = normalize_llm_base_url(fallback_url)
     if not url and not fallback_key:
@@ -367,7 +374,18 @@ def load_pool_endpoints_raw(row: AppSettings | None) -> list[dict[str, Any]]:
     )
 
 
-def endpoints_for_api(row: AppSettings | None) -> list[LlmPoolEndpointOut]:
+def load_subagent_endpoints_raw(row: AppSettings | None) -> list[dict[str, Any]]:
+    """Load the optional dedicated sub-agent pool without legacy synthesis."""
+    data = _parse_json(getattr(row, "subagent_endpoints", None) if row else None, [])
+    raw_list = data if isinstance(data, list) else []
+    return _normalize_endpoint_dicts(
+        raw_list,
+        synthesize_fallback=False,
+        id_prefix=SUBAGENT_ENDPOINT_PREFIX,
+    )
+
+
+def _endpoints_for_api(raw_endpoints: list[dict[str, Any]]) -> list[LlmPoolEndpointOut]:
     return [
         LlmPoolEndpointOut(
             id=str(ep.get("id") or ""),
@@ -380,8 +398,16 @@ def endpoints_for_api(row: AppSettings | None) -> list[LlmPoolEndpointOut]:
             weight=clamp_endpoint_weight(ep.get("weight")),
             disabled=endpoint_disabled(ep),
         )
-        for ep in load_pool_endpoints_raw(row)
+        for ep in raw_endpoints
     ]
+
+
+def endpoints_for_api(row: AppSettings | None) -> list[LlmPoolEndpointOut]:
+    return _endpoints_for_api(load_pool_endpoints_raw(row))
+
+
+def subagent_endpoints_for_api(row: AppSettings | None) -> list[LlmPoolEndpointOut]:
+    return _endpoints_for_api(load_subagent_endpoints_raw(row))
 
 
 def pool_endpoints_resolved(row: AppSettings | None = None) -> list[PoolEndpoint]:
@@ -430,10 +456,64 @@ def pool_endpoints_resolved(row: AppSettings | None = None) -> list[PoolEndpoint
     return out
 
 
+def subagent_endpoints_resolved(row: AppSettings | None = None) -> list[PoolEndpoint]:
+    """Runtime pool for unconstrained sub-agents; empty means inherit default pool."""
+    if row is None:
+        row = get_settings_row()
+    provider = _saved_provider(row)
+    wire = normalize_wire_api(str((provider or {}).get("wire_api") or "chat"))
+    env_key = str((provider or {}).get("env_key") or "OPENAI_API_KEY").strip() or "OPENAI_API_KEY"
+    raw_endpoints = load_subagent_endpoints_raw(row)
+    pool_fallback = ""
+    for ep in raw_endpoints:
+        key = str(ep.get("api_key") or "").strip()
+        if key:
+            pool_fallback = key
+            break
+    if not pool_fallback:
+        pool_fallback = str((provider or {}).get("api_key") or "").strip()
+    if not pool_fallback:
+        pool_fallback = ((getattr(row, "default_api_key", None) or "") or "").strip()
+    if not pool_fallback:
+        pool_fallback = (os.environ.get(env_key) or "").strip()
+    if not pool_fallback and wire == "anthropic":
+        pool_fallback = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
+
+    out: list[PoolEndpoint] = []
+    for ep in raw_endpoints:
+        if endpoint_disabled(ep):
+            continue
+        url = normalize_llm_base_url(str(ep.get("base_url") or ""))
+        if not url:
+            continue
+        key = str(ep.get("api_key") or "").strip() or pool_fallback
+        ep_wire = resolve_endpoint_wire(ep, wire)
+        if not key and ep_wire == "anthropic":
+            key = (os.environ.get("ANTHROPIC_API_KEY") or "").strip()
+        out.append(
+            PoolEndpoint(
+                id=str(ep.get("id") or ""),
+                base_url=url,
+                api_key=key,
+                model=str(ep.get("model") or "").strip(),
+                max_inflight=_clamp_inflight(ep.get("max_inflight")),
+                weight=clamp_endpoint_weight(ep.get("weight")),
+                wire_api=ep_wire,
+                context_window=ep.get("context_window"),
+            )
+        )
+    return out
+
+
 def merge_endpoints_update(
     existing: list[dict[str, Any]],
     incoming: list[LlmPoolEndpointIn],
+    *,
+    allow_empty: bool = False,
+    id_prefix: str = "",
 ) -> list[dict[str, Any]]:
+    if not incoming and allow_empty:
+        return []
     old_by_id = {
         str(ep.get("id") or "").strip(): ep
         for ep in existing
@@ -443,6 +523,8 @@ def merge_endpoints_update(
     seen: set[str] = set()
     for idx, item in enumerate(incoming):
         eid = (item.id or "").strip() or _new_endpoint_id(seen, idx + 1)
+        if id_prefix and not eid.startswith(id_prefix):
+            eid = f"{id_prefix}{eid}"
         if eid in seen:
             raise ValueError(f"重复的端点 id: {eid}")
         seen.add(eid)
@@ -540,6 +622,14 @@ def apply_endpoints_to_settings_row(
             if not endpoint_disabled(ep)
         ),
     )
+
+
+def apply_subagent_endpoints_to_settings_row(
+    row: AppSettings,
+    endpoints: list[dict[str, Any]],
+) -> None:
+    """Persist the optional sub-agent pool without changing default-provider fields."""
+    row.subagent_endpoints = json.dumps(endpoints, ensure_ascii=False)
 
 
 def scale_single_endpoint_inflight(row: AppSettings, thread_limit: int) -> bool:
@@ -673,6 +763,7 @@ def settings_out_from_row(row: AppSettings) -> SettingsOut:
             getattr(row, "subagent_max_turns", None),
             default=DEFAULT_SUBAGENT_MAX_TURNS,
         ),
+        subagent_endpoints=subagent_endpoints_for_api(row),
     )
 
 
@@ -894,15 +985,16 @@ def resolve_probe_target(
     model: str | None = None,
     wire_api: str | None = None,
     endpoint_id: str | None = None,
+    pool: str = "default",
 ) -> tuple[str, str, str, str]:
-    """Resolve Base URL / API key / model / wire_api from form overrides, then saved settings."""
+    """Resolve form overrides against the selected saved endpoint pool."""
     row = get_settings_row()
     saved_url = normalize_llm_base_url(row.default_base_url)
     saved_key = (row.default_api_key or "").strip()
     saved_model = (row.default_model or "").strip()
     saved_wire = "chat"
     provider = _saved_provider(row)
-    pool = load_pool_endpoints_raw(row)
+    default_pool = load_pool_endpoints_raw(row)
     if provider:
         saved_wire = normalize_wire_api(str(provider.get("wire_api") or "chat"))
         if not saved_url:
@@ -912,8 +1004,8 @@ def resolve_probe_target(
             if not saved_key:
                 env_key = str(provider.get("env_key") or "OPENAI_API_KEY").strip() or "OPENAI_API_KEY"
                 saved_key = (os.environ.get(env_key) or "").strip()
-        # Prefer first pool endpoint key/url when present
-        for ep in pool:
+        # Prefer first default-pool endpoint key/url when present.
+        for ep in default_pool:
             if not saved_url and ep.get("base_url"):
                 saved_url = normalize_llm_base_url(str(ep.get("base_url") or ""))
             if not saved_key and ep.get("api_key"):
@@ -921,7 +1013,17 @@ def resolve_probe_target(
             if saved_url and saved_key:
                 break
 
-    matched = _match_pool_endpoint(pool, endpoint_id=endpoint_id, base_url=base_url)
+    selected_pool = default_pool
+    if pool == "subagent":
+        selected_pool = load_subagent_endpoints_raw(row)
+        first = next((ep for ep in selected_pool if not endpoint_disabled(ep)), None)
+        if first is not None:
+            saved_url = normalize_llm_base_url(str(first.get("base_url") or "")) or saved_url
+            saved_key = str(first.get("api_key") or "").strip() or saved_key
+            saved_model = str(first.get("model") or "").strip() or saved_model
+            saved_wire = stored_endpoint_wire(first) or saved_wire
+
+    matched = _match_pool_endpoint(selected_pool, endpoint_id=endpoint_id, base_url=base_url)
     if matched is not None:
         ep_url = normalize_llm_base_url(str(matched.get("base_url") or ""))
         ep_key = str(matched.get("api_key") or "").strip()

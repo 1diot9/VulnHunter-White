@@ -38,15 +38,18 @@ from ..services.access_token import update_access_token_hash
 from ..services.llm_gate import clamp_min_request_interval
 from ..services.llm_settings import (
     apply_endpoints_to_settings_row,
+    apply_subagent_endpoints_to_settings_row,
     assert_safe_llm_base_url,
     clamp_subagent_max_turns,
     load_pool_endpoints_raw,
+    load_subagent_endpoints_raw,
     apply_model_prices_to_row,
     load_providers_raw,
     merge_endpoints_update,
     merge_providers_update,
     scale_single_endpoint_inflight,
     settings_out_from_row,
+    SUBAGENT_ENDPOINT_PREFIX,
 )
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -94,6 +97,15 @@ def update_settings(body: SettingsUpdate) -> SettingsOut:
                     if isinstance(eps, list) and eps:
                         apply_endpoints_to_settings_row(row, eps, wire_api=str(p.get("wire_api") or "chat"))
                     break
+            if body.subagent_endpoints is not None:
+                existing_subagent = load_subagent_endpoints_raw(row)
+                merged_subagent = merge_endpoints_update(
+                    existing_subagent,
+                    body.subagent_endpoints,
+                    allow_empty=True,
+                    id_prefix=SUBAGENT_ENDPOINT_PREFIX,
+                )
+                apply_subagent_endpoints_to_settings_row(row, merged_subagent)
             if body.default_base_url is not None and body.llm_endpoints is None:
                 row.default_base_url = assert_safe_llm_base_url(body.default_base_url)
                 # Keep single-endpoint pool URL in sync when only legacy field is updated
@@ -158,7 +170,7 @@ def update_settings(body: SettingsUpdate) -> SettingsOut:
         out = settings_out_from_row(row)
     from ..services.llm_thread import llm_thread_limiter
 
-    llm_thread_limiter.refresh_pool(out.llm_endpoints)
+    llm_thread_limiter.refresh_pool(out.llm_endpoints, out.subagent_endpoints)
     return out
 
 

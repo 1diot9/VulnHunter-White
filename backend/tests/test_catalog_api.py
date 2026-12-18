@@ -46,6 +46,8 @@ def test_catalog_lists_agents_and_tools(tmp_env):
         assert item["group"]
     assert next(item for item in listed if item["name"] == "Read")["group"] == "通用"
     assert next(item for item in listed if item["name"] == "FinishVerifier")["group"] == "验证"
+    message_agent = next(item for item in listed if item["name"] == "MessageAgent")
+    assert message_agent["roles"] == ["unconstrained_worker"]
 
 
 def test_prompt_override_roundtrip(tmp_env):

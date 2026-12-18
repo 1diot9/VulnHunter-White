@@ -60,6 +60,8 @@ class AppSettings(Base):
     # subagent_max_turns 0 means no turn cap.
     subagent_model: Mapped[str | None] = mapped_column(String(256), nullable=True)
     subagent_max_turns: Mapped[int] = mapped_column(Integer, default=0)
+    # Optional dedicated endpoint pool for unconstrained sub-agents. Empty = inherit default pool.
+    subagent_endpoints: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
@@ -536,6 +538,7 @@ def _ensure_columns() -> None:
             "llm_model_prices": "TEXT",
             "subagent_model": "VARCHAR(256)",
             "subagent_max_turns": "INTEGER DEFAULT 0",
+            "subagent_endpoints": "TEXT",
         },
         "file_weights": {
             "claimed_at": "DATETIME",

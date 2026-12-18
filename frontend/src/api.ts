@@ -45,6 +45,7 @@ export type Project = {
   bypass_queue_frozen: boolean
   unconstrained_enabled: boolean
   unconstrained_done: boolean
+  unconstrained_running: boolean
   heuristic_stopped?: boolean
   fast_stopped?: boolean
   bypass_stopped?: boolean
@@ -77,6 +78,7 @@ export type Project = {
   bypass_done: number
   weight_exts?: WeightExt[]
   worker_rounds: number
+  unconstrained_rounds: number
   tokens_input: number
   tokens_output: number
   tokens_cached: number
@@ -538,6 +540,7 @@ export type Settings = {
   llm_model_prices: LlmModelPrice[]
   subagent_model: string
   subagent_max_turns: number
+  subagent_endpoints: LlmPoolEndpoint[]
 }
 
 export type LlmModelPrice = {
@@ -566,6 +569,7 @@ export type LlmThreadUsage = {
 }
 
 export type LlmProbeBody = {
+  pool?: 'default' | 'subagent'
   endpoint_id?: string | null
   base_url?: string | null
   api_key?: string | null

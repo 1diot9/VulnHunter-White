@@ -215,6 +215,7 @@ ROLE_ACL: dict[str, frozenset[str]] = {
             "FigMerge",
             "FigPrune",
             "Agent",
+            "MessageAgent",
         }
     ),
     "unconstrained_subagent": frozenset(

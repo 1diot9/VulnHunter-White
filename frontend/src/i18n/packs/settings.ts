@@ -90,7 +90,12 @@ export const settingsPack = {
     'settings.subagent.turnsTitle': '每个子 Agent 最多轮次。0 为不限制，正数限制在 4–40',
     'settings.subagent.turnsPlaceholder': '轮次',
     'settings.subagent.hint':
-      '仅无约束扫描使用。主 Agent 可同时派出最多 2 个子 Agent，各自隔离上下文并返回结论。模型留空时跟随主 Agent；模型商池里填了相同模型名的端点会优先分配。右侧轮次填 0 表示不限制（默认），填正数时限制在 4–40。',
+      '仅无约束扫描使用。主 Agent 可同时派出最多 2 个子 Agent，各自隔离上下文并返回结论。优先使用下方「子 Agent 优先端点池」，未配置或并发已满时立即回退到默认模型商池。本池只改变端点分配顺序，不改变现有模型名覆盖规则；子 Agent 默认模型仍是偏好，端点声明的模型仍可能覆盖它。右侧轮次填 0 表示不限制（默认），填正数时限制在 4–40。',
+    'settings.subagent.pool.label': '子 Agent 优先端点池',
+    'settings.subagent.pool.hint':
+      '仅无约束扫描的子 Agent 使用。配置后优先从这里分配；未配置或并发已满时立即回退到默认模型商池。本池只改变端点分配顺序，不改变现有模型名覆盖规则；子 Agent 默认模型仍是偏好，端点声明的模型仍可能覆盖它。',
+    'settings.subagent.pool.empty':
+      '未配置，当前继承默认模型商池。可添加端点；保存空列表会继续使用默认池。',
     'settings.scroll.top': '回到顶部',
     'settings.scroll.bottom': '滚到底部',
     'settings.fallbackModel': '回退模型',
@@ -373,7 +378,12 @@ export const settingsPack = {
     'settings.subagent.turnsTitle': 'Max turns per sub-agent. 0 means no limit; a positive value is clamped to 4–40',
     'settings.subagent.turnsPlaceholder': 'Turns',
     'settings.subagent.hint':
-      'Unconstrained scan only. The parent agent may run up to 2 sub-agents at once. Each has an isolated context and returns a conclusion. An empty model follows the parent; endpoints that advertise the same model name are preferred. Turns: 0 means no limit (the default); a positive value is clamped to 4–40.',
+      'Unconstrained scan only. The parent agent may run up to 2 sub-agents at once. Each has an isolated context and returns a conclusion. The preferred sub-agent endpoint pool below is used first; if unset or full, requests immediately fall back to the default provider pool. This pool changes endpoint allocation order only; existing model override rules still apply, and an endpoint-advertised model may override the preferred sub-agent model. Turns: 0 means no limit (the default); a positive value is clamped to 4–40.',
+    'settings.subagent.pool.label': 'Preferred sub-agent endpoint pool',
+    'settings.subagent.pool.hint':
+      'Used only by unconstrained sub-agents. When configured, this pool is preferred; if unset or full, requests immediately fall back to the default provider pool. This pool changes endpoint allocation order only; existing model override rules still apply, and an endpoint-advertised model may override the preferred sub-agent model.',
+    'settings.subagent.pool.empty':
+      'Not configured. Sub-agents currently inherit the default provider pool. Add an endpoint, or save an empty list to keep using the default pool.',
     'settings.scroll.top': 'Scroll to top',
     'settings.scroll.bottom': 'Scroll to bottom',
     'settings.fallbackModel': 'Fallback model',
