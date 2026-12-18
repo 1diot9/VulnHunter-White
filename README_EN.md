@@ -374,6 +374,8 @@ Notes:
 start.cmd
 ```
 
+After startup, press any key to close the launcher window. The backend and frontend keep running until you run `stop.cmd`.
+
 **Linux / macOS**:
 
 ```sh

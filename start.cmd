@@ -221,14 +221,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command ^
   "} catch {}"
 echo   Note: reachable on this network. Prefer VULNHUNTER_ACCESS_TOKEN.
 :after_lan
-echo   Stop: press any key in this window
-echo   Or:   stop.cmd
+echo   Stop: stop.cmd
 echo   Dev:  start.cmd --reload
 echo   Ports: start.cmd --backend-port N --frontend-port N
 echo   LAN:   start.cmd --lan   ^(or --host 0.0.0.0^)
 echo   Logs: data\logs\
 echo.
-echo [VulnHunter] press any key to stop backend and frontend...
+echo [VulnHunter] backend and frontend stay running. Press any key to close this window.
 pause >nul
-call "%ROOT%scripts\stop.cmd"
 endlocal

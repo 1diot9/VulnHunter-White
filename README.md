@@ -14,7 +14,7 @@
 
 **设计文档**（架构、阶段设计、容错机制、创新点）：[`docs/DESIGN.md`](docs/DESIGN.md)
 
-Windows 用根目录 `start.cmd` / `stop.cmd`；**Linux / macOS** 用 `sh start.sh` / `sh stop.sh`。
+Windows 用根目录 `start.cmd` 启动。启动后按任意键可关闭启动窗口，前后端继续运行，需用 `stop.cmd` 停止。**Linux / macOS** 用 `sh start.sh` / `sh stop.sh`。
 
 **Docker 发行版（可选）**：Windows 用 `docker\desktop\start.cmd`（Docker Desktop + WSL2）；Linux 用 `sh docker/desktop/start.sh`（Docker Engine）。停止用同目录 `stop.cmd` / `stop.sh`。详见 [Docker 一键启动（Windows / Linux）](#docker-一键启动)。
 
