@@ -34,7 +34,6 @@ import {
 } from '../lib/utils'
 import { startVisibilityPoll } from '../lib/visibilityPoll'
 import { useI18n } from '@/i18n'
-import { Card } from '@/components/ui/card'
 
 const MarkdownView = lazy(() => import('./MarkdownView'))
 
@@ -47,7 +46,6 @@ export default function VulnDetailDialog({
   dynamicVerifyEnabled,
   onUpdated,
   showProjectLink = true,
-  inline = false,
 }: {
   vulnId: number | null
   onClose: () => void
@@ -57,7 +55,6 @@ export default function VulnDetailDialog({
   dynamicVerifyEnabled?: boolean
   onUpdated?: (detail: VulnDetail) => void
   showProjectLink?: boolean
-  inline?: boolean
 }) {
     const { t } = useI18n()
   const [detail, setDetail] = useState<VulnDetail | null>(null)
@@ -676,30 +673,9 @@ export default function VulnDetailDialog({
     </div>
   )
 
-  if (inline) {
-    return (
-      <Card className="min-w-0 gap-0 py-0 md:max-h-[min(70dvh,42rem)]">
-        {vulnId == null ? (
-          <p className="px-5 py-4 text-sm text-muted-foreground">{t('detail.vulns.pick')}</p>
-        ) : (
-          <>
-            <header className="flex shrink-0 items-start justify-between gap-2 border-b border-border px-5 py-4">
-              <div className="min-w-0">
-                <h3 className="text-base font-semibold [overflow-wrap:anywhere]">{title}</h3>
-                <p className="mt-1 text-xs text-muted-foreground">{description}</p>
-              </div>
-              <Button type="button" variant="ghost" size="sm" onClick={onClose}>{t('common.close')}</Button>
-            </header>
-            {content}
-          </>
-        )}
-      </Card>
-    )
-  }
-
   return (
     <Dialog open={vulnId != null} onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent className="flex max-h-[min(90vh,52rem)] w-full max-w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-4xl">
+      <DialogContent className="flex max-h-[min(90vh,52rem)] max-w-5xl flex-col gap-0 overflow-hidden p-0">
         <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12">
           <DialogTitle className="text-lg leading-snug font-semibold">{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>

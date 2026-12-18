@@ -136,7 +136,6 @@ export default function VulnGroupList({
   projectNameById,
   projectKindById,
   tierFilter = 'all',
-  include,
   emptyText,
   expandAll = false,
 }: {
@@ -148,15 +147,14 @@ export default function VulnGroupList({
   projectNameById?: Map<number, string>
   projectKindById?: Map<number, string>
   tierFilter?: VulnTierFilter
-  include?: (vuln: Vuln) => boolean
   emptyText?: string
   expandAll?: boolean
 }) {
   const { t } = useI18n()
   const empty = emptyText ?? t('comp.group.empty')
   const groups = useMemo(
-    () => filterVulnGroups(groupVulnsByRootCause(vulns), tierFilter, include),
-    [vulns, tierFilter, include],
+    () => filterVulnGroups(groupVulnsByRootCause(vulns), tierFilter),
+    [vulns, tierFilter],
   )
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
 

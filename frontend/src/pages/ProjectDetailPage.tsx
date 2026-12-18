@@ -51,19 +51,6 @@ const PhaseReportsPanel = lazy(() => import('../components/PhaseReportsPanel'))
 
 const LOG_PAGE = 100
 const DETAIL_TABS = ['logs', 'reports', 'vulns'] as const
-const VULN_FILTERS = [
-  ['all', 'detail.vulns.all'],
-  ['confirmed', 'detail.vulns.confirmed'],
-  ['pending', 'vulnStatus.pending_review'],
-  ['false_positive', 'vulnStatus.false_positive'],
-] as const
-type VulnFilter = (typeof VULN_FILTERS)[number][0]
-
-function classifyVuln(status: string): Exclude<VulnFilter, 'all'> | null {
-  if (status === 'confirmed' || status === 'static_only') return 'confirmed'
-  if (status === 'pending_review' || status === 'returned' || status === 'fixing') return 'pending'
-  return status === 'false_positive' ? 'false_positive' : null
-}
 
 const PHASE_TABS = [
   ['recon', 'detail.phase.recon'],
@@ -190,7 +177,6 @@ export default function ProjectDetailPage() {
   const [vulnsLoading, setVulnsLoading] = useState(false)
   const [selectedVulnIds, setSelectedVulnIds] = useState<number[]>([])
   const [detailVulnId, setDetailVulnId] = useState<number | null>(null)
-  const [vulnFilter, setVulnFilter] = useState<VulnFilter>('all')
   const [tab, setTab] = useState<'logs' | 'reports' | 'vulns'>('logs')
   const [phaseFilter, setPhaseFilter] = useState(() =>
     initial?.project ? defaultPhaseTab(initial.project.phase, initial.project.status) : 'recon',
@@ -219,33 +205,12 @@ export default function ProjectDetailPage() {
   const followLiveRef = useRef(true)
   const displaySessionRef = useRef(1)
   const sessionCountRef = useRef(1)
-  const vulnReaderRef = useRef<HTMLDivElement>(null)
-
-  const vulnCounts = useMemo(() => {
-    const counts = { all: vulns.length, confirmed: 0, pending: 0, false_positive: 0 }
-    for (const vuln of vulns) {
-      const status = classifyVuln(vuln.status)
-      if (status) counts[status] += 1
-    }
-    return counts
-  }, [vulns])
-  const includeVuln = useCallback(
-    (vuln: Vuln) => vulnFilter === 'all' || classifyVuln(vuln.status) === vulnFilter,
-    [vulnFilter],
-  )
-  const visibleVulnIds = useMemo(() => vulns.filter(includeVuln).map(({ id }) => id), [vulns, includeVuln])
-  const checkedVulnIds = useMemo(() => {
+  const batchVulnIds = useMemo(() => {
+    const allIds = vulns.map(({ id }) => id)
     const checked = new Set(selectedVulnIds)
-    return visibleVulnIds.filter((id) => checked.has(id))
-  }, [selectedVulnIds, visibleVulnIds])
-  const batchVulnIds = checkedVulnIds.length ? checkedVulnIds : visibleVulnIds
-
-  function selectVuln(id: number) {
-    setDetailVulnId(id)
-    if (window.matchMedia('(max-width: 767px)').matches) {
-      vulnReaderRef.current?.scrollIntoView({ block: 'start' })
-    }
-  }
+    const checkedIds = allIds.filter((id) => checked.has(id))
+    return checkedIds.length ? checkedIds : allIds
+  }, [vulns, selectedVulnIds])
 
   const applyProject = (next: Project) => {
     setProject(next)
@@ -294,7 +259,6 @@ export default function ProjectDetailPage() {
     setVulns([])
     setSelectedVulnIds([])
     setDetailVulnId(null)
-    setVulnFilter('all')
     setHasOlder(false)
     setRevealLimit(LOG_PAGE)
     setLogSession(null)
@@ -943,112 +907,80 @@ export default function ProjectDetailPage() {
           ) : null}
         </ProjectDetailLayout>
       ) : tab === 'vulns' ? (
-        <ProjectDetailLayout navigation={(
-          <ProjectDetailNav label={t('detail.nav.vulnStatus')}>
-            {VULN_FILTERS.map(([key, label]) => (
-              <ProjectDetailNavItem
-                key={key}
-                active={vulnFilter === key}
-                onClick={() => {
-                  setVulnFilter(key)
-                  const active = vulns.find(({ id }) => id === detailVulnId)
-                  if (active && key !== 'all' && classifyVuln(active.status) !== key) setDetailVulnId(null)
-                }}
-              >
-                <span className="flex-1">{t(label)}</span>
-                <span className="tabular-nums text-muted-foreground">{vulnCounts[key]}</span>
-              </ProjectDetailNavItem>
-            ))}
-          </ProjectDetailNav>
-        )}>
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base font-semibold">{t('detail.tab.vulns')}</h2>
-              <div className="text-xs text-muted-foreground">
-                {t('detail.vulns.count', { n: visibleVulnIds.length })}
-                {checkedVulnIds.length ? ` · ${t('detail.vulns.selected', { n: checkedVulnIds.length })}` : ''}
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                title={t('detail.dedupTip')}
-                disabled={dedupBusy || batchVulnIds.length === 0}
-                onClick={() => {
-                  if (!batchVulnIds.length) return
-                  setActionError('')
-                  setDedupBusy(true)
-                  void api
-                    .requestVulnDedup(projectId, batchVulnIds)
-                    .then(() => {
-                      setTab('logs')
-                      selectPhase('vuln_dedup')
-                    })
-                    .catch((e) => setActionError(formatApiError(e)))
-                    .finally(() => setDedupBusy(false))
-                }}
-              >
-                {dedupBusy ? t('detail.dedupBusy') : t('detail.dedup')}
-              </Button>
-              <Button
-                onClick={() => {
-                  if (!batchVulnIds.length) return
-                  void api
-                    .downloadVulns(batchVulnIds)
-                    .then((blob) => saveBlob(blob, 'vulns.zip'))
-                    .catch(() => undefined)
-                }}
-                disabled={batchVulnIds.length === 0}
-              >
-                {t('vulns.batchDownload')}
-              </Button>
-            </div>
+        <>
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <Button
+              variant="outline"
+              title={t('detail.dedupTip')}
+              disabled={dedupBusy || batchVulnIds.length === 0}
+              onClick={() => {
+                if (!batchVulnIds.length) return
+                setActionError('')
+                setDedupBusy(true)
+                void api
+                  .requestVulnDedup(projectId, batchVulnIds)
+                  .then(() => {
+                    setTab('logs')
+                    selectPhase('vuln_dedup')
+                  })
+                  .catch((e) => setActionError(formatApiError(e)))
+                  .finally(() => setDedupBusy(false))
+              }}
+            >
+              {dedupBusy ? t('detail.dedupBusy') : t('detail.dedup')}
+            </Button>
+            <Button
+              onClick={() => {
+                if (!batchVulnIds.length) return
+                void api
+                  .downloadVulns(batchVulnIds)
+                  .then((blob) => saveBlob(blob, 'vulns.zip'))
+                  .catch(() => undefined)
+              }}
+              disabled={batchVulnIds.length === 0}
+            >
+              {t('vulns.batchDownload')}
+            </Button>
           </div>
-          <div className="grid min-w-0 items-start gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-            <Card className="max-h-80 min-w-0 gap-0 divide-y divide-border overflow-auto py-0 md:max-h-[min(70dvh,42rem)]">
-              <VulnGroupList
-                vulns={vulns}
-                include={vulnFilter === 'all' ? undefined : includeVuln}
-                activeId={detailVulnId}
-                selectedIds={selectedVulnIds}
-                emptyText={vulnsLoading ? t('detail.vulnsLoading') : t('detail.noVulns')}
-                onToggleSelect={(vid, checked) =>
-                  setSelectedVulnIds((prev) => (checked ? [...prev, vid] : prev.filter((x) => x !== vid)))
-                }
-                onSelectVuln={selectVuln}
-                projectKindById={new Map([[project.id, project.target_kind]])}
-              />
-            </Card>
-            <div ref={vulnReaderRef} className="min-w-0 scroll-mt-20">
-              <VulnDetailDialog
-                inline
-                vulnId={detailVulnId}
-                onClose={() => setDetailVulnId(null)}
-                onSelectVuln={selectVuln}
-                projectName={project.name}
-                dynamicVerifyMode={project.dynamic_verify_mode}
-                dynamicVerifyEnabled={project.dynamic_verify_enabled}
-                showProjectLink={false}
-                onUpdated={(detail) => {
-                  setVulns((prev) =>
-                    prev.map((v) =>
-                      v.id === detail.id
-                        ? {
-                            ...v,
-                            status: detail.status,
-                            tracking_status: detail.tracking_status,
-                            evidence_level: detail.evidence_level,
-                            verifier_status: detail.verifier_status,
-                            verifier_verified_url: detail.verifier_verified_url,
-                          }
-                        : v,
-                    ),
-                  )
-                }}
-              />
-            </div>
-          </div>
-        </ProjectDetailLayout>
+          <Card className="gap-0 divide-y divide-border py-0">
+            <VulnGroupList
+              vulns={vulns}
+              activeId={detailVulnId}
+              selectedIds={selectedVulnIds}
+              emptyText={vulnsLoading ? t('detail.vulnsLoading') : t('detail.noVulns')}
+              onToggleSelect={(vid, checked) =>
+                setSelectedVulnIds((prev) => (checked ? [...prev, vid] : prev.filter((x) => x !== vid)))
+              }
+              onSelectVuln={setDetailVulnId}
+              projectKindById={new Map([[project.id, project.target_kind]])}
+            />
+          </Card>
+          <VulnDetailDialog
+            vulnId={detailVulnId}
+            onClose={() => setDetailVulnId(null)}
+            onSelectVuln={setDetailVulnId}
+            projectName={project.name}
+            dynamicVerifyMode={project.dynamic_verify_mode}
+            dynamicVerifyEnabled={project.dynamic_verify_enabled}
+            showProjectLink={false}
+            onUpdated={(detail) => {
+              setVulns((prev) =>
+                prev.map((v) =>
+                  v.id === detail.id
+                    ? {
+                        ...v,
+                        status: detail.status,
+                        tracking_status: detail.tracking_status,
+                        evidence_level: detail.evidence_level,
+                        verifier_status: detail.verifier_status,
+                        verifier_verified_url: detail.verifier_verified_url,
+                      }
+                    : v,
+                ),
+              )
+            }}
+          />
+        </>
       ) : null}
     </div>
   )
