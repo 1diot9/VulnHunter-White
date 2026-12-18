@@ -8,8 +8,8 @@ from pathlib import Path
 
 from ..bounty_focus import load_bounty_focus, parse_bounty_focus
 
-from fastapi import APIRouter, File, Form, HTTPException, Query, UploadFile
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from sqlalchemy import case, cast, func, or_
 from sqlalchemy.orm import load_only
 from sqlalchemy.types import String
@@ -1871,6 +1871,56 @@ def get_project_report(project_id: int, path: str) -> PhaseReportDetail:
         raise HTTPException(400, str(e)) from e
     except FileNotFoundError as e:
         raise HTTPException(404, "报告不存在") from e
+
+
+@router.post("/{project_id}/fact-intent/session", status_code=204)
+def open_fact_intent_session(project_id: int, request: Request) -> Response:
+    from ..fact_intent.access import COOKIE_NAME, MAX_AGE, issue_cookie
+    from ..services.access_token import configured_token_hash, extract_token_from_scope, token_matches
+
+    token_hash = configured_token_hash()
+    if token_hash and not token_matches(extract_token_from_scope(request.scope, allow_query=False), token_hash):
+        raise HTTPException(401, "需要访问令牌")
+    with SessionLocal() as db:
+        if not db.get(Project, project_id):
+            raise HTTPException(404, "项目不存在")
+    response = Response(status_code=204, headers={"Cache-Control": "no-store"})
+    if token_hash:
+        path = f"/api/projects/{project_id}/fact-intent"
+        response.set_cookie(
+            COOKIE_NAME, issue_cookie(path, token_hash), max_age=MAX_AGE, path=path,
+            httponly=True, secure=request.url.scheme == "https", samesite="strict",
+        )
+    return response
+
+
+@router.get("/{project_id}/fact-intent/graph", response_class=HTMLResponse)
+def fact_intent_graph(project_id: int) -> HTMLResponse:
+    with SessionLocal() as db:
+        if not db.get(Project, project_id):
+            raise HTTPException(404, "项目不存在")
+    from ..fact_intent.store import graph_html
+
+    return HTMLResponse(graph_html(project_id), headers={"Cache-Control": "no-store"})
+
+
+@router.get("/{project_id}/fact-intent/evidence/{rel_path:path}")
+def fact_intent_evidence(project_id: int, rel_path: str) -> FileResponse:
+    with SessionLocal() as db:
+        if not db.get(Project, project_id):
+            raise HTTPException(404, "项目不存在")
+    from ..fact_intent.store import FigError, resolve_evidence
+
+    try:
+        path = resolve_evidence(project_id, rel_path)
+    except FigError as exc:
+        raise HTTPException(400, exc.message) from exc
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "证据不存在") from exc
+    return FileResponse(path, headers={
+        "Cache-Control": "no-store",
+        "Content-Security-Policy": "script-src 'none'; object-src 'none'; form-action 'none'",
+    })
 
 
 @router.delete("/{project_id}")

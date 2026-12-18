@@ -1769,6 +1769,20 @@ class AgentLoop:
         bootstrap = self.user_prompt[:4000]
         return build_compressed_messages(self.system_prompt, summary, bootstrap, messages)
 
+    def _summary_system_prompt(self) -> str:
+        if self.phase in ("unconstrained-worker", "unconstrained_worker"):
+            return (
+                "你是无约束扫描的轮次总结助手。用中文，按这些标题输出，没有内容就写「无」："
+                "## 本轮结论、## 静态发现、## 排除项、## 未验证项、## 图维护、## 下一步。"
+                "下一步只列事实-意图图上已有的开放意图编号，不要写建议后续方向。"
+                "必须先阅读上面的 TodoList，把全部条目与状态写入摘要，不要省略。"
+                "压缩失败也不要编造图上不存在的编号。"
+            )
+        return (
+            "你是上下文压缩助手。用中文输出结构化摘要，保留关键路径、已完成工作、未完成待办、当前焦点。"
+            "必须先阅读上面的 TodoList，把全部条目与状态写入摘要，不要省略。"
+        )
+
     def _request_summary(self, messages: list[dict[str, Any]], *, rescue: bool = False) -> str:
         todos = load_todos(self)
         todo_block = format_todo_list_block(todos, include_empty=True)
@@ -1783,10 +1797,7 @@ class AgentLoop:
             prompt_msgs = [
                 {
                     "role": "system",
-                    "content": (
-                        "你是上下文压缩助手。用中文输出结构化摘要，保留关键路径、已完成工作、未完成待办、当前焦点。"
-                        "必须先阅读上面的 TodoList，把全部条目与状态写入摘要，不要省略。"
-                    ),
+                    "content": self._summary_system_prompt(),
                 },
                 {"role": "user", "content": user_content},
             ]

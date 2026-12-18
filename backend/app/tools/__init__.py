@@ -207,6 +207,11 @@ ROLE_ACL: dict[str, frozenset[str]] = {
             "FindCallers",
             "FindCallees",
             "TraceCalls",
+            "FigShow",
+            "FigIntend",
+            "FigFact",
+            "FigMerge",
+            "FigPrune",
         }
     ),
     "sink_triage": frozenset({"FinishSinkTriage"}),
@@ -348,6 +353,18 @@ class ToolSpec:
     parallel_safe: bool = False
 
 
+def _unconstrained_finish_round_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
+    note = (
+        "本轮总结（中文）。须含 ## 本轮结论、## 静态发现、## 排除项、"
+        "## 未验证项、## 图维护、## 下一步。下一步只列图上已有开放意图编号。"
+    )
+    props = dict(parameters.get("properties") or {})
+    for key in ("report", "summary"):
+        if key in props and isinstance(props[key], dict):
+            props[key] = {**props[key], "description": note}
+    return {**parameters, "properties": props}
+
+
 class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, ToolSpec] = {}
@@ -430,6 +447,11 @@ class ToolRegistry:
         hide_dynamic_tools = False
         unconstrained = role in ("unconstrained_worker", "unconstrained-worker")
         hide_finish_round = unconstrained and int(compress_count or 0) < UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS
+        hide_intend = False
+        if unconstrained and project_id is not None:
+            from ..fact_intent.store import intend_enabled
+
+            hide_intend = not intend_enabled(project_id)
         if role == "reviewer" and project_id is not None:
             from ..dynamic_verify import project_is_harness, vuln_forces_static_review
 
@@ -445,19 +467,23 @@ class ToolRegistry:
                 continue
             if hide_finish_round and name == "FinishRound":
                 continue
+            if hide_intend and name == "FigIntend":
+                continue
             spec = self._tools.get(name)
             if not spec:
                 continue
             description = spec.description
+            parameters = spec.parameters
             if unconstrained and name == "FinishRound":
                 description = unconstrained_finish_round_description()
+                parameters = _unconstrained_finish_round_parameters(spec.parameters)
             out.append(
                 {
                     "type": "function",
                     "function": {
                         "name": spec.name,
                         "description": description,
-                        "parameters": spec.parameters,
+                        "parameters": parameters,
                     },
                 }
             )
@@ -656,3 +682,4 @@ def register_all_tools() -> None:
     from . import phase_cve_record  # noqa: F401
     from . import phase_decompile  # noqa: F401
     from . import phase_code_intel  # noqa: F401
+    from . import phase_fact_intent  # noqa: F401

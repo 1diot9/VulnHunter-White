@@ -1,0 +1,203 @@
+"""Fact-intent tools. Unconstrained worker only; the system owns GOAL / ROUND / END."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ..fact_intent.store import (
+    FigError,
+    add_fact,
+    add_intent,
+    merge_nodes,
+    prune_node,
+    show_text,
+)
+from . import ToolSpec, registry
+
+
+def _sources(args: dict[str, Any]) -> list[str]:
+    raw = args.get("sources")
+    if raw is None:
+        raw = args.get("from") or args.get("src") or ""
+    if isinstance(raw, str):
+        return [raw] if raw.strip() else []
+    if isinstance(raw, list):
+        return [str(item) for item in raw if str(item).strip()]
+    return []
+
+
+def _fail(exc: FigError) -> dict[str, Any]:
+    return {"ok": False, "error": exc.message}
+
+
+def _show(ctx, args: dict[str, Any]) -> dict[str, Any]:
+    del args
+    return {"ok": True, "graph": show_text(ctx.project_id)}
+
+
+def _intend(ctx, args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        result = add_intent(
+            ctx.project_id,
+            _sources(args),
+            str(args.get("text") or args.get("intent") or ""),
+            str(args.get("see") or ""),
+        )
+    except FigError as exc:
+        return _fail(exc)
+    return {**result, "message": f"已声明 {result['id']}。一条意图只结论一次，用 FigFact 写结果。"}
+
+
+def _fact(ctx, args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        result = add_fact(
+            ctx.project_id,
+            str(args.get("source") or args.get("from") or ""),
+            str(args.get("text") or args.get("fact") or ""),
+            str(args.get("tag") or ""),
+            str(args.get("see") or ""),
+        )
+    except FigError as exc:
+        return _fail(exc)
+    return {**result, "message": f"已写入 {result['id']}。猜测和下一步方向另开意图，不要写进事实。"}
+
+
+def _merge(ctx, args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        result = merge_nodes(
+            ctx.project_id,
+            str(args.get("src") or ""),
+            str(args.get("dst") or ""),
+            str(args.get("reason") or ""),
+        )
+    except FigError as exc:
+        return _fail(exc)
+    return {**result, "message": f"已把 {result['src']} 并入 {result['dst']}"}
+
+
+def _prune(ctx, args: dict[str, Any]) -> dict[str, Any]:
+    try:
+        result = prune_node(
+            ctx.project_id,
+            str(args.get("id") or args.get("node") or ""),
+            str(args.get("reason") or ""),
+        )
+    except FigError as exc:
+        return _fail(exc)
+    return {**result, "message": f"已剪除 {result['id']}"}
+
+
+def register_fact_intent_tools() -> None:
+    registry.register(
+        ToolSpec(
+            name="FigShow",
+            description=(
+                "通读当前项目的事实-意图图：目标、开放意图，以及从 G0 长出的事实/意图树。"
+                "无约束扫描每轮开始先读图，再决定续做、合并、剪除或新开意图。"
+                "图不是漏洞清单。达到赏金闸门的洞仍要 SubmitVuln。"
+            ),
+            parameters={"type": "object", "properties": {}},
+            handler=_show,
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="FigIntend",
+            description=(
+                "只在规划轮向事实-意图图追加一条开放意图。审计轮没有这个工具。"
+                "sources 是仍然有效的事实编号（如 F001 或 F001,F002）。"
+                "text 是一个问题，不是步骤清单。本轮最多新声明 5 条，同时开放最多 8 条。"
+                "see 可选。要让后续轮次读一份已有总结时，填 workspace/rounds/unconstrained-round-N.md，"
+                "或 docs/summaries 下已有的无约束总结。未写入见=的历史总结不会注入。"
+                "不要用 Bash 调用 fig.py。"
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "sources": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "出发事实编号，例如 [\"F001\", \"F002\"]。也可传逗号分隔的字符串。",
+                    },
+                    "text": {"type": "string", "description": "要确认的问题，一句话。"},
+                    "see": {
+                        "type": "string",
+                        "description": "可选。已存在的无约束总结：workspace/rounds/unconstrained-round-N.md 或 docs/summaries/ 下的文件名路径。",
+                    },
+                },
+                "required": ["sources", "text"],
+            },
+            handler=_intend,
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="FigFact",
+            description=(
+                "向事实-意图图追加一条事实。source 为 G0（起点事实）或一条开放意图。"
+                "一条意图只能产生一条事实。tag 只能是 静（静态确认）或 负（明确范围内已排除）。"
+                "静态候选写在正文里（状态=静态候选），不要用其它标签。"
+                "see 可选，不含空格。证据文件用 workspace/fact-intent/evidence/ 下的相对路径；"
+                "要让后续轮次读总结时，改为已存在的 workspace/rounds/unconstrained-round-N.md，"
+                "或 docs/summaries 下的无约束总结。未写入见=的历史总结不会注入。"
+                "只写已确认的增量。猜测放到新意图。"
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "source": {"type": "string", "description": "G0 或开放意图编号，例如 I001。"},
+                    "text": {
+                        "type": "string",
+                        "description": "结论；证据=路径:行号；范围=…；条件=…；缺口=…",
+                    },
+                    "tag": {"type": "string", "enum": ["静", "负"]},
+                    "see": {
+                        "type": "string",
+                        "description": "证据相对路径，或已存在的无约束总结路径。可空。",
+                    },
+                },
+                "required": ["source", "text", "tag"],
+            },
+            handler=_fact,
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="FigMerge",
+            description=(
+                "追加一条合并：事实并入事实，或开放意图并入开放意图。src 失效，dst 保留。"
+                "不改旧行。下游不能并入上游。"
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "src": {"type": "string", "description": "被并入、随后失效的节点。"},
+                    "dst": {"type": "string", "description": "保留的节点。"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["src", "dst"],
+            },
+            handler=_merge,
+        )
+    )
+    registry.register(
+        ToolSpec(
+            name="FigPrune",
+            description=(
+                "剪除低价值的开放意图，或已被推翻的事实。负事实不可剪除。"
+                "追加事件，不改旧行。"
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string", "description": "要剪除的 F 或 I 编号。"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["id"],
+            },
+            handler=_prune,
+        )
+    )
+
+
+register_fact_intent_tools()

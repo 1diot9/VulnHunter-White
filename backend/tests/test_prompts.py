@@ -687,6 +687,21 @@ def test_unconstrained_worker_prompts():
     assert "auth_premise" in initial
     assert "SNMP 源" in initial
     assert "unix-agent" in initial
+    assert "FigShow" in worker
+    assert "Agent" in worker
+    assert "最多 2 个" in worker
+    assert "不能 SubmitVuln" in initial
+    assert "规划轮" in worker
+    assert "审计轮" in worker
+    assert "FigFact" in worker
+    assert "## 本轮结论" in worker
+    assert "## 下一步" in worker
+    assert "templates/round-report.md" not in worker
+    assert "FigIntend" in initial
+    assert "规划轮" in initial
+    assert "审计轮" in initial
+    assert "## 本轮结论" in initial
+    assert "templates/round-report.md" not in initial
 
 
 def test_recon_source_ext_prompt_and_map_does_not_add_ext():

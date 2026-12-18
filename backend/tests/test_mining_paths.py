@@ -870,8 +870,8 @@ def test_unconstrained_finish_file_rejected_finish_round_after_compress(tmp_env,
         "FinishRound",
         {
             "report": (
-                "## 本轮入口\n自主选择登录\n\n## 本轮挖掘方向\n\n"
-                "## 已尝试\n\n## 已排除（后续轮不要再走）\n"
+                "## 本轮结论\n登录入口未闭合\n\n## 静态发现\n无\n\n"
+                "## 排除项\n无\n\n## 未验证项\n无\n\n## 图维护\n无\n\n## 下一步\n无\n"
             )
         },
     )

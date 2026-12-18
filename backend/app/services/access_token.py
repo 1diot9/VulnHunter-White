@@ -95,12 +95,12 @@ def extract_presented_token(headers: dict[str, str], query: dict[str, list[str]]
     return ""
 
 
-def extract_token_from_scope(scope: dict) -> str:
+def extract_token_from_scope(scope: dict, *, allow_query: bool = True) -> str:
     headers: dict[str, str] = {}
     for key, value in scope.get("headers") or []:
         headers[key.decode("latin-1").lower()] = value.decode("latin-1")
     raw_qs = scope.get("query_string") or b""
-    query = parse_qs(raw_qs.decode("latin-1"), keep_blank_values=True)
+    query = parse_qs(raw_qs.decode("latin-1"), keep_blank_values=True) if allow_query else {}
     return extract_presented_token(headers, query)
 
 

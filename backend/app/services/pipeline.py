@@ -1683,6 +1683,17 @@ def _finish_phase_run(run_id: int, status: str, error: str | None = None) -> Non
             archive_checkpoint(project_id, phase, cp)
         if phase == "reviewer" and status == "completed":
             archive_reviewer_checkpoint(project_id, run_id)
+        if phase == "unconstrained-worker" and status in ("completed", "failed", "cancelled"):
+            try:
+                from ..fact_intent.store import close_round
+
+                close_round(project_id, "本轮结束")
+            except Exception as exc:  # noqa: BLE001
+                live_log.error(
+                    project_id,
+                    f"事实意图图结轮失败: {exc}",
+                    phase="unconstrained-worker",
+                )
         clear_checkpoint(project_id, run_id)
 
 
@@ -3154,16 +3165,12 @@ def _prompt_with_summary(
     if phase in VULN_SCOPED_SUMMARY_PHASES:
         if vuln_id is not None:
             hit = find_latest_summary(project_id, phase, vuln_id=vuln_id)
-    else:
+    elif phase != "unconstrained-worker":
         hit = find_latest_summary(project_id, phase)
         if hit is None and phase == "worker":
             hit = find_latest_summary(project_id, "worker-rescue") or find_latest_summary(
                 project_id, "worker-round"
             )
-        if hit is None and phase == "unconstrained-worker":
-            hit = find_latest_summary(
-                project_id, "unconstrained-worker-rescue"
-            ) or find_latest_summary(project_id, "unconstrained-round")
     block = inject_summary_block(
         hit.text if hit else None,
         for_file=for_file,
@@ -5306,7 +5313,16 @@ def _next_unconstrained_round_id(project_id: int) -> int:
     n_rep = max_unconstrained_round_report_no(project_id)
     summaries = list_recent_unconstrained_round_summaries(project_id, limit=-1)
     n_sum = summaries[-1][0] if summaries else 0
-    return max(n_rep, n_sum) + 1
+    n_graph = 0
+    try:
+        from ..fact_intent.store import read_graph
+
+        graph = read_graph(project_id)
+        if graph.rounds and graph.round >= 0:
+            n_graph = graph.round
+    except Exception:  # noqa: BLE001
+        n_graph = 0
+    return max(n_rep, n_sum, n_graph) + 1
 
 
 def _finish_unconstrained_round(project_id: int, worker_id: str, run_id: int, result) -> str:
@@ -5410,6 +5426,22 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
             _consume_force_new(project_id, "worker")
             _start_log_session(project_id, "unconstrained-worker", extra="自主巡航")
             round_id = _next_unconstrained_round_id(project_id)
+            try:
+                from ..fact_intent.store import open_round
+
+                opened = open_round(project_id, round_id)
+                kind_label = {"plan": "规划轮", "audit": "审计轮"}.get(str(opened.get("kind") or ""), "未标记")
+                live_log.system(
+                    project_id,
+                    f"事实意图图{'续接' if opened.get('reused') else '开轮'}：{kind_label}",
+                    phase="unconstrained-worker",
+                )
+            except Exception as exc:  # noqa: BLE001
+                live_log.error(
+                    project_id,
+                    f"事实意图图开轮失败: {exc}",
+                    phase="unconstrained-worker",
+                )
             body = _initial_prompt(
                 "unconstrained-worker.md",
                 worker_id=worker_id,

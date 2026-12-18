@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>事实-意图图__ARCHIVE__ · 第 __ROUND__ 轮</title>
+<style>
+html,body{margin:0;font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:#222;background:#f6f7f9}
+header{padding:10px 16px;background:#fff;border-bottom:1px solid #e1e4e8;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}
+h1{font-size:16px;margin:0;font-weight:600}
+h1 small{font-weight:400;color:#666;margin-left:10px}
+.legend{display:flex;gap:6px;flex-wrap:wrap;font-size:12px}
+.chip{padding:1px 8px;border:1px solid;border-radius:4px;white-space:nowrap}
+.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-left:auto}
+.tools input{width:250px;padding:4px 8px;border:1px solid #cfd4da;border-radius:4px;font-size:13px}
+.tools button,.tools select{padding:4px 8px;border:1px solid #cfd4da;border-radius:4px;background:#fff;font-size:13px;cursor:pointer}
+.hint{font-size:12px;color:#888}
+main{display:flex}
+#cy{flex:1;background:#fcfcfd}
+#panel{width:390px;flex:none;overflow:auto;border-left:1px solid #e1e4e8;background:#fff;padding:14px 16px;box-sizing:border-box;font-size:13px;line-height:1.7}
+#panel h2{font-size:15px;margin:0 0 6px}
+#panel .k{color:#888}
+#panel .text{background:#f6f7f9;border:1px solid #e7eaee;border-radius:4px;padding:8px;margin:8px 0;word-break:break-all}
+#panel a{color:#2a5db0;cursor:pointer;text-decoration:none}
+#panel a:hover{text-decoration:underline}
+section{padding:12px 16px 28px}
+h3{font-size:14px;margin:14px 0 6px}
+table{border-collapse:collapse;width:100%;background:#fff;font-size:13px}
+th,td{border:1px solid #dfe3e8;padding:5px 8px;text-align:left;vertical-align:top}
+th{background:#f1f3f5;white-space:nowrap}
+tbody td:first-child{white-space:nowrap;font-weight:600}
+tbody td:nth-child(2){white-space:nowrap;color:#666}
+</style>
+</head>
+<body>
+<header>
+  <h1>事实-意图图__ARCHIVE__<small>__HEADLINE__</small></h1>
+  <div class="legend">
+    <span class="chip" style="border-color:#ca6f1e;background:#fdebd0">静 仅静态确认</span>
+    <span class="chip" style="border-color:#78909c;background:#eceff1">负 已排除</span>
+    <span class="chip" style="border-color:#d4a017;background:#fffbe6;border-style:dashed">虚线框 开放意图</span>
+  </div>
+  <div class="tools">
+    <input id="q" placeholder="搜索编号或文字，回车定位到第一个结果">
+    <select id="dir"><option value="LR">横向：目标在左</option><option value="TB">纵向：目标在上</option></select>
+    <button id="reset">复位视图</button><button id="fitall">全图</button>
+    <span class="hint">拖动空白处平移 · 滚轮缩放 · 点击节点看全文和上下游</span>
+  </div>
+</header>
+<main><div id="cy"></div><aside id="panel"></aside></main>
+<section>
+__TABLES__
+</section>
+<script>__DAGRE__</script>
+<script>__CY__</script>
+<script>__PLUGIN__</script>
+<script>
+(function () {
+"use strict";
+const D = __DATA__;
+const KIND = { goal: "目标", fact: "事实", intent: "意图" };
+const TAGNAME = { "静": "仅静态确认", "负": "已排除" };
+const FILL = {
+  "": ["#e3ecfb", "#3f6bb5", "#1f3a5f"],
+  "静": ["#fdebd0", "#ca6f1e", "#7c2d12"],
+  "负": ["#eceff1", "#78909c", "#37474f"]
+};
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const short = (s, n) => s.length > n ? s.slice(0, n) + "…" : s;
+const tshort = ts => ts ? ts.slice(5, 16).replace("T", " ") : "时间未知";     // 12-14 22:18
+const tfull = ts => ts ? ts.slice(0, 19).replace("T", " ") : "时间未知";      // 2026-12-14 22:18:03
+
+const byId = { G0: { id: "G0", kind: "goal", text: D.goal, time: D.goal_time } };
+for (const f of D.facts) byId[f.id] = Object.assign({ kind: "fact" }, f);
+for (const i of D.intents) byId[i.id] = Object.assign({ kind: "intent" }, i);
+
+const nodes = [{ data: { id: "G0", kind: "goal", text: D.goal, time: D.goal_time,
+                          label: "G0 目标 · " + tshort(D.goal_time) + "\n" + short(D.goal, 60) } }];
+const edges = [];
+for (const f of D.facts) {
+  nodes.push({ data: { id: f.id, kind: "fact", tag: f.tag, text: f.text, see: f.see, href: f.href, round: f.round, time: f.time,
+                       label: f.id + (f.tag ? " · " + f.tag : "") + " · " + tshort(f.time) + "\n" + short(f.text, 60) } });
+  if (f.src === "G0") edges.push({ data: { source: "G0", target: f.id } });   // 起点事实直接从目标长出
+}
+for (const i of D.intents) {
+  nodes.push({ data: { id: i.id, kind: "intent", state: i.state, text: i.text, see: i.see || "", round: i.round, time: i.time,
+                       label: i.id + (i.state === "open" ? "（开放）" : "") + " · " + tshort(i.time) + "\n" + short(i.text, 60) } });
+  i.src.forEach((s, k) => edges.push({ data: { source: s, target: i.id, secondary: k ? "1" : "0" } }));
+  if (i.state === "done") edges.push({ data: { source: i.id, target: i.to } });
+}
+
+const header = document.querySelector("header"), mainEl = document.querySelector("main");
+mainEl.style.height = Math.max(320, window.innerHeight - header.offsetHeight) + "px";
+const cy = cytoscape({
+  container: document.getElementById("cy"),
+  elements: nodes.concat(edges),
+  wheelSensitivity: 0.25, minZoom: 0.15, maxZoom: 2.5,
+  style: [
+    { selector: "node", style: { shape: "round-rectangle", "text-valign": "center", "text-halign": "center",
+        "font-family": "'Microsoft YaHei','PingFang SC',system-ui,sans-serif", "font-size": "12px", "line-height": 1.4,
+        "text-wrap": "wrap", "text-overflow-wrap": "anywhere", "text-max-width": 220, "width": "label", "height": "label",
+        "padding": "9px", "border-width": 2, "label": "data(label)" } },
+    { selector: 'node[kind="goal"]', style: { "background-color": "#fff2cc", "border-color": "#b8860b", "border-width": 3,
+        "color": "#5c4300", "font-weight": "bold", "text-max-width": 220 } },
+    ...Object.keys(FILL).map(t => ({ selector: 'node[kind="fact"][tag="' + t + '"]',
+        style: { "background-color": FILL[t][0], "border-color": FILL[t][1], "color": FILL[t][2] } })),
+    { selector: 'node[kind="intent"][state="done"]', style: { "background-color": "#ffffff", "border-color": "#8e9aaf",
+        "border-width": 1.5, "color": "#333" } },
+    { selector: 'node[kind="intent"][state="open"]', style: { "background-color": "#fffbe6", "border-color": "#d4a017",
+        "border-width": 2.5, "border-style": "dashed", "border-dash-pattern": [7, 5], "color": "#6b4e00" } },
+    { selector: "edge", style: { "width": 1.6, "line-color": "#aab3bf", "target-arrow-color": "#8e9aaf",
+        "target-arrow-shape": "triangle", "arrow-scale": 0.9, "curve-style": "bezier" } },
+    { selector: 'edge[secondary="1"]', style: { "line-style": "dashed", "line-dash-pattern": [4, 4],
+        "line-color": "#c5cbd4", "target-arrow-color": "#c5cbd4" } },
+    { selector: "node.lit", style: { "z-index": 10 } },
+    { selector: "edge.lit", style: { "z-index": 9, "width": 2.4, "line-color": "#3f6bb5", "target-arrow-color": "#3f6bb5" } },
+    { selector: "node.dim", style: { "opacity": 0.12 } },
+    { selector: "edge.dim", style: { "opacity": 0.06 } },
+    { selector: "node.focus", style: { "border-width": 4, "border-color": "#1f3a5f" } },
+    { selector: "node.hit", style: { "border-width": 4 } },
+    { selector: "node.miss", style: { "opacity": 0.1 } },
+    { selector: "edge.miss", style: { "opacity": 0.05 } }
+  ]
+});
+
+function fitMain() {
+  mainEl.style.height = Math.max(320, window.innerHeight - header.offsetHeight) + "px";
+  cy.resize();
+}
+window.addEventListener("resize", fitMain);
+
+function resetView() {
+  const bb = cy.elements().boundingBox();
+  if (!bb || bb.w === 0) return;
+  if (bb.w + 60 <= cy.width() && bb.h + 60 <= cy.height()) return cy.fit(cy.elements(), 30);
+  const g0n = cy.getElementById("G0"), g0 = g0n.position();   // 图比屏幕大时：原大小时以目标为中心
+  const lr = document.getElementById("dir").value === "LR";
+  cy.viewport({ zoom: 1, pan: lr ? { x: g0n.outerWidth() / 2 + 40 - g0.x, y: cy.height() / 2 - g0.y }
+                                : { x: cy.width() / 2 - g0.x, y: g0n.outerHeight() / 2 + 40 - g0.y } });
+}
+function relayout() {
+  cy.layout({ name: "dagre", rankDir: document.getElementById("dir").value, nodeSep: 26, edgeSep: 12,
+              rankSep: 70, padding: 24, animate: false }).run();
+  resetView();
+}
+function clearMarks() { cy.elements().removeClass("dim lit focus hit miss"); }
+
+function show(id) {
+  const d = byId[id], link = x => '<a data-id="' + x + '">' + x + "</a>";
+  let h = "<h2>" + id + " · " + KIND[d.kind] + "</h2>";
+  h += '<div><span class="k">时间</span> ' + tfull(d.time) + "（东八区）</div>";
+  if (d.round !== undefined) h += '<div><span class="k">轮次</span> 第 ' + d.round + " 轮</div>";
+  if (d.kind === "fact") h += '<div><span class="k">标签</span> ' + (d.tag ? d.tag + "（" + TAGNAME[d.tag] + "）" : "无") + "</div>";
+  if (d.kind === "intent") h += '<div><span class="k">状态</span> ' + (d.state === "open" ? "开放，还没有结论" : "已结论") + "</div>";
+  h += '<div class="text">' + esc(d.text) + "</div>";
+  if (d.kind === "intent") {
+    h += '<div><span class="k">出发事实</span> ' + d.src.map(link).join("、") + "</div>";
+    if (d.to) h += '<div><span class="k">结论</span> ' + link(d.to) + "，写于 " + tfull(byId[d.to].time) + "</div>";
+  } else {
+    if (d.kind === "fact" && d.src !== "G0") h += '<div><span class="k">来源</span> 意图 ' + link(d.src) + "</div>";
+    const out = D.intents.filter(i => i.src.includes(id));
+    if (out.length) h += '<div><span class="k">从它出发的意图</span> ' +
+      out.map(i => link(i.id) + (i.state === "open" ? "（开放）" : " → " + i.to)).join("、") + "</div>";
+  }
+  if (d.see) {
+    h += '<div><span class="k">见</span> ' + (d.href
+      ? '<a href="' + esc(d.href) + '" target="_blank">' + esc(d.see) + "</a>"
+      : esc(d.see)) + "</div>";
+  }
+  document.getElementById("panel").innerHTML = h;
+}
+function showIntro() {
+  document.getElementById("panel").innerHTML = "<h2>怎么看这张图</h2>" +
+    "<div>从 <b>G0 目标</b> 出发，<b>事实 → 意图 → 事实</b> 交替生长；虚线框是还没有结论的意图。</div>" +
+    '<div class="text">' + esc(D.goal) + "</div>" +
+    "<div>点击任意节点：高亮它的全部上游（凭什么得出）和下游（从它长出了什么），这里显示全文。</div>" +
+    "<div>节点上的时间是东八区的实际写入时间：事实是结论时间，意图是声明时间。</div>";
+}
+function select(id) {
+  const n = cy.getElementById(id);
+  if (n.empty()) return;
+  clearMarks();
+  const chain = n.union(n.predecessors()).union(n.successors());
+  cy.elements().difference(chain).addClass("dim");
+  chain.addClass("lit");
+  n.addClass("focus");
+  show(id);
+}
+function search() {
+  const v = document.getElementById("q").value.trim().toLowerCase();
+  clearMarks();
+  if (!v) return;
+  cy.nodes().forEach(n => {
+    const d = n.data(), ok = d.id.toLowerCase().includes(v) || String(d.text || "").toLowerCase().includes(v);
+    n.addClass(ok ? "hit" : "miss");
+  });
+  cy.edges().forEach(e => { if (!(e.source().hasClass("hit") && e.target().hasClass("hit"))) e.addClass("miss"); });
+}
+
+cy.on("tap", "node", e => select(e.target.id()));
+cy.on("tap", e => { if (e.target === cy) { clearMarks(); showIntro(); } });
+document.getElementById("panel").addEventListener("click", e => {
+  const a = e.target.closest("a[data-id]");
+  if (a) select(a.dataset.id);
+});
+document.getElementById("q").addEventListener("input", search);
+document.getElementById("q").addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  const first = cy.nodes(".hit").first();
+  if (!first.empty()) select(first.id());
+});
+document.getElementById("dir").addEventListener("change", relayout);
+document.getElementById("reset").addEventListener("click", () => { clearMarks(); resetView(); });
+document.getElementById("fitall").addEventListener("click", () => cy.fit(cy.elements(), 30));
+
+fitMain();
+relayout();
+showIntro();
+})();
+</script>
+</body>
+</html>

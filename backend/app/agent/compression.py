@@ -386,28 +386,55 @@ def max_unconstrained_round_report_no(project_id: int) -> int:
     return found[-1][0] if found else 0
 
 
+def _cited_summary_block(project_id: int) -> str:
+    """Read only summary files named by a live fact or intent."""
+    try:
+        from ..fact_intent.store import summary_citations, summary_file
+    except Exception:  # noqa: BLE001
+        return ""
+    try:
+        rows = summary_citations(project_id)
+    except OSError:
+        return ""
+    if not rows:
+        return ""
+    grouped: dict[str, list[str]] = {}
+    order: list[str] = []
+    for node, see in rows:
+        if see not in grouped:
+            grouped[see] = []
+            order.append(see)
+        if node not in grouped[see]:
+            grouped[see].append(node)
+    cap = settings.round_report_inject_max_chars
+    parts = [
+        "## 图引用的总结",
+        "以下文件只因事实或意图的见=指向它们才读入。未引用的历史轮次报告和压缩总结不注入。",
+        "",
+    ]
+    for see in order:
+        nodes = "、".join(grouped[see])
+        path = summary_file(project_id, see)
+        text = _read_round_for_inject(path, cap) if path is not None and path.is_file() else "（文件不存在）"
+        parts.append(f"### {nodes} · {see}\n{text}\n")
+    return "\n".join(parts)
+
+
 def inject_unconstrained_prior_block(project_id: int) -> str:
-    """Recon docs plus this path's round reports; never heuristic worker-round files."""
+    """Recon docs, the fact-intent digest, and summaries the graph itself cites."""
     parts: list[str] = []
     _append_recon_doc_parts(project_id, parts, worker_detail=True)
-    reports = list_recent_unconstrained_round_reports(project_id)
-    summaries = list_recent_unconstrained_round_summaries(project_id)
-    if reports or summaries:
-        parts.append(
-            "## 本路径最近轮次（不要重复）\n"
-            "以下仅为本路径无约束扫描摘要，与启发式挖掘隔离。已排除方向不要再走。\n"
-        )
-        round_cap = settings.round_report_inject_max_chars
-        seen: set[int] = set()
-        for num, path in reports:
-            seen.add(num)
-            text = _read_round_for_inject(path, round_cap)
-            parts.append(f"### 无约束轮 {num} · workspace/rounds/{path.name}\n{text}\n")
-        for num, path in summaries:
-            if num in seen:
-                continue
-            text = _read_round_for_inject(path, round_cap)
-            parts.append(f"### 无约束摘要 {num} · {path.name}\n{text}\n")
+    try:
+        from ..fact_intent.store import digest_text
+
+        digest = digest_text(project_id)
+    except Exception:  # noqa: BLE001
+        digest = ""
+    if digest:
+        parts.append(digest + "\n")
+    cited = _cited_summary_block(project_id)
+    if cited:
+        parts.append(cited)
     if not parts:
         return ""
     return "\n".join(parts).strip() + "\n\n"

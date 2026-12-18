@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Receive, Scope, Send
 
+from .fact_intent.access import has_graph_access, match_route
 from .services.access_token import configured_token_hash, extract_token_from_scope, token_matches
 
 # Health + unlock stay public so the frontend can show the gate and start scripts can probe.
@@ -47,8 +49,14 @@ class AccessTokenMiddleware:
         if not expected:
             await self.app(scope, receive, send)
             return
-        presented = extract_token_from_scope(scope)
-        if token_matches(presented, expected):
+        graph_route = match_route(path)
+        presented = extract_token_from_scope(scope, allow_query=graph_route is None)
+        if token_matches(presented, expected) or (
+            graph_route
+            and graph_route[2] != "session"
+            and method in {"GET", "HEAD"}
+            and has_graph_access(Request(scope), graph_route[1], expected)
+        ):
             await self.app(scope, receive, send)
             return
         detail = "需要访问令牌" if not presented else "访问令牌无效"

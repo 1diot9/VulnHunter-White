@@ -169,7 +169,8 @@ WORKER_FINISH_NUDGE = (
 )
 
 UNCONSTRAINED_NO_TOOL_NUDGE = (
-    "你这一轮没有调用任何工具。请立刻根据注入的地图与鉴权自主挖掘前台可利用漏洞，"
+    "你这一轮没有调用任何工具。请立刻 FigShow 读事实-意图图，再根据地图与鉴权挖掘前台可利用漏洞。"
+    "规划轮用 FigIntend 声明方向；审计轮没有 FigIntend，用 FigFact 给开放意图写结论。"
     "优先 FindSymbol / FindCallers / TraceCalls，不够再用 Read/Grep。"
     "满足闸门后 SubmitVuln。FinishRound 由系统在上下文压缩满 2 次后注入，未出现前不要尝试收工。"
 )

@@ -122,12 +122,30 @@ def unconstrained_finish_round_ready(state: dict[str, Any] | None) -> bool:
     return n >= UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS
 
 
+UNCONSTRAINED_ROUND_HEADINGS = (
+    "## 本轮结论",
+    "## 静态发现",
+    "## 排除项",
+    "## 未验证项",
+    "## 图维护",
+    "## 下一步",
+)
+
+
 def unconstrained_finish_round_description() -> str:
     return (
-        "本趟探索收束后结束本轮。须附 report，结构对齐 templates/round-report.md"
-        "（本轮入口、挖掘方向、已尝试、已排除）。不要写建议后续方向。"
-        "不要刚 SubmitVuln 就收工。本路径没有 FinishFile。"
+        "本趟探索收束后结束本轮。须附 report，标题对齐事实-意图轮次总结："
+        + "、".join(UNCONSTRAINED_ROUND_HEADINGS)
+        + "。下一步只列图上已有的开放意图编号，不要另写一套建议后续方向。"
+        "静态候选写在图上，达到赏金闸门的洞仍要 SubmitVuln。不要刚 SubmitVuln 就收工。本路径没有 FinishFile。"
     )
+
+
+def unconstrained_round_report_error(report: str) -> str | None:
+    missing = [heading for heading in UNCONSTRAINED_ROUND_HEADINGS if heading not in (report or "")]
+    if not missing:
+        return None
+    return "report 缺少标题：" + "、".join(missing) + "。下一步只列事实-意图图上已有的开放意图编号。"
 
 
 def _norm_audit_path(p: str) -> str:
@@ -744,6 +762,10 @@ def _finish_round(ctx, args: dict[str, Any]) -> dict[str, Any]:
         if injected not in finished_norm:
             return {"ok": False, "error": FINISH_ROUND_NEED_ENTRY.format(injected=injected)}
     report = args.get("report") or args.get("summary") or ""
+    if unconstrained:
+        blocked = unconstrained_round_report_error(str(report or ""))
+        if blocked:
+            return {"ok": False, "error": blocked}
     if report:
         from ..agent.compression import strip_followup_section
         from .sandbox import assert_writable
