@@ -190,7 +190,7 @@ export function CustomAuditModesCard() {
       </Card>
 
       <Dialog open={editorOpen} onOpenChange={setEditorOpen}>
-        <DialogContent className="flex max-h-[min(90vh,44rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+        <DialogContent className="flex max-h-[min(90vh,44rem)] max-w-4xl flex-col gap-0 overflow-hidden p-0">
           <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12">
             <DialogTitle>
               {editingId == null ? t('settings.custom.createTitle') : t('settings.custom.editTitle')}
@@ -232,7 +232,7 @@ export function CustomAuditModesCard() {
       </Dialog>
 
       <Dialog open={viewOpen} onOpenChange={setViewOpen}>
-        <DialogContent className="flex max-h-[min(90vh,44rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+        <DialogContent className="flex max-h-[min(90vh,44rem)] max-w-4xl flex-col gap-0 overflow-hidden p-0">
           <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12">
             <DialogTitle>{viewTitle}</DialogTitle>
             <DialogDescription>{t('settings.custom.readonlyPreview')}</DialogDescription>

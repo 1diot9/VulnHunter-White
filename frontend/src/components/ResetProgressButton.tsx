@@ -76,7 +76,7 @@ export function ResetProgressButton({ project, onReset }: ResetProgressButtonPro
           else close()
         }}
       >
-        <DialogContent className="sm:max-w-lg" showCloseButton={!busy}>
+        <DialogContent className="max-w-xl" showCloseButton={!busy}>
           <DialogHeader>
             <DialogTitle>{t('comp.reset.title')}</DialogTitle>
             <DialogDescription>{t('comp.reset.body', { name: project.name })}</DialogDescription>

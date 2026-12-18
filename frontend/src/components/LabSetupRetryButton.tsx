@@ -69,7 +69,7 @@ export function LabSetupRetryButton({ project, onStarted }: LabSetupRetryButtonP
           if (!next) close()
         }}
       >
-        <DialogContent className="sm:max-w-lg" showCloseButton={!busy}>
+        <DialogContent className="max-w-xl" showCloseButton={!busy}>
           <DialogHeader>
             <DialogTitle>{t('flow.labRetry.title')}</DialogTitle>
             <DialogDescription className="whitespace-pre-wrap leading-relaxed">

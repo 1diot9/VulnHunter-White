@@ -1660,7 +1660,7 @@ export default function SettingsPage() {
         </DialogContent>
       </Dialog>
       <Dialog open={activeSection === 'settings-llm' && endpointHelpOpen} onOpenChange={setEndpointHelpOpen}>
-        <DialogContent className="max-w-3xl">
+        <DialogContent className="max-w-4xl">
           <DialogHeader>
             <DialogTitle>{endpointHelpTitle}</DialogTitle>
             <DialogDescription>{endpointHelpDescription}</DialogDescription>

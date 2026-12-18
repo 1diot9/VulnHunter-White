@@ -232,7 +232,7 @@ export default function VulnCalendar({
       </Card>
 
       <Dialog open={selectedDate != null} onOpenChange={(open) => !open && setSelectedDate(null)}>
-        <DialogContent className="flex max-h-[min(90vh,40rem)] w-full flex-col gap-3 sm:max-w-2xl">
+        <DialogContent className="flex max-h-[min(90vh,40rem)] max-w-3xl flex-col gap-3">
           <DialogHeader>
             <DialogTitle>{t('comp.cal.dialogTitle')}</DialogTitle>
             <DialogDescription>{selectedLabel}</DialogDescription>

@@ -84,7 +84,7 @@ export function DeleteProjectButton({
           else close()
         }}
       >
-        <DialogContent className="sm:max-w-lg" showCloseButton={!busy}>
+        <DialogContent className="max-w-xl" showCloseButton={!busy}>
           <DialogHeader>
             <DialogTitle>{t('comp.delete.title')}</DialogTitle>
             <DialogDescription>{t('comp.delete.body', { name: projectName })}</DialogDescription>

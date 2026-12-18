@@ -110,7 +110,7 @@ export function ReconDocRerunButtons({ project, onStarted }: ReconDocRerunButton
           if (!next) close()
         }}
       >
-        <DialogContent className="sm:max-w-lg" showCloseButton={!busy}>
+        <DialogContent className="max-w-xl" showCloseButton={!busy}>
           <DialogHeader>
             <DialogTitle>{meta?.title}</DialogTitle>
             <DialogDescription className="whitespace-pre-wrap leading-relaxed">

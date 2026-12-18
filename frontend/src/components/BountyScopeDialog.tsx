@@ -28,7 +28,7 @@ export function BountyScopeButton({ className }: { className?: string }) {
         {t('bounty.link')}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="flex max-h-[min(90vh,44rem)] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl">
+        <DialogContent className="flex max-h-[min(90vh,44rem)] max-w-4xl flex-col gap-0 overflow-hidden p-0">
           <DialogHeader className="shrink-0 border-b border-border px-5 py-4 pr-12">
             <DialogTitle>{t('bounty.title')}</DialogTitle>
             <DialogDescription>{t('bounty.desc')}</DialogDescription>

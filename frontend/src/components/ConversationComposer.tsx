@@ -269,7 +269,7 @@ export function ConversationComposer({
       ) : null}
 
       <Dialog open={confirmNew} onOpenChange={(o) => !busy && setConfirmNew(o)}>
-        <DialogContent className="sm:max-w-lg" showCloseButton={!busy}>
+        <DialogContent className="max-w-xl" showCloseButton={!busy}>
           <DialogHeader>
             <DialogTitle>{t('flow.composer.newTitle')}</DialogTitle>
             <DialogDescription>
@@ -288,7 +288,7 @@ export function ConversationComposer({
       </Dialog>
 
       <Dialog open={confirmStop} onOpenChange={(o) => !busy && setConfirmStop(o)}>
-        <DialogContent className="sm:max-w-lg" showCloseButton={!busy}>
+        <DialogContent className="max-w-xl" showCloseButton={!busy}>
           <DialogHeader>
             <DialogTitle>{unconstrained ? t('flow.composer.stopUnconst') : t('flow.composer.pausePath', { path: pathLabel })}</DialogTitle>
             <DialogDescription>
