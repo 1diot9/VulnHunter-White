@@ -53,6 +53,10 @@ VulnHunter-White:
 
 - Three mining modes: **bounty / full / custom**
 - Three audit targets: **web app / library / mixed** (`target_kind`, orthogonal to mining mode)
+- Select **frontend / backend vulnerability categories** in the mode dialog; unselected categories are not mined, submitted, or confirmed
+- Unconstrained scanning maintains a **fact-intent graph** with planning / audit rounds and can dispatch up to **2 isolated read-only sub-agents**
+- Each provider endpoint can override the global context window; failover re-estimates against the new endpoint
+- Project detail and Settings use section navigation; findings can be filtered by review status with list and detail side by side
 - Three review verification styles: **lab dynamic**, **local harness**, **static-only**
 - Optional **FOFA Internet verification** and **human-in-the-loop** confirmation
 - Optional **attack-chain stitching** after mining and review
@@ -68,7 +72,7 @@ Create-project page: start an audit from a GitHub URL or a zip upload; you can s
 
 ![Create project (continued)](assets/1787305131954-fd22d7db-8af2-4dff-9113-636109d3a476.png)
 
-Project detail: SSE live logs, phase reports, runtime config. You can inject guidance while a run is in progress; each sub-phase can continue or start a new round; unconstrained scan uses stop / start.
+Project detail: SSE live logs, phase reports, runtime config. Logs, reports, and project findings share a left section navigator and right content area. Findings can be filtered by confirmed / pending / false-positive, viewed with list and detail side by side, and batch dedupe/download applies only to the current filter or selection. You can inject guidance while a run is in progress; each sub-phase can continue or start a new round; unconstrained scan uses stop / start and can open its fact-intent graph in a new tab.
 
 ![image-20260824113529865](./assets/image-20260824113529865.png)
 
@@ -92,7 +96,7 @@ Containers page: inspect containers started for dynamic reproduction.
 
 ![Containers](assets/1787235734952-1d7d6474-e228-4a30-857c-4d83e64b4b9d.png)
 
-Settings: Chat Completions / OpenAI Responses / Anthropic Messages, custom mining prompts, log cleanup, and multiple providers as an LLM pool (mainly tested with GLM, DeepSeek, and Alibaba Bailian).
+Settings: sectioned navigation for Chat Completions / OpenAI Responses / Anthropic Messages, provider pool, custom mining prompts, log cleanup, and more. A global default context window can be overridden per endpoint. Unconstrained scanning can configure the sub-agent default model and maximum turns (4–40, default 16; an empty model follows the main Agent).
 
 ![image-20260827160330224](./assets/image-20260827160330224.png)
 
@@ -526,7 +530,7 @@ pip install -r requirements.txt
 pytest
 ```
 
-Or `sh scripts/run-tests.sh`. Coverage includes vuln types, watchdog, context compression / 429 detection, sandboxes, ingest indexing, tool ACL/gates, APIs, env port remapping, and more.
+Or `sh scripts/run-tests.sh`. Coverage includes vuln types, watchdog, context compression / 429 detection, sandboxes, ingest indexing, tool ACL/gates, APIs, env port remapping, fact-intent graph invariants, isolated sub-agents, vulnerability-category gates, endpoint context windows, and legacy-schema compatibility.
 
 ## Capability overview
 
@@ -535,8 +539,8 @@ Phase details, tool ACL, fault tolerance, and scoring: [`docs/DESIGN.md`](docs/D
 | Area | Content |
 | --- | --- |
 | Audit scope | Any web project (language-agnostic) |
-| Project and mining config | At create time pick bounty (default) / full / custom. Enable mining paths: heuristic (on by default; lite mode only weight-100 files), fast scan (off), historical-vuln bypass (off), unconstrained (off); at least one. Each project can pick a model or inherit Settings; optional token cap; optional pasted/uploaded Worker hint. Discover-repos can take a user prompt and search GitHub by that intent first, or fall back to public GHSA, skipping demos/learning projects; candidates can be removed one-by-one or all at once. Search waits 600s by default, plus 60s for each repo beyond 5. GitHub projects sync upstream on resume from pause (list/detail show the fetched commit on success; on failure the current snapshot is kept); zip projects are unchanged |
-| Mining paths | Wait for **Recon done**; if Code Intelligence is enabled, also wait for its first build (failure degrades and continues). **Heuristic**: mine by file weight; weight 100 is a user-controlled entry (HTTP, WebSocket / RPC / MQ / callbacks, etc.); lower weights backtrace, control-plane, or thin-scan by role. **Fast scan**: Semgrep → code filter → agent triage → sink backtrace; SAST sinks, while auth / IDOR / business logic still rely on heuristic. **Historical-vuln bypass**: each round tries to bypass a patch or confirm an unpatched issue still works. **Unconstrained**: one Worker, only code map + auth injected; always bounty gates; path ends after Reviewer marks a frontend finding with RCE effect. The project is `completed` only when every enabled path has finished |
+| Project and mining config | At create time pick bounty (default) / full / custom and select frontend / backend vulnerability categories in the mode dialog (both by default; legacy projects keep both, and the selection can change while paused or completed). Enable mining paths: heuristic (on by default; lite mode only weight-100 files), fast scan (off), historical-vuln bypass (off), unconstrained (off); at least one. Each project can pick a model or inherit Settings; optional token cap; optional pasted/uploaded Worker hint. Discover-repos can take a user prompt and search GitHub by that intent first, or fall back to public GHSA, skipping demos/learning projects; candidates can be removed one-by-one or all at once. Search waits 600s by default, plus 60s for each repo beyond 5. GitHub projects sync upstream on resume from pause (list/detail show the fetched commit on success; on failure the current snapshot is kept); zip projects are unchanged |
+| Mining paths | Wait for **Recon done**; if Code Intelligence is enabled, also wait for its first build (failure degrades and continues). **Heuristic**: mine by file weight; weight 100 is a user-controlled entry (HTTP, WebSocket / RPC / MQ / callbacks, etc.); lower weights backtrace, control-plane, or thin-scan by role. **Fast scan**: Semgrep → code filter → agent triage → sink backtrace; SAST sinks, while auth / IDOR / business logic still rely on heuristic. **Historical-vuln bypass**: each round tries to bypass a patch or confirm an unpatched issue still works. **Unconstrained**: one Worker, injected with the code map, auth, and a fact-intent graph digest; prior summaries are injected only when a graph node cites them via `see=`. Up to 2 isolated sub-agents can investigate in parallel and return read-only conclusions; they cannot submit findings, edit the graph, or spawn more sub-agents. Bounty gates always apply. The path ends after Reviewer marks an RCE-effect finding in the selected category; backend-only projects use backend RCE. The project is `completed` only when every enabled path has finished |
 | Code Intelligence | Optional at create, off by default. When on, parallel with Recon. Map Agent names backends before build: CodeGraph indexes `src/`; Jar Analyzer graphs only MarkBusinessJar business jars. Failure degrades to Read/Grep. Source changes mark stale; the user rebuilds. Turning it off deletes that project’s indexes. Worker / Reviewer share the same short call-graph tools (platform routes) |
 | Audit modes | Bounty keeps exploitable high-impact types (stored XSS, 1-click CSRF, hardcoded secrets with server-side impact, etc.; ordinary CSRF / frontend AES obfuscation / publicly shipped keys are dropped). Full keeps lower-impact items (CORS, reflected XSS, missing rate limits, etc.). Custom has no bounty hard gates — prompts only. Harmless/restricted file ops (read-only specific extensions or public non-sensitive dirs, harmless uploads) and unguessable object keys (UUIDs / filenames; share links, email, preview URLs do not count as obtainable) are dropped in mining and review. Settings manage named custom prompts; selecting one snapshots the text onto the project |
 | Dynamic verify | Off by default at create (static review only). **Lab dynamic**: Reviewer builds a Docker lab and runs HTTP PoC (`poc.py -u`). **Local verify**: L1/L2 harness sandbox (`evidence_level=harness`; Python/PHP/JS/Ruby/Go/Java/Bash/C; Rust/C++ stay static) and L3 integration (loopback + `poc.py`, then `evidence_level=dynamic`). When a lab is available, `ConfirmVuln` re-runs the on-disk `poc.py`; non-zero exit rejects confirm. PoCs are owned by Reviewer; debug MCP only if missing/failing and rewrite is needed. HTTP-facing `poc.py` must support `-u/--url`, `--proxy` (empty = direct), and RCE `-c/--cmd`. `harness.py` and `poc.py` have separate jobs; stdout is English by default, `--zh` for Chinese |
@@ -545,7 +549,7 @@ Phase details, tool ACL, fault tolerance, and scoring: [`docs/DESIGN.md`](docs/D
 | Findings dedupe | On project detail, selected “this project” vulns are checked against historical vulns and current `src/`: already public or already fixed become false positives; logs live under phase log “findings dedupe” |
 | Fault tolerance and scheduling | Per-endpoint cooldown and failover, timeout Conclude, loop-break new round, phase retry up to 2 extra times. Global LLM thread cap = sum of enabled endpoint concurrencies (default 6 each); new sessions are load-balanced; the same turn prefers the same model (prefix cache) and sticks to the same endpoint when possible; overflow queues FIFO. Settings can disable an endpoint. Pause releases the slot; resume re-queues. Same endpoint defaults to ≥2s between requests (can disable); queue time is not counted in timeouts. 429 / quota exhaustion cools only that endpoint |
 | Historical vulns | GHSA / GitHub Issues crawler writes files first (no WebSearch in that stage), then WebSearch fills gaps; collect only, do not read source. Public issues are `patched`; unfixed ones come from open Issues (`unpatched`) |
-| Settings and ops | Manually purge SSE live logs older than X days; CLI tool dir (default `tools/cli`) for Reviewer `SearchTools` then Shell; configurable CodeGraph / Jar Analyzer paths |
+| Settings and ops | Manually purge SSE live logs older than X days; CLI tool dir (default `tools/cli`) for Reviewer `SearchTools` then Shell; configurable CodeGraph / Jar Analyzer paths; per-endpoint context-window overrides; unconstrained sub-agent default model and maximum turns |
 | Progress reset | Heuristic Worker progress can be reset (findings and recon docs kept) to re-audit with another model; fast-scan sink queue and historical-bypass progress are not reset |
 
 ## Repository layout
