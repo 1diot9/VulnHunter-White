@@ -88,7 +88,7 @@ def test_create_github_mining_path_defaults(tmp_env, monkeypatch):
         assert body["fast_enabled"] is False
         assert body["bypass_enabled"] is False
         assert body["unconstrained_enabled"] is True
-        assert [row["id"] for row in body["recon_subphases"]] == ["map"]
+        assert [row["id"] for row in body["recon_subphases"]] == ["map", "attack_surface"]
         assert body["unconstrained_done"] is False
         assert body["sinks_queued"] == 0
         assert body["sinks_done"] == 0
@@ -244,21 +244,32 @@ def test_create_rejects_mining_without_required_recon(tmp_env, monkeypatch):
         assert body["recon_source_ext_enabled"] is False
         assert body["recon_old_vuln_enabled"] is False
         assert body["recon_mark_enabled"] is False
-        assert [row["id"] for row in body["recon_subphases"]] == ["map"]
+        assert [row["id"] for row in body["recon_subphases"]] == ["map", "attack_surface"]
 
 
-def test_patch_mining_paths_only_when_paused_or_completed(tmp_env, project):
+def test_patch_mining_paths_while_running_or_paused(tmp_env, project):
     from app.main import app
     from app.models import Project, SessionLocal
+    from app.services import pipeline
 
+    pipeline.reset_runtime_state()
+    with SessionLocal() as db:
+        p = db.get(Project, project)
+        p.status = "auditing"
+        db.commit()
     with TestClient(app) as client:
-        denied = client.patch(f"/api/projects/{project}", json={"fast_enabled": True})
-        assert denied.status_code == 400
-        assert "暂停或完成" in denied.json()["detail"]
-        with SessionLocal() as db:
-            p = db.get(Project, project)
-            p.status = "paused"
-            db.commit()
+        running = client.patch(f"/api/projects/{project}", json={"fast_enabled": True})
+        assert running.status_code == 200
+        assert running.json()["fast_enabled"] is True
+        assert running.json()["status"] == "auditing"
+    assert pipeline._phase_generation.get((project, "worker"), 0) == 0
+    assert (project, "worker") not in pipeline._force_new_run
+    with SessionLocal() as db:
+        p = db.get(Project, project)
+        p.status = "paused"
+        p.fast_enabled = False
+        db.commit()
+    with TestClient(app) as client:
         both_off = client.patch(
             f"/api/projects/{project}",
             json={"heuristic_enabled": False, "fast_enabled": False},

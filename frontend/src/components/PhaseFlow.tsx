@@ -25,6 +25,7 @@ function flowPhases(t: Translate) {
 function branchHints(t: Translate): Record<string, string> {
   return {
     map: t('flow.branch.map'),
+    attack_surface: t('flow.branch.attackSurface'),
     source_ext: t('flow.branch.sourceExt'),
     old_vulns: t('flow.branch.oldVulns'),
     mark: t('flow.branch.mark'),

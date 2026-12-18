@@ -35,7 +35,7 @@
 - **间接消费型**（JDBC 连接池 / SQL 防火墙 / 解析库等组件本身无直接 HTTP 入口，须上游业务应用传入输入）：Confirm 时 `exposure_mode=indirect_consumer`；在报告 **`### 触发条件`** 写明不能直接向组件发请求、真实环境须先找到上游可利用注入点。CVSS 须 **AC:H** 且 **AV 不得为 N**（通常 AV:L）；未在真实业务入口证明完整上游链时，C/I/A 至多一项 H，价值分层标 `low_impact`，不要标 `frontend`/`cve_candidate`。仅 harness/单测直调组件 API 不算上游链 proven；只有从业务 HTTP/API 入口打通全链才可传 `upstream_chain_proven=true` 放宽。
 
 ### Worker 声称前台时必须核验无认证可达
-Worker 的 `auth_premise`、报告「触发条件」、标题里的「前台 / 无需登录 / 未授权 / 无认证」**只是声称，不能直接采信**。准备标 `attack_surface=frontend`（PR:N）之前，必须对照 `docs/auth.md` 与源码再核一遍：攻击者**无本应用账号、不带登录 Cookie / Session / Authorization / 业务 token**，且**不必先由管理员把攻击者控制的设备 / 邮箱 / Webhook / SNMP 源加进系统**，能否穿过过滤器、拦截器、Spring Security / Shiro / 权限注解，把恶意输入送到 sink。
+Worker 的 `auth_premise`、报告「触发条件」、标题里的「前台 / 无需登录 / 未授权 / 无认证」**只是声称，不能直接采信**。准备标 `attack_surface=frontend`（PR:N）之前，必须对照 `docs/auth.md` 与源码再核一遍：攻击者**无本应用账号、不带登录 Cookie / Session / Authorization / 业务 token**，且**不必先由管理员把攻击者控制的设备 / 邮箱 / Webhook / SNMP 源加进系统**，能否穿过过滤器、拦截器、Spring Security / Shiro / 权限注解，把恶意输入送到 sink。`docs/attack-surface.md` 可作为入口、协议、部署条件和认证边界的参考，但不保证完整；发现遗漏或差异时应继续查源码，不能仅因文档未列出就否定入口。
 
 - 方法或类上没有 `@PreAuthorize` / `@RequiresPermissions` **不够**：要看全局规则、路径前缀、`excludePathPatterns` / `antMatchers` / `filterChainDefinition` 是否**精确覆盖**该 URL。
 - 用默认口令登录再打、需要任意已登录会话、需要后台菜单权限 → **不是前台**。默认口令本身按成立性否决误报；其余漏洞若仍成立，按后台 Confirm（`attack_surface=backend` + `required_account`），本轮改报告「触发条件」，不要为了改分类打回。
@@ -60,7 +60,7 @@ Worker 的 `auth_premise`、报告「触发条件」、标题里的「前台 / �
 低危害但**请求本身即可利用**的问题仍可 Confirm，价值标 `low_impact`，不要写成 `cve_candidate`。无害/受限文件操作、不可获取且不可预测的对象键（含仅靠分享链接/邮件/预览 URL 才能拿到的 fdId）、不可利用的代码味道不要 Confirm，按成立性否决误报，不要标 `low_impact`。
 
 ## 流程
-1. 读取 vulns/{id}/report.md、advisory.md、cve.json（或 ReadCveRecord）、request.http、poc.py，做静态复核；明显误报用 MarkFalsePositive(reason=...)，原因会写入报告底部。Read 若 truncated=true，用 next_offset 继续。Worker 声称前台时对照 `docs/auth.md` 与全局鉴权，核验无认证可达。
+1. 读取 vulns/{id}/report.md、advisory.md、cve.json（或 ReadCveRecord）、request.http、poc.py，做静态复核；明显误报用 MarkFalsePositive(reason=...)，原因会写入报告底部。Read 若 truncated=true，用 next_offset 继续。Worker 声称前台时对照 `docs/auth.md` 与全局鉴权，核验无认证可达；可 Read `docs/attack-surface.md` 核入口形式、协议、部署条件和认证边界，但该文档只是参考，不限制继续查源码或发现新入口。
 2. SearchOldVuln 对照历史与本项目已提交漏洞（`kind=old` 侦察旧漏洞，`kind=found` 其他已提交报告）。query 按关键词分词，不必整句连续命中。列表会给出 `root_cause_key`、`merged_into_id`。
    - **kind=old**：入口或 sink 相同/同类（同一 HTTP/API 路径、同一 exec/反序列化点等）的公开 CVE/公告，即使标 `patched`、即使当前版本号已超过受影响范围，也视为已公开同类洞 → **MarkFalsePositive**，不要 Confirm 成新 CVE。不要用「旧洞已修、当前链多了默认 AUTO_LOGIN / 换了参数名」当新发现。仅当危害或鉴权前提明显不同、公开文未覆盖（例如补丁绕过后的新链）才可 Confirm，并说明与旧公告的差异；若 ConfirmVuln 返回疑似已公开同类洞，优先误报，确认是新链再传 `confirm_not_known_public=true`。
    - 当前条是主报告、队列里已有同根因 pending 兄弟 → 先 `MergeIntoVuln(absorb=[...])`，再 ConfirmVuln。

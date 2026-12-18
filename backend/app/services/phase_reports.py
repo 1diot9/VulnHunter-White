@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -11,7 +12,7 @@ from typing import Any
 from .paths import project_root, summaries_dir, workspace_dir
 
 _SUMMARY_NAME = re.compile(
-    r"^(?P<phase>recon(?:-old-vuln-ghsa|-old-vuln|-source-ext|-mark)?|worker|fast-worker|bypass-worker|unconstrained-worker|unconstrained-round|sink-triage|fix|reviewer(?:-lab)?|verifier|attack_chain|vuln_dedup)"
+    r"^(?P<phase>recon(?:-attack-surface|-old-vuln-ghsa|-old-vuln|-source-ext|-mark)?|worker|fast-worker|bypass-worker|unconstrained-worker|unconstrained-round|sink-triage|fix|reviewer(?:-lab)?|verifier|attack_chain|vuln_dedup)"
     r"(?:-vuln-(?P<vuln_id>\d+))?"
     r"(?:-(?P<kind>round|rescue))?"
     r"-(?P<n>\d+)\.md$"
@@ -28,6 +29,7 @@ _UNCONSTRAINED_ROUND_TITLE = "无约束扫描"
 # filename phase -> (control phase, control label, subphase id)
 _PHASE_META: dict[str, tuple[str, str, str]] = {
     "recon": ("recon", "侦察", "map"),
+    "recon-attack-surface": ("recon", "侦察", "attack_surface"),
     "recon-source-ext": ("recon", "侦察", "source_ext"),
     "recon-old-vuln": ("recon", "侦察", "old_vulns"),
     "recon-old-vuln-ghsa": ("recon", "侦察", "old_vulns"),
@@ -56,6 +58,7 @@ _CONTROL_LABEL = {
 }
 _SUB_LABEL = {
     "map": "地图/鉴权",
+    "attack_surface": "攻击面梳理",
     "source_ext": "扩展名",
     "old_vulns": "历史漏洞",
     "mark": "盖章",
@@ -75,6 +78,7 @@ _KIND_LABEL = {"doc": "文档", "round": "审计", "summary": "摘要", "rescue"
 _DOC_SPECS: tuple[tuple[str, str, str, str], ...] = (
     ("docs/code-map.md", "recon", "map", "代码地图"),
     ("docs/auth.md", "recon", "map", "鉴权说明"),
+    ("docs/attack-surface.md", "recon", "attack_surface", "攻击面梳理"),
     ("docs/source-exts.md", "recon", "source_ext", "额外源码扩展名"),
     ("docs/old-vulns/index.md", "recon", "old_vulns", "历史漏洞索引"),
     ("docs/lab.md", "reviewer", "lab", "动态环境搭建"),
@@ -590,6 +594,7 @@ def reports_by_phase(
             "phase": key,
             "label": _CONTROL_LABEL[key],
             "count": len(grouped[key]),
+            "subphase_counts": dict(Counter(item.subphase for item in grouped[key])),
             "reports": reports_by_control[key],
         }
         for key in _CONTROL_PHASES

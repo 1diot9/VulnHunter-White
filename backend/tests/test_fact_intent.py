@@ -191,9 +191,12 @@ def test_unconstrained_acl_and_round_summary(tmp_env, project):
 def test_unconstrained_reads_summary_only_when_graph_cites_it(tmp_env, project):
     from app.agent.compression import inject_unconstrained_prior_block
     from app.fact_intent.store import add_fact, add_intent, log_path, open_round
-    from app.services.paths import summaries_dir, workspace_dir
+    from app.services.paths import docs_dir, summaries_dir, workspace_dir
     from app.services import pipeline
 
+    docs = docs_dir(project)
+    docs.mkdir(parents=True, exist_ok=True)
+    (docs / "attack-surface.md").write_text("# 攻击面梳理\n\nAS-REFERENCE-ONLY\n", encoding="utf-8")
     rounds = workspace_dir(project) / "rounds"
     rounds.mkdir(parents=True, exist_ok=True)
     (rounds / "unconstrained-round-1.md").write_text("ROUND-ONE-SECRET\n", encoding="utf-8")
@@ -204,6 +207,8 @@ def test_unconstrained_reads_summary_only_when_graph_cites_it(tmp_env, project):
     (summaries / "unconstrained-worker-1.md").write_text("WORKER-SUMMARY-CITED\n", encoding="utf-8")
 
     bare = inject_unconstrained_prior_block(project)
+    assert "AS-REFERENCE-ONLY" in bare
+    assert "也不限制你继续探索" in bare
     assert "ROUND-ONE-SECRET" not in bare
     assert "COMPRESS-SECRET" not in bare
     assert "WORKER-SUMMARY-CITED" not in bare

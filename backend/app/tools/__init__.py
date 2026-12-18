@@ -86,10 +86,19 @@ ROLE_ACL: dict[str, frozenset[str]] = {
             "TodoWrite",
             "MarkSource",
             "FinishReconMap",
-            "ListBytecode",
-            "DecompileJava",
-            "MarkBusinessJar",
             "MarkCodeIntel",
+        }
+    ),
+    "recon_attack_surface": frozenset(
+        {
+            "Read",
+            "Grep",
+            "Glob",
+            "Write",
+            "Bash",
+            "PowerShell",
+            "TodoWrite",
+                "FinishAttackSurface",
         }
     ),
     "recon_source_ext": frozenset(
@@ -370,6 +379,7 @@ class ToolSpec:
     parameters: dict[str, Any]
     handler: ToolHandler
     parallel_safe: bool = False
+    group: str = ""
 
 
 def _unconstrained_finish_round_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
@@ -387,12 +397,22 @@ def _unconstrained_finish_round_parameters(parameters: dict[str, Any]) -> dict[s
 class ToolRegistry:
     def __init__(self) -> None:
         self._tools: dict[str, ToolSpec] = {}
+        self._register_group = ""
+
+    def set_group(self, group: str) -> None:
+        """Tag tools registered until the next set_group('')."""
+        self._register_group = group or ""
 
     def register(self, spec: ToolSpec) -> None:
+        if self._register_group and not spec.group:
+            spec.group = self._register_group
         self._tools[spec.name] = spec
 
     def get(self, name: str) -> ToolSpec | None:
         return self._tools.get(name)
+
+    def specs(self) -> list[ToolSpec]:
+        return [self._tools[name] for name in sorted(self._tools)]
 
     def _shell_dispatch_timeout(self, arguments: dict[str, Any]) -> int:
         try:

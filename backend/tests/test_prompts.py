@@ -18,6 +18,10 @@ INITIAL_DOCS = (
     "recon-map-refresh-retry-loop.md",
     "recon-map-refresh-retry-timeout.md",
     "recon-map-refresh-retry-other.md",
+    "recon-attack-surface.md",
+    "recon-attack-surface-retry-loop.md",
+    "recon-attack-surface-retry-timeout.md",
+    "recon-attack-surface-retry-other.md",
     "recon-old-vuln.md",
     "recon-old-vuln-retry-loop.md",
     "recon-old-vuln-retry-timeout.md",
@@ -55,6 +59,36 @@ def test_all_initial_prompt_docs_exist():
         path = PROMPTS_DIR / "initial" / name
         assert path.is_file(), name
         assert path.read_text(encoding="utf-8").strip()
+
+
+def test_attack_surface_prompt_is_enumeration_only_and_complete():
+    prompt = load_prompt("recon-attack-surface.md")
+    initial = load_prompt("initial/recon-attack-surface.md")
+    for section in (
+        "审计对象与基线",
+        "部署组件清单",
+        "端口与监听器清单",
+        "服务与协议清单",
+        "HTTP/Web 接口目录",
+        "非 HTTP 远程调用清单",
+        "管理面与运行时控制面",
+        "内部通信、回调和集群面",
+        "动态注册与条件入口",
+        "攻击面总表",
+        "待确认项",
+        "后续审计方向建议",
+    ):
+        assert section in prompt
+    assert "配置声明" in prompt
+    assert "代码注册" in prompt
+    assert "启动脚本设置" in prompt
+    assert "运行时确认" in prompt
+    assert "条件未知" in prompt
+    assert "不输出 PoC" in prompt
+    assert "不判断漏洞严重性" in prompt
+    assert "FinishAttackSurface" in prompt
+    assert "FinishAttackSurface" in initial
+    assert "docs/attack-surface.md" in initial
 
 
 def test_render_prompt_substitutes_placeholders():
@@ -572,6 +606,8 @@ def test_worker_prompts_inject_recon_and_round_history():
     initial = load_prompt("initial/worker.md")
     assert "docs/code-map.md" in worker
     assert "docs/auth.md" in worker
+    assert "docs/attack-surface.md" in worker
+    assert "不限制你继续探索" in worker
     assert "最近最多 10 轮挖掘摘要" in worker
     assert "人工挖掘提示" in worker
     assert "不要重新梳理项目结构" in worker
@@ -672,12 +708,17 @@ def test_unconstrained_worker_prompts():
     assert "FinishRound" in initial
     assert "侦察文档" in initial
     assert "docs/code-map.md" in worker
+    assert "docs/attack-surface.md" in worker
+    assert "不限制继续探索" in worker
     assert "外带内网信息" in worker
-    assert "DecompileJava" in worker
-    assert "ListBytecode" in worker
-    assert "不入定权" in worker
-    assert "queued" in worker
-    assert "ListBytecode" in initial
+    assert "DecompileJava" not in worker
+    assert "ListBytecode" not in worker
+    assert "MarkBusinessJar" not in worker
+    assert "javap" in worker
+    assert "CFR" in worker
+    assert "runtime temp" in worker
+    assert "ListBytecode" not in initial
+    assert "MarkBusinessJar" not in initial
     assert "提交前再核前台可达" in worker
     assert "方法无注解" in worker
     assert "docs/auth.md" in worker

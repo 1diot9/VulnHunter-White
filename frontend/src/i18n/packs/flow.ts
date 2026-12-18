@@ -2,7 +2,7 @@ export const flowPack = {
   zh: {
     'flow.phase.recon': '侦察',
     'flow.phase.reconHint':
-      '摸清项目结构与鉴权，补齐源码扩展名、收录历史漏洞，并为文件定权，供后续挖掘使用。',
+      '梳理攻击面，摸清项目结构与鉴权，补齐源码扩展名、收录历史漏洞，并为文件定权，供后续挖掘使用。',
     'flow.phase.codeIntel': '代码库',
     'flow.phase.codeIntelHint':
       '可选。用 CodeGraph 给 src/ 建代码数据库，供 Worker / Reviewer 查调用关系。默认关闭以免占磁盘；开启后与侦察并列，都完成后才挖掘。失败则降级继续用 Read/Grep。',
@@ -21,6 +21,7 @@ export const flowPack = {
     'flow.phase.done': '完成',
     'flow.phase.doneHint': '侦察、挖掘、审核与（若开启）互联网验证 / 攻击链串联均已结束。',
     'flow.branch.map': '梳理模块、HTTP 与非 HTTP 入口和技术栈，并写出登录 / 角色 / 权限文档。',
+    'flow.branch.attackSurface': '枚举资产、端口、服务、协议、接口、管理面与回调，输出攻击面清单。',
     'flow.branch.sourceExt': '把默认未入库的执行面文件（模板、ORM 映射等）补进索引。',
     'flow.branch.oldVulns':
       '先跑 GHSA 与 GitHub Issues 爬虫，由 Agent 按爬虫结果落盘；完成后再用 WebSearch 补漏。',
@@ -52,6 +53,7 @@ export const flowPack = {
     'flow.preview.map': '代码地图/鉴权',
     'flow.preview.mapTitle': '代码地图',
     'flow.preview.mapAuth': '鉴权',
+    'flow.preview.attackSurface': '攻击面梳理',
     'flow.preview.reconLocked': '默认开启',
     'flow.preview.reconOn': '已开 · 点击关闭',
     'flow.preview.reconClick': '点击开启',
@@ -94,17 +96,17 @@ export const flowPack = {
     'flow.preview.unconstHint':
       '侦察完成后启动，与启发式隔离。结束条件由 Reviewer 判定 RCE 效果，不看 vuln_type。',
     'flow.preview.reconBody':
-      '地图与鉴权始终执行。扩展名、历史漏洞、文件定权可关。启发式须开启文件定权，历史漏洞绕过须开启历史漏洞侦察；开启的侦察步骤都完成后挖掘才开始。',
+      '攻击面梳理、地图与鉴权始终执行。扩展名、历史漏洞、文件定权可关。启发式须开启文件定权，历史漏洞绕过须开启历史漏洞侦察；开启的侦察步骤都完成后挖掘才开始。',
     'flow.preview.reconHint':
-      '导入后先跑侦察。地图/鉴权必做；扩展名、历史漏洞、文件定权可在流程图上点开关闭。',
+      '导入后先跑侦察。攻击面梳理、地图/鉴权必做；扩展名、历史漏洞、文件定权可在流程图上点开关闭。',
     'flow.preview.ciOff': '未开',
     'flow.preview.ciOnBody':
-      '与侦察并列。地图 Agent 点名 CodeGraph 与/或 Jar Analyzer 后建图，供 Worker / Reviewer 查关系。失败则降级继续用 Read/Grep。',
+      '与侦察并列。地图 Agent 点名 CodeGraph 后建图，供 Worker / Reviewer 查关系。失败则降级继续用 Read/Grep。',
     'flow.preview.ciOffBody': '未开启。不建代码数据库，挖掘只等侦察完成，Worker / Reviewer 用 Read / Grep。',
-    'flow.preview.ciOnHint': '源码图在 src/.codegraph/；业务 jar 图在 workspace/code_intelligence/jars/。变化只标过期，由用户点重建。',
+    'flow.preview.ciOnHint': '源码图在 src/.codegraph/。变化只标过期，由用户点重建。',
     'flow.preview.ciOffHint': '默认关闭，避免每个项目都建图占磁盘。勾选后与侦察并列，都完成后才开始挖掘。',
     'flow.preview.srcOnly': 'Agent 点名',
-    'flow.preview.srcHint': '地图 Agent 用 MarkCodeIntel 点名 CodeGraph（src/）与/或 Jar Analyzer（业务 jar）；jadx 仍只负责反编译。',
+    'flow.preview.srcHint': '地图 Agent 用 MarkCodeIntel(codegraph=true) 构建源码图；Java 字节码由 Agent 按需用 Shell 运行 javap 与内置 CFR。',
     'flow.preview.reviewManualDocker':
       '优先用你提供的靶场，不可达再回退 Docker。Reviewer 改 PoC 并复现；不要打回 Worker 改 PoC。',
     'flow.preview.reviewManualOnly':
@@ -163,7 +165,7 @@ export const flowPack = {
     'flow.preview.clickTitle': '点击节点开关阶段',
     'flow.preview.clickAria': '可点击的审计流程',
     'flow.preview.clickHint':
-      '挖掘节点实线为开、虚线为关。侦察里蓝色方框是代码地图和鉴权，不能关。琥珀色方框默认关，点一下才开扩展名、历史漏洞、文件定权。',
+      '挖掘节点实线为开、虚线为关。侦察里蓝色方框是攻击面梳理、代码地图和鉴权，不能关。琥珀色方框默认关，点一下才开扩展名、历史漏洞、文件定权。',
     'flow.preview.nodeOff': '未开启。点击此节点开启。',
     'flow.preview.toggleOn': '已开启，点击关闭',
     'flow.preview.toggleOff': '未开启，点击开启',
@@ -178,8 +180,9 @@ export const flowPack = {
     'flow.preview.debt': '分析债务 / Fix',
     'flow.preview.skip': '跳过',
     'flow.preview.footer':
-      '历史漏洞收集完毕后启发式、历史漏洞绕过与无约束扫描可与定权并行；快速扫描等侦察四步完成。开启的挖掘路径并行推进，并与审核并行：一边挖一边审。明显误报本轮丢弃；PoC 与报告包装由 Reviewer 改完确认；仅根因分析错了才打回 Fix 再审。开启的挖掘路径都结束后项目才完成。',
+      '历史漏洞收集完毕后启发式、历史漏洞绕过与无约束扫描可与定权并行；快速扫描等所有已开启的侦察步骤完成。开启的挖掘路径并行推进，并与审核并行：一边挖一边审。明显误报本轮丢弃；PoC 与报告包装由 Reviewer 改完确认；仅根因分析错了才打回 Fix 再审。开启的挖掘路径都结束后项目才完成。',
     'flow.log.reconMap': '侦察/地图',
+    'flow.log.reconAttackSurface': '侦察/攻击面梳理',
     'flow.log.reconExt': '侦察/扩展名',
     'flow.log.reconOld': '侦察/历史漏洞',
     'flow.log.reconOldFill': '侦察/历史漏洞补漏',
@@ -259,6 +262,7 @@ export const flowPack = {
     'flow.reports.dedup': '产出去重',
     'flow.reports.all': '全部',
     'flow.reports.map': '地图/鉴权',
+    'flow.reports.attackSurface': '攻击面梳理',
     'flow.reports.ext': '扩展名',
     'flow.reports.oldVulns': '历史漏洞',
     'flow.reports.mark': '盖章',
@@ -322,7 +326,7 @@ export const flowPack = {
   en: {
     'flow.phase.recon': 'Recon',
     'flow.phase.reconHint':
-      'Map structure and auth, add missing source extensions, collect historical vulns, and weight files for later mining.',
+      'Map the attack surface, structure, and auth, add missing source extensions, collect historical vulns, and weight files for later mining.',
     'flow.phase.codeIntel': 'Code intel',
     'flow.phase.codeIntelHint':
       'Optional. Build a CodeGraph database for src/ so Worker / Reviewer can query calls. Off by default to save disk; when on, it runs beside Recon and mining waits for both. Failures degrade to Read/Grep.',
@@ -342,6 +346,7 @@ export const flowPack = {
     'flow.phase.doneHint':
       'Recon, mining, review, and (if enabled) internet verify / attack chaining have all finished.',
     'flow.branch.map': 'Map modules, HTTP and non-HTTP entry points, and the stack; write login / role / permission docs.',
+    'flow.branch.attackSurface': 'Enumerate assets, ports, services, protocols, interfaces, management surfaces, and callbacks into an attack-surface inventory.',
     'flow.branch.sourceExt': 'Index execution-surface files that are skipped by default (templates, ORM maps, etc.).',
     'flow.branch.oldVulns':
       'Run GHSA and GitHub Issues crawlers first; Agent files results, then WebSearch fills gaps.',
@@ -373,6 +378,7 @@ export const flowPack = {
     'flow.preview.map': 'Code map / auth',
     'flow.preview.mapTitle': 'Code map',
     'flow.preview.mapAuth': 'Auth',
+    'flow.preview.attackSurface': 'Attack Surface',
     'flow.preview.reconLocked': 'Always on',
     'flow.preview.reconOn': 'On · click to turn off',
     'flow.preview.reconClick': 'Click to turn on',
@@ -415,17 +421,17 @@ export const flowPack = {
     'flow.preview.unconstHint':
       'Starts after Recon, isolated from heuristic. End condition is Reviewer RCE-effect, not vuln_type.',
     'flow.preview.reconBody':
-      'Map and auth always run. Extensions, historical vulns, and file weighting can be turned off. Heuristic needs file weighting; bypass needs historical-vuln recon. Mining starts after the enabled recon steps finish.',
+      'Attack surface, map, and auth always run. Extensions, historical vulns, and file weighting can be turned off. Heuristic needs file weighting; bypass needs historical-vuln recon. Mining starts after the enabled recon steps finish.',
     'flow.preview.reconHint':
-      'Recon runs first after import. Map and auth are required; extensions, historical vulns, and file weighting can be toggled on the flow.',
+      'Recon runs first after import. Attack surface and map/auth are required; extensions, historical vulns, and file weighting can be toggled on the flow.',
     'flow.preview.ciOff': 'Off',
     'flow.preview.ciOnBody':
-      'Beside Recon. After the map Agent names CodeGraph and/or Jar Analyzer, builds graphs for Worker / Reviewer. Failures degrade to Read/Grep.',
+      'Beside Recon. After the map Agent names CodeGraph, builds the source graph for Worker / Reviewer. Failures degrade to Read/Grep.',
     'flow.preview.ciOffBody': 'Off. No code database; mining waits only for Recon. Worker / Reviewer use Read / Grep.',
-    'flow.preview.ciOnHint': 'Source graph in src/.codegraph/; business-jar graphs under workspace/code_intelligence/jars/. Changes mark stale; user rebuilds.',
+    'flow.preview.ciOnHint': 'Source graph in src/.codegraph/. Changes mark stale; user rebuilds.',
     'flow.preview.ciOffHint': 'Off by default to avoid a graph per project. When checked, it runs beside Recon; mining waits for both.',
     'flow.preview.srcOnly': 'Agent choice',
-    'flow.preview.srcHint': 'Map Agent uses MarkCodeIntel for CodeGraph (src/) and/or Jar Analyzer (business jars); jadx still only decompiles.',
+    'flow.preview.srcHint': 'Map Agent uses MarkCodeIntel(codegraph=true) for the source graph; Java bytecode is inspected on demand with Shell javap and the bundled CFR.',
     'flow.preview.reviewManualDocker':
       'Prefer your lab; fall back to Docker if unreachable. Reviewer edits PoC to reproduce; do not bounce PoC to Worker.',
     'flow.preview.reviewManualOnly':
@@ -491,7 +497,7 @@ export const flowPack = {
     'flow.preview.clickTitle': 'Click a node to toggle it',
     'flow.preview.clickAria': 'Clickable audit flow',
     'flow.preview.clickHint':
-      'Solid mining nodes are on, dashed ones are off. In Recon the blue box is the code map and auth and stays on. Amber boxes start off; click one to turn on extensions, historical vulns, or file weighting.',
+      'Solid mining nodes are on, dashed ones are off. In Recon the blue boxes are attack surface, code map, and auth and stay on. Amber boxes start off; click one to turn on extensions, historical vulns, or file weighting.',
     'flow.preview.nodeOff': 'Off. Click this node to turn it on.',
     'flow.preview.toggleOn': 'On, click to turn off',
     'flow.preview.toggleOff': 'Off, click to turn on',
@@ -506,8 +512,9 @@ export const flowPack = {
     'flow.preview.debt': 'Analysis debt / Fix',
     'flow.preview.skip': 'Skip',
     'flow.preview.footer':
-      'After historical vulns are collected, heuristic, bypass, and unconstrained can run beside weighting; fast scan waits for the four Recon steps. Enabled mining paths run in parallel with review: mine and review together. Clear false positives are dropped this round; Reviewer owns PoC and report wrapping; only root-cause mistakes bounce to Fix then review again. The project completes when every enabled mining path finishes.',
+      'After historical vulns are collected, heuristic, bypass, and unconstrained can run beside weighting; fast scan waits for all enabled Recon steps. Enabled mining paths run in parallel with review: mine and review together. Clear false positives are dropped this round; Reviewer owns PoC and report wrapping; only root-cause mistakes bounce to Fix then review again. The project completes when every enabled mining path finishes.',
     'flow.log.reconMap': 'Recon / map',
+    'flow.log.reconAttackSurface': 'Recon / attack surface',
     'flow.log.reconExt': 'Recon / extensions',
     'flow.log.reconOld': 'Recon / historical vulns',
     'flow.log.reconOldFill': 'Recon / historical fill-in',
@@ -587,6 +594,7 @@ export const flowPack = {
     'flow.reports.dedup': 'Finding dedup',
     'flow.reports.all': 'All',
     'flow.reports.map': 'Map / auth',
+    'flow.reports.attackSurface': 'Attack Surface',
     'flow.reports.ext': 'Extensions',
     'flow.reports.oldVulns': 'Historical vulns',
     'flow.reports.mark': 'Weighting',

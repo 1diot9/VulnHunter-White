@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from app.models import AttackChain, FileWeight, Project, Vuln
-from app.services.paths import attack_chains_dir, old_vulns_dir
+from app.services.paths import attack_chains_dir, docs_dir, old_vulns_dir, workspace_dir
 from app.services.pipeline import control_phase
 from app.tools import ROLE_ACL, registry
 from app.tools.phase_attack_chain import (
@@ -73,7 +73,15 @@ def _submit_and_confirm(project, *, title="洞 A", file_path="a.java", root_caus
     return vuln_id
 
 
+def _complete_attack_surface(project):
+    docs = docs_dir(project)
+    docs.mkdir(parents=True, exist_ok=True)
+    (docs / "attack-surface.md").write_text("# 攻击面梳理\n", encoding="utf-8")
+    (workspace_dir(project) / "attack-surface.complete").write_text("complete\n", encoding="utf-8")
+
+
 def _make_mining_done(project):
+    _complete_attack_surface(project)
     with _db() as db:
         proj = db.get(Project, project)
         proj.recon_done = True
@@ -433,6 +441,7 @@ def test_skip_when_fewer_than_two_confirmed(tmp_env, project):
 
 
 def _leave_mining_open(project):
+    _complete_attack_surface(project)
     with _db() as db:
         proj = db.get(Project, project)
         proj.recon_done = True

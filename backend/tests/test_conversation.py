@@ -120,6 +120,8 @@ def test_conversation_steer_when_running(tmp_env, project):
 
 def test_normalize_log_phase_aliases():
     assert normalize_log_phase("recon-map") == "recon-map"
+    assert normalize_log_phase("recon-attack-surface") == "recon-attack-surface"
+    assert normalize_log_phase("recon_attack_surface") == "recon-attack-surface"
     assert normalize_log_phase("recon-old-vuln-ghsa") == "recon-old-vuln"
     assert normalize_log_phase("worker") == "mine"
     assert normalize_log_phase("fast-worker") == "fast"
@@ -143,6 +145,27 @@ def test_recon_map_new_delegates_to_rerun(tmp_env, project, monkeypatch):
     monkeypatch.setattr(pipeline, "request_recon_subphase_rerun", fake_rerun)
     pipeline.request_conversation_new(project, "recon-map", "更新入口")
     assert called == ["map"]
+
+
+def test_recon_attack_surface_new_delegates_to_rerun(tmp_env, project, monkeypatch):
+    from app.services.paths import docs_dir, workspace_dir
+    from app.tools.phase_recon import recon_attack_surface_ready
+
+    docs = docs_dir(project)
+    docs.mkdir(parents=True, exist_ok=True)
+    (docs / "attack-surface.md").write_text("# 攻击面梳理\n", encoding="utf-8")
+    (workspace_dir(project) / "attack-surface.complete").write_text("complete\n", encoding="utf-8")
+    assert recon_attack_surface_ready(project)
+
+    called: list[str] = []
+
+    def fake_rerun(pid, sub):  # noqa: ANN001
+        called.append(sub)
+        return {"ok": True, "subphase": sub}
+
+    monkeypatch.setattr(pipeline, "request_recon_subphase_rerun", fake_rerun)
+    pipeline.request_conversation_new(project, "recon-attack-surface", "更新攻击面")
+    assert called == ["attack_surface"]
 
 
 def test_conversation_api_endpoints(tmp_env, project):

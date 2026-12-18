@@ -185,6 +185,19 @@ def test_recon_source_ext_persist_nudge():
     ).persist_nudge_log()
 
 
+def test_recon_attack_surface_persist_nudge():
+    from app.agent.watchdog import RECON_ATTACK_SURFACE_PERSIST_NUDGE
+
+    w = AgentWatchdog(phase="recon-attack-surface", persist_nudge_interval=2)
+    assert w.note_turn(["Glob"]) is None
+    msg = w.note_turn(["Read"])
+    assert msg == RECON_ATTACK_SURFACE_PERSIST_NUDGE.format(n=2)
+    assert "docs/attack-surface.md" in msg
+    assert "FinishAttackSurface" in msg
+    assert w.note_turn(["Write"]) is None
+    assert w.idle_turns == 0
+
+
 def test_worker_finish_nudge_every_50_turns():
     w = AgentWatchdog(phase="worker")
     assert w.worker_finish_interval == WORKER_FINISH_INTERVAL == 50

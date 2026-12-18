@@ -768,6 +768,7 @@ def test_projects_list_skips_bytecode_walk(tmp_env, monkeypatch):
         assert body["items"][0]["name"] == "mapped"
         subs = {s["id"]: s["done"] for s in body["items"][0]["recon_subphases"]}
         assert subs["map"] is True
+        assert subs["attack_surface"] is False
 
 
 def test_projects_list_skips_recon_frontmatter(tmp_env, monkeypatch):
@@ -1392,10 +1393,10 @@ def test_project_file_progress_counts(tmp_env, project):
         assert body["worker_rounds"] == 2
         assert body["weight_exts"] == [{"ext": ".java", "agent_added": False, "files": 4}]
         subs = body["recon_subphases"]
-        assert [s["id"] for s in subs] == ["map", "source_ext", "old_vulns", "mark"]
+        assert [s["id"] for s in subs] == ["map", "attack_surface", "source_ext", "old_vulns", "mark"]
         assert all("label" in s and "done" in s for s in subs)
         subs = body["recon_subphases"]
-        assert [s["id"] for s in subs] == ["map", "source_ext", "old_vulns", "mark"]
+        assert [s["id"] for s in subs] == ["map", "attack_surface", "source_ext", "old_vulns", "mark"]
         assert all("label" in s and "done" in s for s in subs)
 
 
@@ -2425,6 +2426,7 @@ def test_project_phase_reports(tmp_env, project):
     docs = docs_dir(project)
     (docs / "code-map.md").write_text("# 地图\n\n入口在 Main.java。\n", encoding="utf-8")
     (docs / "auth.md").write_text("# 鉴权\n\nJWT 过滤器。\n", encoding="utf-8")
+    (docs / "attack-surface.md").write_text("# 攻击面梳理\n\nAS-1 POST /login\n", encoding="utf-8")
     (docs / "old-vulns" / "index.md").write_text("# 历史漏洞\n\nCVE-1\n", encoding="utf-8")
     rounds = workspace_dir(project) / "rounds"
     rounds.mkdir(parents=True, exist_ok=True)
@@ -2433,6 +2435,7 @@ def test_project_phase_reports(tmp_env, project):
     (summaries / "worker-round-1.md").write_text("压缩：Main.java 已审完。\n", encoding="utf-8")
     (summaries / "fix-1.md").write_text("修复上下文压缩。\n", encoding="utf-8")
     (summaries / "recon-mark-rescue-1.md").write_text("盖章超时抢救。\n", encoding="utf-8")
+    (summaries / "recon-attack-surface-rescue-1.md").write_text("攻击面梳理抢救。\n", encoding="utf-8")
     (summaries / "reviewer-rescue-1.md").write_text("审核抢救摘要。\n", encoding="utf-8")
     (summaries / "ignored.txt").write_text("nope", encoding="utf-8")
 
@@ -2440,13 +2443,15 @@ def test_project_phase_reports(tmp_env, project):
         missing = client.get("/api/projects/99999/reports")
         assert missing.status_code == 404
         body = client.get(f"/api/projects/{project}/reports").json()
-        assert body["count"] == 6
+        assert body["count"] == 8
         by_phase = {g["phase"]: g for g in body["phases"]}
-        assert by_phase["recon"]["count"] == 4
+        assert by_phase["recon"]["count"] == 6
         assert by_phase["worker"]["count"] == 1
         assert by_phase["reviewer"]["count"] == 1
         ids = {item["id"] for g in body["phases"] for item in g["reports"]}
         assert "workspace/rounds/round-1.md" in ids
+        assert "docs/attack-surface.md" in ids
+        assert "docs/summaries/recon-attack-surface-rescue-1.md" in ids
         assert "docs/summaries/worker-round-1.md" not in ids
         assert "docs/summaries/fix-1.md" not in ids
         assert "docs/summaries/recon-mark-rescue-1.md" in ids
@@ -2454,9 +2459,30 @@ def test_project_phase_reports(tmp_env, project):
         assert round_item["kind"] == "round"
         assert round_item["title"] == "单轮挖掘方向"
         assert round_item["round"] == 1
-        mark = next(i for i in by_phase["recon"]["reports"] if i["kind"] == "rescue")
-        assert mark["subphase"] == "mark"
+        mark = next(i for i in by_phase["recon"]["reports"] if i["kind"] == "rescue" and i["subphase"] == "mark")
         assert mark["kind_label"] == "抢救"
+        attack = next(i for i in by_phase["recon"]["reports"] if i["id"] == "docs/attack-surface.md")
+        assert attack["subphase"] == "attack_surface"
+        assert attack["subphase_label"] == "攻击面梳理"
+        attack_rescue = next(
+            i for i in by_phase["recon"]["reports"]
+            if i["id"] == "docs/summaries/recon-attack-surface-rescue-1.md"
+        )
+        assert attack_rescue["subphase"] == "attack_surface"
+
+        filtered = client.get(
+            f"/api/projects/{project}/reports",
+            params={"phase": "recon", "subphase": "attack_surface"},
+        ).json()
+        assert filtered["selected_count"] == 2
+        assert all(item["subphase"] == "attack_surface" for item in filtered["phases"][0]["reports"])
+
+        attack_detail = client.get(
+            f"/api/projects/{project}/reports/file",
+            params={"path": "docs/attack-surface.md"},
+        )
+        assert attack_detail.status_code == 200
+        assert "AS-1 POST /login" in attack_detail.json()["content"]
 
         detail = client.get(
             f"/api/projects/{project}/reports/file",
@@ -2502,9 +2528,10 @@ def test_project_phase_reports_are_paged(tmp_env, project):
             params={"phase": "worker", "subphase": "mine"},
         ).json()
         worker = next(p for p in body["phases"] if p["phase"] == "worker")
-        assert body["count"] == 13
+        assert body["count"] == 14
         assert body["selected_count"] == 13
-        assert worker["count"] == 13
+        assert worker["count"] == 14
+        assert worker["subphase_counts"] == {"mine": 13, "fast": 1}
         assert [item["round"] for item in worker["reports"]] == list(range(13, 3, -1))
         assert all(not p["reports"] for p in body["phases"] if p["phase"] != "worker")
 
@@ -2514,6 +2541,7 @@ def test_project_phase_reports_are_paged(tmp_env, project):
         ).json()
         older_worker = next(p for p in older["phases"] if p["phase"] == "worker")
         assert older["selected_count"] == 13
+        assert older_worker["subphase_counts"] == worker["subphase_counts"]
         assert [item["round"] for item in older_worker["reports"]] == [3, 2, 1]
 
         bad = client.get(f"/api/projects/{project}/reports", params={"phase": "unknown"})

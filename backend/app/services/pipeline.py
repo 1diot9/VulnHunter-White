@@ -133,6 +133,7 @@ from ..services.vuln_followup import archive_reviewer_checkpoint, latest_reviewe
 from ..tools import register_all_tools
 from ..tools.phase_recon import (
     apply_recon_done,
+    begin_attack_surface_refresh,
     begin_map_refresh,
     clear_map_refresh,
     clear_old_vuln_completion,
@@ -140,6 +141,7 @@ from ..tools.phase_recon import (
     has_unmarked_files,
     pick_unmarked_batch,
     skip_non_source_weight_rows,
+    recon_attack_surface_ready,
     recon_gates_met,
     recon_gates_status,
     recon_map_ready,
@@ -200,7 +202,14 @@ REVIEWER_POOL = 1
 
 CONTROL_PHASES = ("recon", "code_intel", "worker", "reviewer", "verifier", "attack_chain", "vuln_dedup")
 CONTROL_DB_PHASES: dict[str, tuple[str, ...]] = {
-    "recon": ("recon", "recon-source-ext", "recon-old-vuln", "recon-old-vuln-ghsa", "recon-mark"),
+    "recon": (
+        "recon",
+        "recon-attack-surface",
+        "recon-source-ext",
+        "recon-old-vuln",
+        "recon-old-vuln-ghsa",
+        "recon-mark",
+    ),
     "code_intel": ("code_intel",),
     "worker": ("worker", "fix", "fast-worker", "sink-triage", "bypass-worker", "unconstrained-worker"),
     "reviewer": ("reviewer", "reviewer-lab"),
@@ -217,8 +226,8 @@ CONTROL_LABELS = {
     "attack_chain": "攻击链",
     "vuln_dedup": "产出去重",
 }
-RECON_RERUN_SUBPHASES = ("map", "old_vulns")
-RECON_RERUN_LABELS = {"map": "地图/鉴权", "old_vulns": "历史漏洞"}
+RECON_RERUN_SUBPHASES = ("map", "attack_surface", "old_vulns")
+RECON_RERUN_LABELS = {"map": "地图/鉴权", "attack_surface": "攻击面梳理", "old_vulns": "历史漏洞"}
 WORKER_PROGRESS_RESET_STATUSES = ("paused", "completed", "cancelled", "error")
 
 
@@ -281,6 +290,8 @@ def control_phase(phase: str) -> str:
         "recon-old-vuln-ghsa",
         "recon_old_vuln_ghsa",
         "recon-map",
+        "recon-attack-surface",
+        "recon_attack_surface",
         "recon-source-ext",
         "recon_source_ext",
     ):
@@ -1062,14 +1073,16 @@ def _enabled_control_phases(project_id: int) -> tuple[str, ...]:
 
 
 def request_recon_subphase_rerun(project_id: int, subphase: str) -> dict[str, Any]:
-    """Re-run recon map/auth or old-vulns while keeping existing docs for update."""
+    """Re-run recon map/auth, attack surface, or old-vulns while keeping existing docs for update."""
     key = (subphase or "").strip().replace("-", "_")
     if key in ("map", "recon_map", "reconmap"):
         sub = "map"
+    elif key in ("attack_surface", "attack", "recon_attack_surface", "reconattacksurface"):
+        sub = "attack_surface"
     elif key in ("old_vulns", "old_vuln", "recon_old_vuln", "recon_old_vulns"):
         sub = "old_vulns"
     else:
-        raise ValueError("仅支持重跑 map（地图/鉴权）或 old_vulns（历史漏洞）")
+        raise ValueError("仅支持重跑 map（地图/鉴权）、attack_surface（攻击面梳理）或 old_vulns（历史漏洞）")
 
     with SessionLocal() as db:
         proj = db.get(Project, project_id)
@@ -1085,6 +1098,10 @@ def request_recon_subphase_rerun(project_id: int, subphase: str) -> dict[str, An
         if not recon_map_ready(project_id):
             raise ValueError("地图/鉴权尚未完成，完成后才能重跑更新")
         db_phases = ("recon",)
+    elif sub == "attack_surface":
+        if not recon_attack_surface_ready(project_id):
+            raise ValueError("攻击面梳理尚未完成，完成后才能重跑更新")
+        db_phases = ("recon-attack-surface",)
     else:
         if not recon_old_vulns_ready(project_id):
             raise ValueError("历史漏洞尚未完成，完成后才能重跑更新")
@@ -1096,6 +1113,8 @@ def request_recon_subphase_rerun(project_id: int, subphase: str) -> dict[str, An
         if t is not None and t.is_alive():
             raise ValueError("已有侦察子阶段正在重跑")
 
+    if sub == "attack_surface":
+        begin_attack_surface_refresh(project_id)
     _abandon_db_phase_runs(project_id, db_phases, reason=f"用户重跑{label}")
     _bump_phase_generation(project_id, "recon")
     _force_new_run.discard((project_id, "recon"))
@@ -1123,6 +1142,7 @@ def request_recon_subphase_rerun(project_id: int, subphase: str) -> dict[str, An
         with SessionLocal() as db:
             proj = db.get(Project, project_id)
             if proj and proj.status == "paused":
+                _invalidate_legacy_attack_surface(proj)
                 proj.status = "recon" if not proj.recon_done else "auditing"
                 proj.error = None
                 db.commit()
@@ -1194,10 +1214,16 @@ def request_lab_setup_retry(project_id: int, user_message: str = "") -> dict[str
 def _run_recon_subphase_rerun(project_id: int, subphase: str, restore_pause: bool) -> None:
     cancel = _cancel_event(project_id)
     label = RECON_RERUN_LABELS.get(subphase, subphase)
-    log_phase = "recon" if subphase == "map" else "recon-old-vuln"
+    log_phase = {
+        "map": "recon",
+        "attack_surface": "recon-attack-surface",
+        "old_vulns": "recon-old-vuln",
+    }.get(subphase, "recon-old-vuln")
     try:
         if subphase == "map":
             ok = _run_recon_map_refresh(project_id, cancel)
+        elif subphase == "attack_surface":
+            ok = _run_recon_attack_surface(project_id, cancel)
         else:
             ok = _run_recon_old_vulns(project_id, cancel)
         if not ok and not cancel.is_set():
@@ -1334,12 +1360,20 @@ def _start_log_session(
     return nxt
 
 
+def _invalidate_legacy_attack_surface(proj: Project) -> None:
+    """Reopen old projects on explicit resume when the mandatory document is missing."""
+    if proj and proj.recon_done and not recon_attack_surface_ready(proj.id):
+        proj.recon_done = False
+        proj.phase = "recon"
+
+
 def _set_project_running(project_id: int) -> None:
     from ..code_intelligence.service import code_intel_ready_for_mining
 
     with SessionLocal() as db:
         proj = db.get(Project, project_id)
         if proj and proj.status not in ("cancelled", "error"):
+            _invalidate_legacy_attack_surface(proj)
             recon_done = bool(proj.recon_done)
             ci_ready = code_intel_ready_for_mining(proj)
             if recon_done and ci_ready:
@@ -2311,7 +2345,14 @@ _REPORT_FORMAT_PHASES = frozenset(
 )
 _WORKER_HINT_PHASES = frozenset({"worker", "fast-worker", "bypass-worker", "unconstrained-worker"})
 _RECON_HINT_PHASES = frozenset(
-    {"recon", "recon-source-ext", "recon-old-vuln", "recon-old-vuln-ghsa", "recon-mark"}
+    {
+        "recon",
+        "recon-attack-surface",
+        "recon-source-ext",
+        "recon-old-vuln",
+        "recon-old-vuln-ghsa",
+        "recon-mark",
+    }
 )
 _LAB_HINT_PHASES = frozenset({"reviewer-lab"})
 
@@ -2628,6 +2669,10 @@ def request_conversation_new(project_id: int, log_phase: str, message: str = "")
         if not recon_map_ready(project_id):
             raise ValueError("地图/鉴权尚未完成，完成后才能新开更新")
         return request_recon_subphase_rerun(project_id, "map")
+    if lp == "recon-attack-surface":
+        if not recon_attack_surface_ready(project_id):
+            raise ValueError("攻击面梳理尚未完成，完成后才能新开更新")
+        return request_recon_subphase_rerun(project_id, "attack_surface")
     if lp == "recon-old-vuln":
         if not recon_old_vulns_ready(project_id):
             raise ValueError("历史漏洞尚未完成，完成后才能新开更新")
@@ -4462,49 +4507,16 @@ def _orchestrate(project_id: int) -> None:
         live_log.system(project_id, "调度器退出")
 
 
-def _wait_business_jar_ingest_gate(project_id: int, cancel: threading.Event) -> bool:
-    """Nudge the decompile sidecar; marking proceeds on already-indexed files."""
-    from .decompile_java import (
-        business_jar_decompile_pending,
-        business_jar_map_ready,
-        load_business_jar_state,
-        schedule_decompile_resume,
-        schedule_jar_ingest,
-    )
-
-    if cancel.is_set():
-        return False
-    if not business_jar_map_ready(project_id):
-        return True
-    state = load_business_jar_state(project_id)
-    paths = list(state.get("paths") or [])
-    if not paths:
-        return True
-    schedule_decompile_resume(project_id)
-    schedule_jar_ingest(project_id)
-    pending = business_jar_decompile_pending(project_id)
-    leftover = max(0, len(paths) - len(load_business_jar_state(project_id).get("ingested") or []))
-    if leftover or pending:
-        extra = f"，其余 {leftover} 个仍待入库，盖章先处理已有文件" if leftover else "，盖章先处理已有文件"
-        live_log.system(
-            project_id,
-            f"已点名 {len(paths)} 个业务 jar，入库由反编译服务异步完成{extra}",
-            phase="recon-mark",
-            role="recon_mark",
-        )
-    return True
-
-
 def _run_recon(project_id: int) -> None:
-    """Run recon sub-phases strictly in series: map/auth → source-ext → old vulns → mark.
+    """Run recon sub-phases strictly in series: map/auth → attack surface → source-ext → old vulns → mark.
 
-    扩展名、历史漏洞、文件定权可按项目关闭；关闭的阶段不跑、也不挡 recon_done。
+    攻击面梳理始终启用；扩展名、历史漏洞、文件定权可按项目关闭，关闭的阶段不跑、也不挡 recon_done。
     """
     cancel = _cancel_event(project_id)
     flags = recon_option_flags(project_id)
     try:
         # Step 1: Code-based pre-filtering with broader extension coverage
-        if flags["source_ext"]:
+        if flags["source_ext"] and not recon_source_ext_ready(project_id):
             prefilt = prefilter_extensions(project_id)
             active_exts = prefilt.get("active_exts", [])
             noisy_exts = prefilt.get("noisy_exts", [])
@@ -4547,6 +4559,12 @@ def _run_recon(project_id: int) -> None:
         if recon_map_ready(project_id):
             _finish_resumable_phase(project_id, "recon")
         elif not _run_recon_map(project_id, cancel):
+            return
+        if cancel.is_set():
+            return
+        if recon_attack_surface_ready(project_id):
+            _finish_resumable_phase(project_id, "recon-attack-surface")
+        elif not _run_recon_attack_surface(project_id, cancel):
             return
         if cancel.is_set():
             return
@@ -4611,10 +4629,29 @@ def _run_recon_map(project_id: int, cancel: threading.Event) -> bool:
         retry_loop_doc="recon-retry-loop.md",
         retry_timeout_doc="recon-retry-timeout.md",
         retry_other_doc="recon-retry-other.md",
-        done_log="代码地图与鉴权文档已就绪，进入扩展名检查",
+        done_log="代码地图与鉴权文档已就绪，进入攻击面梳理",
         fail_error="recon 地图/鉴权会话未在重试上限内完成",
         fail_status="Recon 地图/鉴权未完成，将自动再拉起",
         fail_log="Recon 地图/鉴权会话重试用尽，等待调度器再拉起",
+    )
+
+
+def _run_recon_attack_surface(project_id: int, cancel: threading.Event) -> bool:
+    return _run_recon_gated_session(
+        project_id,
+        cancel,
+        phase="recon-attack-surface",
+        role="recon_attack_surface",
+        prompt_name="recon-attack-surface.md",
+        ready=lambda: recon_attack_surface_ready(project_id),
+        initial_doc="recon-attack-surface.md",
+        retry_loop_doc="recon-attack-surface-retry-loop.md",
+        retry_timeout_doc="recon-attack-surface-retry-timeout.md",
+        retry_other_doc="recon-attack-surface-retry-other.md",
+        done_log="攻击面梳理文档已完成",
+        fail_error="recon 攻击面梳理会话未在重试上限内完成",
+        fail_status="Recon 攻击面梳理未完成，将自动再拉起",
+        fail_log="Recon 攻击面梳理会话重试用尽，等待调度器再拉起",
     )
 
 
@@ -4790,6 +4827,8 @@ def _run_recon_gated_session(
                 extra = extra_label or {
                     "recon-old-vuln": "历史漏洞/爬虫落盘",
                     "recon_old_vuln": "历史漏洞/爬虫落盘",
+                    "recon-attack-surface": "攻击面梳理",
+                    "recon_attack_surface": "攻击面梳理",
                     "recon-old-vuln-ghsa": "历史漏洞/搜索补漏",
                     "recon_old_vuln_ghsa": "历史漏洞/搜索补漏",
                     "recon-source-ext": "扩展名",

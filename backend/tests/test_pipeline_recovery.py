@@ -45,6 +45,25 @@ def _mark_all_weighted(project: int) -> None:
     docs = docs_dir(project)
     (docs / "code-map.md").write_text("# map\n", encoding="utf-8")
     (docs / "auth.md").write_text("# auth\n", encoding="utf-8")
+    headings = (
+        "审计对象与基线",
+        "部署组件清单",
+        "端口与监听器清单",
+        "服务与协议清单",
+        "HTTP/Web 接口目录",
+        "非 HTTP 远程调用清单",
+        "管理面与运行时控制面",
+        "内部通信、回调和集群面",
+        "动态注册与条件入口",
+        "攻击面总表",
+        "待确认项",
+        "后续审计方向建议",
+    )
+    (docs / "attack-surface.md").write_text(
+        "# 攻击面梳理\n\n" + "\n\n".join(f"## {heading}\n" for heading in headings),
+        encoding="utf-8",
+    )
+    (workspace_dir(project) / "attack-surface.complete").write_text("complete\n", encoding="utf-8")
     old = old_vulns_dir(project)
     old.mkdir(parents=True, exist_ok=True)
     (old / "index.md").write_text(
@@ -552,6 +571,10 @@ def _write_recon_docs(project: int) -> None:
     docs = docs_dir(project)
     (docs / "code-map.md").write_text("# 地图\n入口在 Main.java。\n", encoding="utf-8")
     (docs / "auth.md").write_text("# 鉴权\nJWT 过滤器。\n", encoding="utf-8")
+    (docs / "attack-surface.md").write_text(
+        "# 攻击面梳理\n\n## 攻击面总表\n\n| 攻击面 ID | 类别 | 入口 |\n|---|---|---|\n| AS-1 | 对外 Web 服务 | POST /login |\n",
+        encoding="utf-8",
+    )
 
 
 def _write_security_policy(project: int, text: str = "# Security\n不接收 CSRF。\n") -> None:
@@ -657,7 +680,9 @@ def test_worker_prior_block_injects_recon_and_recent_rounds(tmp_env, project):
     assert "入口在 Main.java" in block
     assert "docs/auth.md" in block
     assert "JWT 过滤器" in block
-    assert "禁止再梳理项目结构" in block
+    assert "docs/attack-surface.md" in block
+    assert "POST /login" in block
+    assert "不限制你继续探索" in block
     assert "不要重复已尝试路径" in block
     assert "### 第 3 轮 ·" in block
     assert "### 第 12 轮 ·" in block
@@ -815,7 +840,13 @@ def test_prompt_with_summary_injects_recon_hint(tmp_env, project):
     assert "重点画 SSO 与后台路由" in recon
     assert recon.index("侦察正文") < recon.index("项目 Recon 提示")
 
-    for phase in ("recon-source-ext", "recon-old-vuln", "recon-old-vuln-ghsa", "recon-mark"):
+    for phase in (
+        "recon-attack-surface",
+        "recon-source-ext",
+        "recon-old-vuln",
+        "recon-old-vuln-ghsa",
+        "recon-mark",
+    ):
         text = pipeline._prompt_with_summary(phase, project, f"{phase} 正文")
         assert "重点画 SSO 与后台路由" in text
 
@@ -869,9 +900,13 @@ def test_run_recon_subphases_are_serial(tmp_env, project, monkeypatch):
     order: list[str] = []
     monkeypatch.setattr(pipeline, "_maybe_mark_recon_done", lambda pid: False)
     monkeypatch.setattr(pipeline, "recon_map_ready", lambda pid: False)
+    monkeypatch.setattr(pipeline, "recon_attack_surface_ready", lambda pid: False)
     monkeypatch.setattr(pipeline, "recon_source_ext_ready", lambda pid: False)
     monkeypatch.setattr(pipeline, "recon_old_vulns_ready", lambda pid: False)
     monkeypatch.setattr(pipeline, "_run_recon_map", lambda pid, cancel: order.append("map") or True)
+    monkeypatch.setattr(
+        pipeline, "_run_recon_attack_surface", lambda pid, cancel: order.append("attack") or True
+    )
     monkeypatch.setattr(
         pipeline, "_run_recon_source_ext", lambda pid, cancel: order.append("ext") or True
     )
@@ -896,7 +931,11 @@ def test_run_recon_skips_disabled_subphases(tmp_env, project, monkeypatch):
     order: list[str] = []
     monkeypatch.setattr(pipeline, "_maybe_mark_recon_done", lambda pid: False)
     monkeypatch.setattr(pipeline, "recon_map_ready", lambda pid: False)
+    monkeypatch.setattr(pipeline, "recon_attack_surface_ready", lambda pid: False)
     monkeypatch.setattr(pipeline, "_run_recon_map", lambda pid, cancel: order.append("map") or True)
+    monkeypatch.setattr(
+        pipeline, "_run_recon_attack_surface", lambda pid, cancel: order.append("attack") or True
+    )
     monkeypatch.setattr(
         pipeline, "_run_recon_source_ext", lambda pid, cancel: order.append("ext") or True
     )
@@ -924,14 +963,47 @@ def test_run_recon_does_not_skip_ahead_when_map_fails(tmp_env, project, monkeypa
     assert order == ["map"]
 
 
+def test_explicit_resume_reopens_legacy_project_for_attack_surface(tmp_env, project):
+    from app.models import Project, SessionLocal
+
+    with SessionLocal() as db:
+        proj = db.get(Project, project)
+        assert proj is not None
+        proj.recon_done = True
+        proj.status = "paused"
+        proj.phase = "worker"
+        db.commit()
+
+    pipeline._set_project_running(project)
+    with SessionLocal() as db:
+        proj = db.get(Project, project)
+        assert proj.recon_done is False
+        assert proj.status == "recon"
+        assert proj.phase == "recon"
+
+    _mark_all_weighted(project)
+    with SessionLocal() as db:
+        proj = db.get(Project, project)
+        proj.recon_done = True
+        db.commit()
+    pipeline._set_project_running(project)
+    with SessionLocal() as db:
+        proj = db.get(Project, project)
+        assert proj.recon_done is True
+        assert proj.status == "auditing"
+        assert proj.phase == "worker"
+
+
 def test_recon_control_includes_old_vuln_phase():
     assert pipeline.CONTROL_DB_PHASES["recon"] == (
         "recon",
+        "recon-attack-surface",
         "recon-source-ext",
         "recon-old-vuln",
         "recon-old-vuln-ghsa",
         "recon-mark",
     )
+    assert pipeline.control_phase("recon-attack-surface") == "recon"
     assert pipeline.control_phase("recon-old-vuln") == "recon"
     assert pipeline.control_phase("recon-old-vuln-ghsa") == "recon"
     assert pipeline.control_phase("recon-source-ext") == "recon"

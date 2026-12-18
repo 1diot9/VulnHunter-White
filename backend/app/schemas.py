@@ -949,6 +949,7 @@ class PhaseReportGroup(BaseModel):
     phase: str
     label: str
     count: int = 0
+    subphase_counts: dict[str, int] = Field(default_factory=dict)
     reports: list[PhaseReportItem] = Field(default_factory=list)
 
 

@@ -8,9 +8,10 @@ from app.agent.checkpoint import LoopCheckpoint, load_checkpoint, save_checkpoin
 from app.services import pipeline
 from app.services.ingest import build_file_index
 from app.services.live_log import event_matches_phase
-from app.services.paths import docs_dir, old_vulns_dir
+from app.services.paths import docs_dir, old_vulns_dir, workspace_dir
 from app.tools.phase_recon import (
     clear_old_vuln_completion,
+    recon_attack_surface_ready,
     recon_map_ready,
     recon_old_vulns_ready,
 )
@@ -275,6 +276,34 @@ def test_recon_map_rerun_keeps_docs_and_starts_refresh(tmp_env, project, monkeyp
     assert (docs / "auth.md").is_file()
 
 
+def test_recon_attack_surface_rerun_keeps_doc_and_requires_finish(tmp_env, project, monkeypatch):
+    docs = docs_dir(project)
+    docs.mkdir(parents=True, exist_ok=True)
+    (docs / "attack-surface.md").write_text("# 攻击面梳理\n旧内容\n", encoding="utf-8")
+    marker = workspace_dir(project) / "attack-surface.complete"
+    marker.write_text("complete\n", encoding="utf-8")
+    assert recon_attack_surface_ready(project)
+
+    started: list[str] = []
+
+    def fake_attack(pid, cancel):
+        started.append("attack")
+        assert not recon_attack_surface_ready(pid)
+        assert (docs / "attack-surface.md").read_text(encoding="utf-8").startswith("# 攻击面梳理")
+        return True
+
+    monkeypatch.setattr(pipeline, "_run_recon_attack_surface", fake_attack)
+    out = pipeline.request_recon_subphase_rerun(project, "attack_surface")
+    assert out["ok"] is True
+    assert out["subphase"] == "attack_surface"
+    t = pipeline._recon_rerun_threads.get(project)
+    assert t is not None
+    t.join(timeout=5)
+    assert started == ["attack"]
+    assert (docs / "attack-surface.md").is_file()
+    assert not marker.exists()
+
+
 def test_recon_old_vulns_rerun_clears_complete_keeps_files(tmp_env, project, monkeypatch):
     from app.tools.phase_recon import mark_old_vuln_search_complete
 
@@ -310,6 +339,8 @@ def test_recon_old_vulns_rerun_clears_complete_keeps_files(tmp_env, project, mon
 def test_recon_subphase_rerun_requires_ready(tmp_env, project):
     with pytest.raises(ValueError, match="地图/鉴权尚未完成"):
         pipeline.request_recon_subphase_rerun(project, "map")
+    with pytest.raises(ValueError, match="攻击面梳理尚未完成"):
+        pipeline.request_recon_subphase_rerun(project, "attack_surface")
     with pytest.raises(ValueError, match="历史漏洞尚未完成"):
         pipeline.request_recon_subphase_rerun(project, "old_vulns")
 

@@ -80,6 +80,7 @@ const REVIEWER_LOG_TABS = [
 ] as const
 const RECON_LOG_TABS = [
   ['recon-map', 'detail.sub.map', 'map'],
+  ['recon-attack-surface', 'detail.sub.attackSurface', 'attack_surface'],
   ['recon-source-ext', 'detail.sub.ext', 'source_ext'],
   ['recon-old-vuln', 'detail.sub.oldVuln', 'old_vulns'],
   ['recon-mark', 'detail.sub.mark', 'mark'],
@@ -110,7 +111,7 @@ function logNavigation(project: Project, t: (key: string) => string) {
     if (id === 'recon') {
       children = RECON_LOG_TABS.flatMap(([key, label, subId]) => {
         const record = project.recon_subphases?.find((sub) => sub.id === subId)
-        if (project.recon_subphases && !record) return []
+        if (subId !== 'attack_surface' && project.recon_subphases && !record) return []
         return [{ id: key, label: t(label), done: Boolean(record?.done) }]
       })
     } else if (id === 'worker') {
@@ -139,6 +140,8 @@ function controlPhaseOf(logPhase: string): 'recon' | 'code-intel' | 'worker' | '
   if (
     logPhase === 'recon' ||
     logPhase === 'recon-map' ||
+    logPhase === 'recon-attack-surface' ||
+    logPhase === 'recon_attack_surface' ||
     logPhase === 'recon-source-ext' ||
     logPhase === 'recon_source_ext' ||
     logPhase === 'recon-old-vuln' ||

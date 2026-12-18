@@ -121,6 +121,54 @@ def recon_source_ext_ready(project_id: int) -> bool:
     return _truthy_meta(meta.get("complete"))
 
 
+_ATTACK_SURFACE_SECTIONS = (
+    "审计对象与基线",
+    "部署组件清单",
+    "端口与监听器清单",
+    "服务与协议清单",
+    "HTTP/Web 接口目录",
+    "非 HTTP 远程调用清单",
+    "管理面与运行时控制面",
+    "内部通信、回调和集群面",
+    "动态注册与条件入口",
+    "攻击面总表",
+    "待确认项",
+    "后续审计方向建议",
+)
+
+
+def _attack_surface_path(project_id: int) -> Path:
+    return docs_dir(project_id) / "attack-surface.md"
+
+
+def _attack_surface_marker_path(project_id: int) -> Path:
+    return workspace_dir(project_id) / "attack-surface.complete"
+
+
+def recon_attack_surface_ready(project_id: int) -> bool:
+    """True only after FinishAttackSurface validates and marks the document complete."""
+    return _doc_nonempty(_attack_surface_path(project_id)) and _doc_nonempty(
+        _attack_surface_marker_path(project_id)
+    )
+
+
+def begin_attack_surface_refresh(project_id: int) -> None:
+    """Keep the existing document but require a fresh FinishAttackSurface call."""
+    _attack_surface_marker_path(project_id).unlink(missing_ok=True)
+
+
+def _missing_attack_surface_sections(text: str) -> list[str]:
+    headings: list[str] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line.startswith("#"):
+            continue
+        heading = line.lstrip("#").strip()
+        heading = re.sub(r"^\d+\s*[.、)．]\s*", "", heading)
+        headings.append(heading)
+    return [section for section in _ATTACK_SURFACE_SECTIONS if not any(section in h for h in headings)]
+
+
 def recon_option_flags(project_id: int | None = None, proj: Any | None = None) -> dict[str, bool]:
     """Enabled recon sub-phases. Missing project keeps the historical all-on default."""
     if proj is None and project_id is not None:
@@ -147,6 +195,7 @@ def _recon_subphase_rows(
 ) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = [
         {"id": "map", "label": "代码地图/鉴权", "done": map_done, "enabled": True},
+        {"id": "attack_surface", "label": "攻击面梳理", "done": attack_done, "enabled": True},
     ]
     if ext_on:
         rows.append({"id": "source_ext", "label": "扩展名", "done": ext_done, "enabled": True})
@@ -178,13 +227,15 @@ def recon_gates_status(project_id: int, flags: dict[str, bool] | None = None) ->
     mark_on = bool(opts.get("mark", True))
     map_docs_ok = not map_missing
     map_done = recon_map_ready(project_id)
+    attack_done = recon_attack_surface_ready(project_id)
+    attack_missing = [] if attack_done else ["attack-surface.md"]
     old_index = _old_vuln_index_path(project_id)
     old_index_ready = _doc_nonempty(old_index)
     old_done = (not old_on) or recon_old_vulns_ready(project_id)
     old_missing = [] if (not old_on or old_index_ready) else ["old-vulns/index.md"]
     ext_done = (not ext_on) or recon_source_ext_ready(project_id)
     ext_missing = [] if (not ext_on or _doc_nonempty(_source_exts_path(project_id))) else ["source-exts.md"]
-    missing = map_missing + ext_missing + old_missing
+    missing = map_missing + attack_missing + ext_missing + old_missing
     with SessionLocal() as db:
         unmarked = (
             db.query(FileWeight)
@@ -224,9 +275,13 @@ def recon_gates_status(project_id: int, flags: dict[str, bool] | None = None) ->
             ci_on = is_code_intel_enabled(_p)
         if ci_on and not code_intel_choice_ready(project_id):
             errors.append(
-                "已开启代码库但尚未点名后端；请 MarkCodeIntel(codegraph=... , jar_analyzer=...) "
-                "至少选一个（有源码选 codegraph，有业务 jar 可选 jar_analyzer，或两者）"
+                "已开启代码库但尚未点名后端；请 MarkCodeIntel(codegraph=true)"
             )
+    if not attack_done:
+        errors.append(
+            "攻击面梳理尚未完成；请写 docs/attack-surface.md，包含全部 12 节并交叉核对后"
+            "调用 FinishAttackSurface"
+        )
     if ext_on and ext_missing:
         errors.append("尚未检查额外源码扩展名；请用 AddSourceExt 追加模板/映射，或 AddSourceExt(none=true)")
     elif ext_on and not ext_done:
@@ -292,6 +347,8 @@ def align_recon_done(project: Project, *, flags: dict[str, bool] | None = None) 
 def recon_docs_ready(project_id: int) -> bool:
     if not recon_map_ready(project_id):
         return False
+    if not recon_attack_surface_ready(project_id):
+        return False
     if recon_option_flags(project_id)["old_vulns"] and not recon_old_vulns_ready(project_id):
         return False
     return True
@@ -303,6 +360,7 @@ def recon_subphases(project_id: int, unmarked: int | None = None) -> list[dict[s
         return list(recon_gates_status(project_id, flags=flags).get("subphases") or [])
     return _recon_subphase_rows(
         map_done=recon_map_ready(project_id, scan=False),
+        attack_done=recon_attack_surface_ready(project_id),
         ext_done=recon_source_ext_ready(project_id) if flags["source_ext"] else True,
         old_done=recon_old_vulns_ready(project_id) if flags["old_vulns"] else True,
         mark_done=(unmarked == 0) if flags["mark"] else True,
@@ -322,15 +380,10 @@ def recon_subphases_for_list(
 ) -> list[dict[str, Any]]:
     """List-card gates: nonempty docs only — no frontmatter parse, no src walk."""
     docs = docs_dir(project_id)
-    from ..services.decompile_java import business_jar_map_ready
-
-    map_done = (
-        _doc_nonempty(docs / "code-map.md")
-        and _doc_nonempty(docs / "auth.md")
-        and business_jar_map_ready(project_id, scan=False)
-    )
+    map_done = _doc_nonempty(docs / "code-map.md") and _doc_nonempty(docs / "auth.md")
     return _recon_subphase_rows(
         map_done=map_done,
+        attack_done=recon_attack_surface_ready(project_id),
         ext_done=_doc_nonempty(_source_exts_path(project_id)) if source_ext else True,
         old_done=_doc_nonempty(_old_vuln_index_path(project_id)) if old_vulns else True,
         mark_done=(unmarked == 0) if mark else True,
@@ -1136,6 +1189,28 @@ def _write_old_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _finish_attack_surface(ctx, args: dict[str, Any]) -> dict[str, Any]:
+    path = _attack_surface_path(ctx.project_id)
+    if not _doc_nonempty(path):
+        return {"ok": False, "error": "请先写入 docs/attack-surface.md，再调用 FinishAttackSurface"}
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    missing = _missing_attack_surface_sections(text)
+    if missing:
+        return {
+            "ok": False,
+            "error": "攻击面文档缺少以下章节，请补齐后重试：" + "、".join(missing),
+            "missing_sections": missing,
+        }
+    marker = _attack_surface_marker_path(ctx.project_id)
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("complete\n", encoding="utf-8")
+    return {
+        "ok": True,
+        "hint": "攻击面梳理已完成并通过章节校验，系统将结束本会话",
+        "path": "docs/attack-surface.md",
+    }
+
+
 def _finish_recon_map(ctx, args: dict[str, Any]) -> dict[str, Any]:
     if not map_refresh_pending(ctx.project_id):
         return {"ok": False, "error": "当前不是地图/鉴权重跑会话，无需调用 FinishReconMap"}
@@ -1156,6 +1231,18 @@ def _finish_recon_map(ctx, args: dict[str, Any]) -> dict[str, Any]:
 
 
 def register_recon_tools() -> None:
+    registry.set_group("侦察")
+    registry.register(
+        ToolSpec(
+            name="FinishAttackSurface",
+            description=(
+                "攻击面梳理收口工具：docs/attack-surface.md 包含全部 12 个必需章节并完成交叉核对后调用。"
+                "工具会校验章节并写入完成标记；仅 Write 文档不会结束本会话"
+            ),
+            parameters={"type": "object", "properties": {}},
+            handler=_finish_attack_surface,
+        )
+    )
     registry.register(
         ToolSpec(
             name="FinishReconMap",

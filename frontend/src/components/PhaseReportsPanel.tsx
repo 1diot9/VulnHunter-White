@@ -29,6 +29,7 @@ function reportSubTabs(t: Translate): Record<string, readonly [string, string][]
     recon: [
       ['all', t('flow.reports.all')],
       ['map', t('flow.reports.map')],
+      ['attack_surface', t('flow.reports.attackSurface')],
       ['source_ext', t('flow.reports.ext')],
       ['old_vulns', t('flow.reports.oldVulns')],
       ['mark', t('flow.reports.mark')],
@@ -189,6 +190,7 @@ export default function PhaseReportsPanel({
   }, [projectId, selectedId, t])
 
   const counts = Object.fromEntries(groups.map((g) => [g.phase, g.count]))
+  const subphaseCounts = groups.find((g) => g.phase === phase)?.subphase_counts
   const phaseLabel = PHASES.find(([key]) => key === phase)?.[1]
   const subLabel = sub !== 'all' ? SUB_TABS[phase]?.find(([key]) => key === sub)?.[1] : null
   const activeListMatches =
@@ -212,7 +214,12 @@ export default function PhaseReportsPanel({
               {counts[key] ? <span className="tabular-nums text-muted-foreground">{counts[key]}</span> : null}
             </ProjectDetailNavItem>
             {phase === key ? SUB_TABS[key]?.filter(([id]) => id !== 'all').map(([id, text]) => (
-              <ProjectDetailNavItem key={id} nested active={sub === id} onClick={() => setSub(id)}>{text}</ProjectDetailNavItem>
+              <ProjectDetailNavItem key={id} nested active={sub === id} onClick={() => setSub(id)}>
+                <span className="flex-1">{text}</span>
+                {subphaseCounts && (
+                  <span className="tabular-nums text-muted-foreground">{subphaseCounts[id] ?? 0}</span>
+                )}
+              </ProjectDetailNavItem>
             )) : null}
           </div>
         ))}

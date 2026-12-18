@@ -4,7 +4,7 @@ import json
 import os
 import time
 
-from app.services.live_log import format_tool_command, format_tool_output, live_log
+from app.services.live_log import event_matches_phase, format_tool_command, format_tool_output, live_log
 
 
 def test_format_tool_command_includes_args():
@@ -328,6 +328,25 @@ def test_subphase_sessions_are_independent(tmp_env, project, monkeypatch, tmp_pa
     assert live_log.current_session(project, "fix") == 2
     assert live_log.current_session(project, "recon") == 1
     assert live_log.current_session(project, "recon-mark") == 2
+
+
+def test_attack_surface_log_session_is_independent(tmp_env, project, monkeypatch, tmp_path):
+    path = tmp_path / "live.events.jsonl"
+    monkeypatch.setattr("app.services.live_log.live_events_path", lambda _pid: path)
+    live_log.reset_runtime_state()
+
+    live_log.agent(project, "map-1", phase="recon", role="recon")
+    live_log.agent(project, "attack-1", phase="recon-attack-surface", role="recon_attack_surface")
+    live_log.agent(project, "attack-2", phase="recon-attack-surface", role="recon_attack_surface")
+
+    attack = live_log.read_events(project, limit=10, tail=True, phase="recon-attack-surface")
+    assert attack.session_count == 1
+    assert [e["text"] for e in attack.events] == ["attack-1", "attack-2"]
+    assert live_log.current_session(project, "recon") == 1
+    assert live_log.current_session(project, "recon-attack-surface") == 1
+    assert event_matches_phase({"phase": "recon-attack-surface"}, "recon")
+    assert event_matches_phase({"phase": "recon-attack-surface"}, "recon-attack-surface")
+    assert not event_matches_phase({"phase": "recon-attack-surface"}, "recon-map")
 
 
 def test_old_vuln_websearch_opens_new_log_session(tmp_env, project, monkeypatch, tmp_path):

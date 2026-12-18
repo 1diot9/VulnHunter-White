@@ -563,6 +563,8 @@ def test_llm_role_for_recon_sub_sessions():
     from app.services.llm_settings import llm_role_for_agent
 
     assert llm_role_for_agent("recon") == "recon"
+    assert llm_role_for_agent("recon-attack-surface") == "recon"
+    assert llm_role_for_agent("recon_attack_surface") == "recon"
     assert llm_role_for_agent("recon-old-vuln") == "recon"
     assert llm_role_for_agent("recon_old_vuln") == "recon"
     assert llm_role_for_agent("recon-old-vuln-ghsa") == "recon"

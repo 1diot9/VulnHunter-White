@@ -14,6 +14,35 @@ def _ctx(project_id: int, role: str, **kwargs) -> ToolContext:
     return ToolContext(project_id=project_id, role=role, phase=role, **kwargs)
 
 
+_ATTACK_SURFACE_HEADINGS = (
+    "审计对象与基线",
+    "部署组件清单",
+    "端口与监听器清单",
+    "服务与协议清单",
+    "HTTP/Web 接口目录",
+    "非 HTTP 远程调用清单",
+    "管理面与运行时控制面",
+    "内部通信、回调和集群面",
+    "动态注册与条件入口",
+    "攻击面总表",
+    "待确认项",
+    "后续审计方向建议",
+)
+
+
+def _write_attack_surface(project_id: int, *, complete: bool = True) -> None:
+    docs = docs_dir(project_id)
+    docs.mkdir(parents=True, exist_ok=True)
+    body = "# 攻击面梳理\n\n" + "\n\n".join(f"## {heading}\n\n- 测试证据\n" for heading in _ATTACK_SURFACE_HEADINGS)
+    (docs / "attack-surface.md").write_text(body + "\n", encoding="utf-8")
+    marker = workspace_dir(project_id) / "attack-surface.complete"
+    if complete:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("complete\n", encoding="utf-8")
+    else:
+        marker.unlink(missing_ok=True)
+
+
 SEVERITY_FACTORS = {
     "cvss_vector": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:N/A:N",
     "cvss4_vector": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:N/VA:N/SC:N/SI:N/SA:N",
@@ -86,6 +115,7 @@ def test_mark_source_indexes_clojure_paths(tmp_env, project):
 def test_recon_gates_requires_docs_and_weights(tmp_env, project, monkeypatch):
     from app.tools.phase_recon import (
         apply_recon_done,
+        recon_attack_surface_ready,
         recon_docs_ready,
         recon_gates_met,
         recon_gates_status,
@@ -100,6 +130,8 @@ def test_recon_gates_requires_docs_and_weights(tmp_env, project, monkeypatch):
     docs = docs_dir(project)
     (docs / "code-map.md").write_text("# map\n", encoding="utf-8")
     (docs / "auth.md").write_text("# auth\n", encoding="utf-8")
+    _write_attack_surface(project, complete=False)
+    assert recon_attack_surface_ready(project) is False
     old = old_vulns_dir(project)
     old.mkdir(parents=True, exist_ok=True)
     (old / "index.md").write_text("# index\n", encoding="utf-8")
@@ -107,22 +139,29 @@ def test_recon_gates_requires_docs_and_weights(tmp_env, project, monkeypatch):
     assert recon_old_vulns_ready(project) is False
     status = recon_gates_status(project)
     assert any("爬虫落盘尚未结束" in e for e in status["errors"])
+    assert any("攻击面梳理尚未完成" in e for e in status["errors"])
     by_id = {s["id"]: s["done"] for s in status["subphases"]}
+    assert by_id["attack_surface"] is False
     assert by_id["old_vulns"] is False
     assert by_id["source_ext"] is False
     (old / "index.md").write_text(
         "---\ntitle: 历史漏洞索引\nsummary: test\ncomplete: true\n---\n\n# index\n",
         encoding="utf-8",
     )
-    assert recon_docs_ready(project) is True
+    assert recon_docs_ready(project) is False
     assert recon_old_vulns_ready(project) is True
+    finished = registry.dispatch(_ctx(project, "recon_attack_surface"), "FinishAttackSurface", {})
+    assert finished["ok"] is True
+    assert recon_attack_surface_ready(project) is True
+    assert recon_docs_ready(project) is True
     assert [s["id"] for s in recon_gates_status(project)["subphases"]] == [
         "map",
+        "attack_surface",
         "source_ext",
         "old_vulns",
         "mark",
     ]
-    assert [s["done"] for s in recon_gates_status(project)["subphases"]] == [True, False, True, False]
+    assert [s["done"] for s in recon_gates_status(project)["subphases"]] == [True, True, False, True, False]
 
     models = tmp_env["models"]
     Session = tmp_env["Session"]
@@ -167,6 +206,7 @@ def test_disabled_mark_does_not_block_recon_gates(tmp_env, project):
     docs = docs_dir(project)
     (docs / "code-map.md").write_text("# map\n", encoding="utf-8")
     (docs / "auth.md").write_text("# auth\n", encoding="utf-8")
+    _write_attack_surface(project)
     models = tmp_env["models"]
     Session = tmp_env["Session"]
     with Session() as db:
@@ -185,7 +225,33 @@ def test_disabled_mark_does_not_block_recon_gates(tmp_env, project):
     status = recon_gates_status(project)
     assert status["ok"] is True
     assert recon_gates_met(project) is True
-    assert [row["id"] for row in status["subphases"]] == ["map"]
+    assert [row["id"] for row in status["subphases"]] == ["map", "attack_surface"]
+    assert all(row["enabled"] is True for row in status["subphases"])
+
+
+def test_finish_attack_surface_validates_sections_and_persists(tmp_env, project):
+    from app.tools.phase_recon import recon_attack_surface_ready
+
+    docs = docs_dir(project)
+    docs.mkdir(parents=True, exist_ok=True)
+    (docs / "attack-surface.md").write_text("# 攻击面梳理\n\n## 审计对象与基线\n", encoding="utf-8")
+    rejected = registry.dispatch(_ctx(project, "recon_attack_surface"), "FinishAttackSurface", {})
+    assert rejected["ok"] is False
+    assert "部署组件清单" in rejected["error"]
+    assert recon_attack_surface_ready(project) is False
+
+    _write_attack_surface(project, complete=False)
+    accepted = registry.dispatch(_ctx(project, "recon_attack_surface"), "FinishAttackSurface", {})
+    assert accepted["ok"] is True
+    assert recon_attack_surface_ready(project) is True
+    assert (workspace_dir(project) / "attack-surface.complete").is_file()
+
+
+def test_attack_surface_acl_is_recon_only_and_read_only(tmp_env, project):
+    allowed = ROLE_ACL["recon_attack_surface"]
+    assert {"Read", "Grep", "Glob", "Write", "TodoWrite", "FinishAttackSurface"} <= allowed
+    assert not ({"MarkSource", "MarkWeight", "MarkSkip", "AddSourceExt", "WriteOldVuln", "SubmitVuln"} & allowed)
+    assert todo_relpath(_ctx(project, "recon_attack_surface")) == "workspace/todos-recon-attack-surface.json"
 
 
 def test_submit_vuln_requires_fields(tmp_env, project):
@@ -2251,6 +2317,7 @@ def test_recon_docs_ready_and_mark_batch(tmp_env, project):
     docs = docs_dir(project)
     (docs / "code-map.md").write_text("# map\n", encoding="utf-8")
     (docs / "auth.md").write_text("# auth\n", encoding="utf-8")
+    _write_attack_surface(project, complete=False)
     assert recon_map_ready(project) is True
     assert recon_old_vulns_ready(project) is False
     assert recon_docs_ready(project) is False
@@ -2263,10 +2330,14 @@ def test_recon_docs_ready_and_mark_batch(tmp_env, project):
         encoding="utf-8",
     )
     assert recon_old_vulns_ready(project) is True
+    assert recon_docs_ready(project) is False
+    finished = registry.dispatch(_ctx(project, "recon_attack_surface"), "FinishAttackSurface", {})
+    assert finished["ok"] is True
     assert recon_docs_ready(project) is True
     assert recon_gates_met(project) is False
     subs = {s["id"]: s["done"] for s in recon_subphases(project)}
     assert subs["map"] is True
+    assert subs["attack_surface"] is True
     assert subs["source_ext"] is False
     assert subs["old_vulns"] is True
     assert subs["mark"] is False

@@ -112,7 +112,9 @@ IDENTICAL_ABORT_NUDGE = (
 MAX_IDENTICAL_THRESHOLD_HITS = 5
 
 RECON_PERSIST_INTERVAL = 50
-RECON_PERSIST_PHASES = frozenset({"recon-old-vuln", "recon-old-vuln-ghsa", "recon-source-ext"})
+RECON_PERSIST_PHASES = frozenset(
+    {"recon-old-vuln", "recon-old-vuln-ghsa", "recon-source-ext", "recon-attack-surface"}
+)
 
 RECON_OLD_VULN_PERSIST_NUDGE = (
     "看门狗提醒：侦察（历史漏洞）已连续 {n} 轮未调用 WriteOldVuln。"
@@ -142,20 +144,18 @@ RECON_SOURCE_EXT_PERSIST_NUDGE = (
     "不要改写 code-map/auth，不要标权重。"
 )
 
-RECON_BUSINESS_JAR_PERSIST_NUDGE = (
-    "看门狗提醒：侦察（地图）已连续 {n} 轮未调用 MarkBusinessJar。"
-    "请根据 docs/code-map.md 与 ListBytecode 立刻点名业务 jar——"
-    "每确认一批立刻 MarkBusinessJar(paths=[...])（每个 jar 反编译完成后立刻进入定权，不会结束本会话）；"
-    "仅临时阅读用 DecompileJava，不要指望它入库；"
-    "第三方/spring/ant 等不要点；无业务 jar 覆盖时 MarkBusinessJar(none=true)；"
-    "全部点完后 MarkBusinessJar(done=true)。"
+RECON_ATTACK_SURFACE_PERSIST_NUDGE = (
+    "看门狗提醒：侦察（攻击面梳理）已连续 {n} 轮未写入攻击面文档。"
+    "请立刻把已确认的端口、服务、协议、接口、管理面、回调与动态入口写入 "
+    "docs/attack-surface.md，保留证据与部署条件，不要等全部查完才落盘。"
+    "全部 12 节齐全并交叉核对后调用 FinishAttackSurface；只 Write 不会结束本会话。"
+    "不要做漏洞判定、利用验证或编写 PoC，不要改写 code-map/auth，不要标权重。"
 )
 
 RECON_CODE_INTEL_PERSIST_NUDGE = (
     "看门狗提醒：侦察（地图）已连续 {n} 轮未调用 MarkCodeIntel。"
-    "本项目已开启代码库：请立刻 MarkCodeIntel 点名后端——"
-    "有可索引源码则 codegraph=true；有业务 jar 需要字节码调用图则 jar_analyzer=true；可两者都 true。"
-    "至少一个为 true。不要自己查图；挖掘侧会用 FindSymbol/FindCallers。"
+    "本项目已开启代码库：请立刻 MarkCodeIntel(codegraph=true) 构建源码调用图。"
+    "不要自己查图；挖掘侧会用 FindSymbol/FindCallers。"
 )
 
 WORKER_FINISH_INTERVAL = 50
@@ -219,10 +219,11 @@ VULN_DEDUP_RECORD_NUDGE = (
 
 # Consecutive idle turns reset when any of these tools is called this turn.
 PERSIST_TOOLS: dict[str, frozenset[str]] = {
-    "recon": frozenset({"MarkBusinessJar", "MarkCodeIntel"}),
+    "recon": frozenset({"MarkCodeIntel"}),
     "recon-old-vuln": frozenset({"WriteOldVuln"}),
     "recon-old-vuln-ghsa": frozenset({"WriteOldVuln"}),
     "recon-source-ext": frozenset({"AddSourceExt"}),
+    "recon-attack-surface": frozenset({"Write", "FinishAttackSurface"}),
     "worker": frozenset({"FinishFile"}),
     "fast-worker": frozenset({"FinishSink"}),
     "bypass-worker": frozenset({"FinishBypass"}),
@@ -319,14 +320,14 @@ class AgentWatchdog:
                 return VULN_DEDUP_RECORD_NUDGE.format(n=self.idle_turns)
             if self.phase == "recon" and self._recon_needs_code_intel_nudge():
                 return RECON_CODE_INTEL_PERSIST_NUDGE.format(n=self.idle_turns)
-            if self.phase == "recon" and self._recon_needs_business_jar_nudge():
-                return RECON_BUSINESS_JAR_PERSIST_NUDGE.format(n=self.idle_turns)
             if self.phase == "recon-old-vuln":
                 return RECON_OLD_VULN_PERSIST_NUDGE.format(n=self.idle_turns)
             if self.phase == "recon-old-vuln-ghsa":
                 return RECON_OLD_VULN_GHSA_PERSIST_NUDGE.format(n=self.idle_turns)
             if self.phase == "recon-source-ext":
                 return RECON_SOURCE_EXT_PERSIST_NUDGE.format(n=self.idle_turns)
+            if self.phase == "recon-attack-surface":
+                return RECON_ATTACK_SURFACE_PERSIST_NUDGE.format(n=self.idle_turns)
         return None
 
     def persist_nudge_log(self) -> str:
@@ -346,13 +347,15 @@ class AgentWatchdog:
         if self.phase == "recon":
             if self._recon_needs_code_intel_nudge():
                 return f"看门狗：侦察（地图）连续 {n} 轮未 MarkCodeIntel，已提醒点名代码库后端"
-            return f"看门狗：侦察（地图）连续 {n} 轮未 MarkBusinessJar，已提醒立即点名业务 jar"
+            return f"看门狗：侦察（地图）连续 {n} 轮未落盘，已提醒"
         if self.phase == "recon-old-vuln":
             return f"看门狗：侦察（历史漏洞）连续 {n} 轮未 WriteOldVuln，已提醒立即落盘"
         if self.phase == "recon-old-vuln-ghsa":
             return f"看门狗：侦察（历史漏洞/搜索补漏）连续 {n} 轮未 WriteOldVuln，已提醒立即落盘"
         if self.phase == "recon-source-ext":
             return f"看门狗：侦察（扩展名）连续 {n} 轮未 AddSourceExt，已提醒立即落盘"
+        if self.phase == "recon-attack-surface":
+            return f"看门狗：侦察（攻击面梳理）连续 {n} 轮未写文档，已提醒立即落盘"
         return f"看门狗：连续 {n} 轮未落盘，已提醒"
 
     def note_no_tools(self) -> str:

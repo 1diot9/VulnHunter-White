@@ -22,6 +22,13 @@ function reconSteps(
       on: true,
     },
     {
+      id: 'attack_surface',
+      label: t('flow.preview.attackSurface'),
+      hint: t('flow.branch.attackSurface'),
+      locked: true,
+      on: true,
+    },
+    {
       id: 'source_ext',
       label: t('flow.preview.ext'),
       hint: t('flow.branch.sourceExt'),

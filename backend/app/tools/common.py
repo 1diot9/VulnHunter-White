@@ -822,6 +822,8 @@ def todo_relpath(ctx) -> str:
     role = (getattr(ctx, "role", None) or getattr(ctx, "phase", None) or "agent").strip().lower() or "agent"
     if role == "recon":
         return "workspace/todos-recon.json"
+    if role in ("recon_attack_surface", "recon-attack-surface"):
+        return "workspace/todos-recon-attack-surface.json"
     if role in ("recon_old_vuln", "recon-old-vuln"):
         return "workspace/todos-recon-old-vuln.json"
     if role in ("recon_old_vuln_ghsa", "recon-old-vuln-ghsa"):

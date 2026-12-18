@@ -13,6 +13,7 @@ from .paths import last_conversation_dir, steer_dir
 # Frontend log tab -> DB phase(s); first is primary for archive key.
 LOG_PHASE_DB_PHASES: dict[str, tuple[str, ...]] = {
     "recon-map": ("recon",),
+    "recon-attack-surface": ("recon-attack-surface",),
     "recon-source-ext": ("recon-source-ext",),
     "recon-old-vuln": ("recon-old-vuln-ghsa", "recon-old-vuln"),
     "recon-mark": ("recon-mark",),
@@ -35,6 +36,7 @@ LOG_PHASE_DB_PHASES: dict[str, tuple[str, ...]] = {
 
 DB_PHASE_TO_LOG_PHASE: dict[str, str] = {
     "recon": "recon-map",
+    "recon-attack-surface": "recon-attack-surface",
     "recon-source-ext": "recon-source-ext",
     "recon-old-vuln": "recon-old-vuln",
     "recon-old-vuln-ghsa": "recon-old-vuln",
@@ -60,6 +62,8 @@ def normalize_log_phase(raw: str) -> str:
         "recon": "recon-map",
         "reconmap": "recon-map",
         "recon-map": "recon-map",
+        "recon-attack-surface": "recon-attack-surface",
+        "reconattacksurface": "recon-attack-surface",
         "recon-source-ext": "recon-source-ext",
         "reconsourceext": "recon-source-ext",
         "recon-old-vuln": "recon-old-vuln",

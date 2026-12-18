@@ -478,6 +478,7 @@ export type PhaseReportGroup = {
   phase: string
   label: string
   count: number
+  subphase_counts: Record<string, number>
   reports: PhaseReport[]
 }
 
@@ -1247,7 +1248,7 @@ export const api = {
         message: body.message ?? '',
       }),
     }),
-  rerunReconSubphase: (id: number, subphase: 'map' | 'old_vulns') =>
+  rerunReconSubphase: (id: number, subphase: 'map' | 'attack_surface' | 'old_vulns') =>
     request(`/api/projects/${id}/recon-subphases/${subphase}/rerun`, { method: 'POST' }),
   retryLabSetup: (id: number, userMessage = '') =>
     request(`/api/projects/${id}/lab-setup/retry`, {

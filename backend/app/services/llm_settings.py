@@ -27,7 +27,14 @@ from .llm_gate import clamp_min_request_interval
 LlmRole = Literal["recon", "worker", "reviewer", "verifier"]
 LLM_ROLES: tuple[LlmRole, ...] = ("recon", "worker", "reviewer", "verifier")
 _RECON_AGENT_ROLES = frozenset(
-    {"recon", "recon_mark", "recon_old_vuln", "recon_old_vuln_ghsa", "recon_source_ext"}
+    {
+        "recon",
+        "recon_attack_surface",
+        "recon_mark",
+        "recon_old_vuln",
+        "recon_old_vuln_ghsa",
+        "recon_source_ext",
+    }
 )
 _WIRE = frozenset({"chat", "responses", "anthropic"})
 _WIRE_ALIASES = {

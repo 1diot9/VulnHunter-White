@@ -17,6 +17,8 @@ PHASE_GROUPS: dict[str, frozenset[str]] = {
     "recon": frozenset(
         {
             "recon",
+            "recon-attack-surface",
+            "recon_attack_surface",
             "recon-mark",
             "recon_mark",
             "recon-old-vuln",
@@ -28,6 +30,7 @@ PHASE_GROUPS: dict[str, frozenset[str]] = {
         }
     ),
     "recon-map": frozenset({"recon"}),
+    "recon-attack-surface": frozenset({"recon-attack-surface", "recon_attack_surface"}),
     "recon-source-ext": frozenset({"recon-source-ext", "recon_source_ext"}),
     "recon-old-vuln": frozenset(
         {"recon-old-vuln", "recon_old_vuln", "recon-old-vuln-ghsa", "recon_old_vuln_ghsa"}
@@ -56,6 +59,7 @@ PHASE_GROUPS: dict[str, frozenset[str]] = {
 # 日志轮次按小阶段独立计数；recon / worker 目录历史上可能混有子阶段事件。
 LOG_PHASES = (
     "recon",
+    "recon-attack-surface",
     "recon-source-ext",
     "recon-old-vuln",
     "recon-old-vuln-ghsa",
@@ -74,7 +78,14 @@ LOG_PHASES = (
     "vuln_dedup",
 )
 CONTROL_LOG_PHASES: dict[str, tuple[str, ...]] = {
-    "recon": ("recon", "recon-source-ext", "recon-old-vuln", "recon-old-vuln-ghsa", "recon-mark"),
+    "recon": (
+        "recon",
+        "recon-attack-surface",
+        "recon-source-ext",
+        "recon-old-vuln",
+        "recon-old-vuln-ghsa",
+        "recon-mark",
+    ),
     "code_intel": ("code_intel",),
     "worker": ("worker", "fast-worker", "sink-triage", "bypass-worker", "unconstrained-worker", "fix"),
     "reviewer": ("reviewer-lab", "reviewer"),
@@ -575,6 +586,8 @@ def log_phase_of(phase: str | None) -> str | None:
     p = (phase or "").strip()
     if p in ("recon", "recon-map"):
         return "recon"
+    if p in ("recon-attack-surface", "recon_attack_surface"):
+        return "recon-attack-surface"
     if p in ("recon-source-ext", "recon_source_ext"):
         return "recon-source-ext"
     if p in ("recon-old-vuln", "recon_old_vuln", "recon-old-vuln-ghsa", "recon_old_vuln_ghsa"):
@@ -660,7 +673,15 @@ def control_phase_of(phase: str | None) -> str | None:
 def control_phase_of_filter(phase: str | None) -> str | None:
     if not phase:
         return None
-    if phase in ("recon", "recon-map", "recon-source-ext", "recon-old-vuln", "recon-old-vuln-ghsa", "recon-mark"):
+    if phase in (
+        "recon",
+        "recon-map",
+        "recon-attack-surface",
+        "recon-source-ext",
+        "recon-old-vuln",
+        "recon-old-vuln-ghsa",
+        "recon-mark",
+    ):
         return "recon"
     if phase in ("worker", "mine", "fix", "fast", "fast-worker", "fast_worker", "sink-triage", "sink_triage", "bypass", "bypass-worker", "bypass_worker", "unconstrained", "unconstrained-worker", "unconstrained_worker"):
         return "worker"

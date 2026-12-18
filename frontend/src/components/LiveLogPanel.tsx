@@ -29,6 +29,8 @@ function phaseLabelMap(): Record<string, string> {
   return {
     recon: t('flow.log.reconMap'),
     'recon-map': t('flow.log.reconMap'),
+    'recon-attack-surface': t('flow.log.reconAttackSurface'),
+    recon_attack_surface: t('flow.log.reconAttackSurface'),
     'recon-source-ext': t('flow.log.reconExt'),
     recon_source_ext: t('flow.log.reconExt'),
     'recon-old-vuln': t('flow.log.reconOld'),
@@ -111,6 +113,8 @@ export function eventMatchesPhase(ev: LogEvent, phaseFilter?: string): boolean {
   if (phaseFilter === 'recon') {
     return (
       p === 'recon' ||
+      p === 'recon-attack-surface' ||
+      p === 'recon_attack_surface' ||
       p === 'recon-mark' ||
       p === 'recon_mark' ||
       p === 'recon-source-ext' ||
@@ -122,6 +126,7 @@ export function eventMatchesPhase(ev: LogEvent, phaseFilter?: string): boolean {
     )
   }
   if (phaseFilter === 'recon-map') return p === 'recon'
+  if (phaseFilter === 'recon-attack-surface') return p === 'recon-attack-surface' || p === 'recon_attack_surface'
   if (phaseFilter === 'recon-source-ext') return p === 'recon-source-ext' || p === 'recon_source_ext'
   if (phaseFilter === 'recon-old-vuln') {
     return (

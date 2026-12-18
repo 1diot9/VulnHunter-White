@@ -274,13 +274,14 @@ def inject_security_policy_block(project_id: int) -> str:
 def _inject_recon_docs_header(worker_detail: bool) -> str:
     if worker_detail:
         return (
-            "## 侦察产物（已完成，禁止再梳理项目结构）\n"
-            "以下是侦察阶段落盘的代码地图与鉴权文档。直接使用，不要再 Glob/Read 去重建模块划分、"
-            "HTTP / 非 HTTP 入口或鉴权模型。\n"
+            "## 侦察产物（代码地图 / 鉴权 / 攻击面梳理）\n"
+            "代码地图与鉴权直接使用，不要重建模块划分或鉴权模型。攻击面梳理文档只是参考底稿，"
+            "不保证完整，也不限制你继续探索；可按本轮需要 Read / Grep 验证、扩展或重新发现攻击面。\n"
         )
     return (
-        "## 侦察产物（已完成，禁止再梳理项目结构）\n"
-        "以下是侦察阶段落盘的代码地图与鉴权文档。直接使用。\n"
+        "## 侦察产物（代码地图 / 鉴权 / 攻击面梳理）\n"
+        "代码地图与鉴权可直接使用。攻击面梳理文档只是参考底稿，不保证完整，也不限制继续探索；"
+        "可按需验证、扩展或重新发现攻击面。\n"
     )
 
 
@@ -290,19 +291,22 @@ def _append_recon_doc_parts(
     *,
     worker_detail: bool = False,
 ) -> bool:
-    """Append code-map, auth, and SECURITY.md when present."""
+    """Append code-map, auth, attack-surface, and SECURITY.md when present."""
     docs = docs_dir(project_id)
     doc_cap = settings.recon_doc_inject_max_chars
     map_text = _read_capped(docs / "code-map.md", doc_cap)
     auth_text = _read_capped(docs / "auth.md", doc_cap)
+    attack_surface_text = _read_capped(docs / "attack-surface.md", doc_cap)
     security_parts = _security_policy_inject_parts(project_id, doc_cap)
-    if not (map_text or auth_text or security_parts):
+    if not (map_text or auth_text or attack_surface_text or security_parts):
         return False
     parts.append(_inject_recon_docs_header(worker_detail))
     if map_text:
         parts.append(f"### docs/code-map.md\n{map_text}\n")
     if auth_text:
         parts.append(f"### docs/auth.md\n{auth_text}\n")
+    if attack_surface_text:
+        parts.append(f"### docs/attack-surface.md（参考，可继续探索）\n{attack_surface_text}\n")
     parts.extend(security_parts)
     return True
 
