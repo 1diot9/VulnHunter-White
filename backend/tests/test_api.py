@@ -322,6 +322,27 @@ def test_llm_context_window_override_roundtrip(tmp_env):
         assert llm_thread_limiter.get_endpoint("ep-1").context_window is None
 
 
+def test_context_compression_ratio_is_global(tmp_env):
+    from app.main import app
+    from app.services.llm_settings import bind_llm_to_endpoint, pool_endpoints_resolved, resolve_llm
+
+    with TestClient(app) as client:
+        defaults = client.get("/api/settings").json()
+        assert defaults["context_window"] == 300_000
+        assert defaults["context_compress_ratio"] == 0.75
+
+        saved = client.put("/api/settings", json={
+            "context_compress_ratio": 0.8,
+            "llm_endpoints": [{"base_url": "https://pool.example/v1", "context_window": 64_000}],
+        })
+        assert saved.status_code == 200, saved.text
+        assert client.get("/api/settings").json()["context_compress_ratio"] == 0.8
+        bound_llm = bind_llm_to_endpoint(resolve_llm(), pool_endpoints_resolved()[0])
+        assert bound_llm.context_compress_ratio == 0.8
+        assert client.put("/api/settings", json={"context_compress_ratio": 0}).status_code == 422
+        assert client.put("/api/settings", json={"context_compress_ratio": 1.01}).status_code == 422
+
+
 def test_llm_endpoint_disabled_skips_pool(tmp_env):
     from app.main import app
     from app.services.llm_settings import pool_endpoints_resolved

@@ -528,12 +528,11 @@ export type Settings = {
   default_base_url: string
   default_api_key_set: boolean
   context_window: number
+  context_compress_ratio: number
   http_proxy: string
   chat_proxy: string
   cli_tools_dir: string
-  jadx_path: string
   codegraph_path: string
-  jar_analyzer_path?: string
   access_token_set: boolean
   llm_model_prices: LlmModelPrice[]
   subagent_model: string
@@ -722,18 +721,6 @@ export type GithubTest = {
   error: string | null
 }
 
-export type JadxProbeBody = {
-  jadx_path?: string | null
-}
-
-export type JadxTest = {
-  ok: boolean
-  path: string
-  version: string
-  latency_ms: number | null
-  error: string | null
-}
-
 export type CodegraphProbeBody = {
   codegraph_path?: string | null
 }
@@ -742,19 +729,6 @@ export type CodegraphTest = {
   ok: boolean
   path: string
   version: string
-  latency_ms: number | null
-  error: string | null
-}
-
-export type JarAnalyzerProbeBody = {
-  jar_analyzer_path?: string | null
-}
-
-export type JarAnalyzerTest = {
-  ok: boolean
-  path: string
-  version: string
-  java: string
   latency_ms: number | null
   error: string | null
 }
@@ -880,7 +854,7 @@ export function withAccessTokenParam(params: URLSearchParams): URLSearchParams {
 
 const DEFAULT_API_TIMEOUT_MS = 30_000
 const PROJECT_READ_TIMEOUT_MS = 60_000
-/** Settings probes (LLM / FOFA / GitHub / jadx / CodeGraph). Backend probes are 15–30s. */
+/** Settings probes (LLM / FOFA / GitHub / CodeGraph). Backend probes are 15–30s. */
 const PROBE_TIMEOUT_MS = 60_000
 /** Disk-heavy: purge live logs, delete project, reset progress, large reports. */
 const IO_TIMEOUT_MS = 180_000
@@ -1528,22 +1502,8 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
     }),
-  testJadx: (body: JadxProbeBody) =>
-    request<JadxTest>('/api/settings/jadx/test', {
-      method: 'POST',
-      timeoutMs: PROBE_TIMEOUT_MS,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    }),
   testCodegraph: (body: CodegraphProbeBody) =>
     request<CodegraphTest>('/api/settings/codegraph/test', {
-      method: 'POST',
-      timeoutMs: PROBE_TIMEOUT_MS,
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    }),
-  testJarAnalyzer: (body: JarAnalyzerProbeBody) =>
-    request<JarAnalyzerTest>('/api/settings/jar-analyzer/test', {
       method: 'POST',
       timeoutMs: PROBE_TIMEOUT_MS,
       headers: { 'Content-Type': 'application/json' },

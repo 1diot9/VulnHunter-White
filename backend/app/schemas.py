@@ -5,6 +5,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from .config import DEFAULT_CONTEXT_COMPRESS_RATIO, DEFAULT_CONTEXT_WINDOW
+
 
 class LlmProviderIn(BaseModel):
     id: str
@@ -82,17 +84,16 @@ class SettingsOut(BaseModel):
     default_model: str = ""
     default_base_url: str = ""
     default_api_key_set: bool = False
-    context_window: int = 128000
+    context_window: int = DEFAULT_CONTEXT_WINDOW
+    context_compress_ratio: float = DEFAULT_CONTEXT_COMPRESS_RATIO
     http_proxy: str = ""
     chat_proxy: str = ""
     cli_tools_dir: str = "tools/cli"
-    jadx_path: str = ""
     codegraph_path: str = ""
-    jar_analyzer_path: str = ""
     access_token_set: bool = False
     llm_model_prices: list[LlmModelPriceOut] = Field(default_factory=list)
     subagent_model: str = ""
-    subagent_max_turns: int = 16
+    subagent_max_turns: int = 0
 
 
 class LlmEndpointUsageOut(BaseModel):
@@ -126,12 +127,11 @@ class SettingsUpdate(BaseModel):
     default_base_url: str | None = None
     default_api_key: str | None = None
     context_window: int | None = Field(default=None, gt=0, le=9_007_199_254_740_991)
+    context_compress_ratio: float | None = Field(default=None, gt=0, le=1)
     http_proxy: str | None = None
     chat_proxy: str | None = None
     cli_tools_dir: str | None = None
-    jadx_path: str | None = None
     codegraph_path: str | None = None
-    jar_analyzer_path: str | None = None
     llm_model_prices: list[LlmModelPriceIn] | None = None
     subagent_model: str | None = None
     subagent_max_turns: int | None = None
@@ -216,20 +216,6 @@ class GithubTestOut(BaseModel):
     error: str | None = None
 
 
-class JadxProbeIn(BaseModel):
-    """Unsaved form values for jadx detection."""
-
-    jadx_path: str | None = None  # None = use saved/env/PATH; "" same
-
-
-class JadxTestOut(BaseModel):
-    ok: bool
-    path: str = ""
-    version: str = ""
-    latency_ms: int | None = None
-    error: str | None = None
-
-
 class CodegraphProbeIn(BaseModel):
     codegraph_path: str | None = None
 
@@ -238,19 +224,6 @@ class CodegraphTestOut(BaseModel):
     ok: bool
     path: str = ""
     version: str = ""
-    latency_ms: int | None = None
-    error: str | None = None
-
-
-class JarAnalyzerProbeIn(BaseModel):
-    jar_analyzer_path: str | None = None
-
-
-class JarAnalyzerTestOut(BaseModel):
-    ok: bool
-    path: str = ""
-    version: str = ""
-    java: str = ""
     latency_ms: int | None = None
     error: str | None = None
 

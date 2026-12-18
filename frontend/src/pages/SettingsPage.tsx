@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { ChevronDownIcon, ChevronUpIcon } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   api,
@@ -221,6 +222,27 @@ type EndpointDraft = {
   disabled: boolean
 }
 
+const DEFAULT_CONTEXT_WINDOW_K = '300'
+const DEFAULT_CONTEXT_COMPRESS_PERCENT = 75
+
+function parseContextWindow(value: string): number {
+  const parts = /^(\d*)(?:\.(\d{0,3}))?$/.exec(value)
+  if (!parts) return NaN
+  const [, whole, fraction = ''] = parts
+  return Number(whole + fraction.padEnd(3, '0'))
+}
+
+function formatContextWindow(tokens: number): string {
+  const remainder = tokens % 1000
+  const whole = (tokens - remainder) / 1000
+  const fraction = String(remainder).padStart(3, '0').replace(/0+$/, '')
+  return fraction ? `${whole}.${fraction}` : String(whole)
+}
+
+function formatCompressionPercent(ratio: number | undefined): string {
+  return String(ratio == null ? DEFAULT_CONTEXT_COMPRESS_PERCENT : Number((ratio * 100).toPrecision(15)))
+}
+
 function parseWireApi(value: string | undefined | null): WireApi {
   if (value === 'anthropic' || value === 'responses') return value
   return 'chat'
@@ -259,6 +281,19 @@ function emptyEndpoint(id: string, model = ''): EndpointDraft {
   }
 }
 
+function clampSubagentMaxTurns(value: number): number {
+  if (!Number.isFinite(value) || value <= 0) return 0
+  return Math.max(4, Math.min(40, Math.round(value)))
+}
+
+function scrollSettings(edge: 'top' | 'bottom') {
+  const root = document.scrollingElement ?? document.documentElement
+  root.scrollTo({
+    top: edge === 'top' ? 0 : root.scrollHeight,
+    behavior: 'smooth',
+  })
+}
+
 function draftFromApi(
   ep: {
     id?: string
@@ -280,7 +315,7 @@ function draftFromApi(
     api_key_set: !!ep.api_key_set,
     model: ep.model || '',
     wire_api: parseEndpointWire(ep.wire_api),
-    context_window: ep.context_window?.toString() ?? '',
+    context_window: ep.context_window == null ? '' : formatContextWindow(ep.context_window),
     max_inflight: Math.max(1, ep.max_inflight || 6),
     weight: clampWeight(ep.weight),
     disabled: !!ep.disabled,
@@ -338,29 +373,22 @@ export default function SettingsPage() {
   const [s, setS] = useState<Settings | null>(null)
   const [defaultModel, setDefaultModel] = useState('')
   const [subagentModel, setSubagentModel] = useState('')
-  const [subagentMaxTurns, setSubagentMaxTurns] = useState(16)
+  const [subagentMaxTurns, setSubagentMaxTurns] = useState(0)
   const [endpoints, setEndpoints] = useState<EndpointDraft[]>([emptyEndpoint('ep-1')])
   const [wireApi, setWireApi] = useState<WireApi>('chat')
   const [githubPat, setGithubPat] = useState('')
   const [fofaKey, setFofaKey] = useState('')
   const [fofaBaseUrl, setFofaBaseUrl] = useState('https://fofa.info')
-  const [contextWindow, setContextWindow] = useState('128000')
+  const [contextWindow, setContextWindow] = useState(DEFAULT_CONTEXT_WINDOW_K)
+  const [compressionPercent, setCompressionPercent] = useState(String(DEFAULT_CONTEXT_COMPRESS_PERCENT))
   const [minRequestInterval, setMinRequestInterval] = useState(2)
   const [httpProxy, setHttpProxy] = useState('')
   const [chatProxy, setChatProxy] = useState('')
   const [cliToolsDir, setCliToolsDir] = useState('tools/cli')
-  const [jadxPath, setJadxPath] = useState('')
-  const [jadxTesting, setJadxTesting] = useState(false)
-  const [jadxOk, setJadxOk] = useState<boolean | null>(null)
-  const [jadxMsg, setJadxMsg] = useState('')
   const [codegraphPath, setCodegraphPath] = useState('')
   const [codegraphTesting, setCodegraphTesting] = useState(false)
   const [codegraphOk, setCodegraphOk] = useState<boolean | null>(null)
   const [codegraphMsg, setCodegraphMsg] = useState('')
-  const [jarAnalyzerPath, setJarAnalyzerPath] = useState('')
-  const [jarAnalyzerTesting, setJarAnalyzerTesting] = useState(false)
-  const [jarAnalyzerOk, setJarAnalyzerOk] = useState<boolean | null>(null)
-  const [jarAnalyzerMsg, setJarAnalyzerMsg] = useState('')
   const [msg, setMsg] = useState('')
   const [models, setModels] = useState<string[]>([])
   const [modelFilter, setModelFilter] = useState('')
@@ -413,7 +441,7 @@ export default function SettingsPage() {
       setDefaultModel(x.default_model || '')
       setSubagentModel(x.subagent_model || '')
       setSubagentMaxTurns(
-        Number.isFinite(x.subagent_max_turns) && x.subagent_max_turns > 0 ? x.subagent_max_turns : 16,
+        Number.isFinite(x.subagent_max_turns) ? clampSubagentMaxTurns(x.subagent_max_turns) : 0,
       )
       const provider = x.llm_providers?.find((p) => p.id === 'default') || x.llm_providers?.[0]
       setWireApi(parseWireApi(provider?.wire_api))
@@ -434,7 +462,8 @@ export default function SettingsPage() {
       if (!x.default_model && eps[0]?.model) {
         setDefaultModel(eps[0].model)
       }
-      setContextWindow(String(x.context_window || 128000))
+      setContextWindow(x.context_window ? formatContextWindow(x.context_window) : DEFAULT_CONTEXT_WINDOW_K)
+      setCompressionPercent(formatCompressionPercent(x.context_compress_ratio))
       setMinRequestInterval(
         Number.isFinite(x.llm_min_request_interval_sec) ? x.llm_min_request_interval_sec : 2,
       )
@@ -442,9 +471,7 @@ export default function SettingsPage() {
       setHttpProxy(x.http_proxy || '')
       setChatProxy(x.chat_proxy || '')
       setCliToolsDir(x.cli_tools_dir || 'tools/cli')
-      setJadxPath(x.jadx_path || '')
       setCodegraphPath(x.codegraph_path || '')
-      setJarAnalyzerPath(x.jar_analyzer_path || '')
       setModelPrices((x.llm_model_prices || []).map(priceDraftFromApi))
     })
   }, [])
@@ -661,32 +688,6 @@ export default function SettingsPage() {
     }
   }
 
-  async function testJadx() {
-    setJadxTesting(true)
-    setJadxOk(null)
-    setJadxMsg('')
-    try {
-      const body: { jadx_path?: string } = {}
-      if (jadxPath.trim()) body.jadx_path = jadxPath.trim()
-      const out = await api.testJadx(body)
-      if (!out.ok) {
-        setJadxOk(false)
-        setJadxMsg(out.error || t('settings.jadx.fail'))
-        return
-      }
-      const parts = [out.version || t('settings.jadx.available')]
-      if (out.path) parts.push(out.path)
-      if (out.latency_ms != null) parts.push(`${out.latency_ms}ms`)
-      setJadxOk(true)
-      setJadxMsg(parts.join(' · '))
-    } catch (e) {
-      setJadxOk(false)
-      setJadxMsg(formatApiError(e, t('settings.jadx.timeout')))
-    } finally {
-      setJadxTesting(false)
-    }
-  }
-
   async function testCodegraph() {
     setCodegraphTesting(true)
     setCodegraphOk(null)
@@ -712,44 +713,22 @@ export default function SettingsPage() {
     }
   }
 
-  async function testJarAnalyzer() {
-    setJarAnalyzerTesting(true)
-    setJarAnalyzerOk(null)
-    setJarAnalyzerMsg('')
-    try {
-      const body: { jar_analyzer_path?: string } = {}
-      if (jarAnalyzerPath.trim()) body.jar_analyzer_path = jarAnalyzerPath.trim()
-      const out = await api.testJarAnalyzer(body)
-      if (!out.ok) {
-        setJarAnalyzerOk(false)
-        setJarAnalyzerMsg(out.error || t('settings.jarAnalyzer.missing'))
-        return
-      }
-      setJarAnalyzerOk(true)
-      setJarAnalyzerMsg(
-        [out.path, out.version, out.java, out.latency_ms != null ? `${out.latency_ms}ms` : '']
-          .filter(Boolean)
-          .join(' · '),
-      )
-    } catch (e) {
-      setJarAnalyzerOk(false)
-      setJarAnalyzerMsg(formatApiError(e, t('settings.jarAnalyzer.timeout')))
-    } finally {
-      setJarAnalyzerTesting(false)
-    }
-  }
-
   async function save() {
     setMsg('')
     try {
-      const defaultWindow = Number(contextWindow)
+      const defaultWindow = parseContextWindow(contextWindow)
+      const percent = Number(compressionPercent)
+      if (!Number.isFinite(percent) || percent <= 0 || percent > 100) {
+        setMsg(t('settings.contextWindow.invalidPercent'))
+        return
+      }
       const savedEndpoints = endpoints.map((ep) => ({
         id: ep.id,
         base_url: ep.base_url.trim(),
         api_key: ep.api_key.trim() || null,
         model: ep.model.trim(),
         wire_api: ep.wire_api,
-        context_window: ep.context_window === '' ? null : Number(ep.context_window),
+        context_window: ep.context_window === '' ? null : parseContextWindow(ep.context_window),
         max_inflight: Math.max(1, ep.max_inflight || 1),
         weight: clampWeight(ep.weight),
         disabled: !!ep.disabled,
@@ -763,7 +742,7 @@ export default function SettingsPage() {
       const body: Record<string, unknown> = {
         default_model: defaultModel,
         subagent_model: subagentModel.trim(),
-        subagent_max_turns: Math.max(4, Math.min(40, Math.round(Number(subagentMaxTurns) || 16))),
+        subagent_max_turns: clampSubagentMaxTurns(Number(subagentMaxTurns)),
         default_base_url: first?.base_url?.trim() || '',
         llm_thread_limit: totalThreadLimit,
         llm_min_request_interval_sec: Math.max(
@@ -771,12 +750,11 @@ export default function SettingsPage() {
           Math.min(60, Number(minRequestInterval) || 0),
         ),
         context_window: defaultWindow,
+        context_compress_ratio: percent / 100,
         http_proxy: httpProxy.trim(),
         chat_proxy: chatProxy.trim(),
         cli_tools_dir: cliToolsDir.trim() || 'tools/cli',
-        jadx_path: jadxPath.trim(),
         codegraph_path: codegraphPath.trim(),
-        jar_analyzer_path: jarAnalyzerPath.trim(),
         llm_endpoints: savedEndpoints,
       }
       if (githubPat.trim()) body.github_pat = githubPat.trim()
@@ -824,12 +802,15 @@ export default function SettingsPage() {
               },
             ]
       setEndpoints(nextEps.map((ep, i) => draftFromApi(ep, i)))
-      setContextWindow(String(next.context_window))
+      setContextWindow(formatContextWindow(next.context_window))
+      setCompressionPercent(formatCompressionPercent(next.context_compress_ratio))
       const nextProvider = next.llm_providers?.find((p) => p.id === 'default') || next.llm_providers?.[0]
       if (nextProvider?.wire_api) setWireApi(parseWireApi(nextProvider.wire_api))
       if (next.default_model) setDefaultModel(next.default_model)
       setSubagentModel(next.subagent_model || '')
-      if (Number.isFinite(next.subagent_max_turns)) setSubagentMaxTurns(next.subagent_max_turns)
+      setSubagentMaxTurns(
+        Number.isFinite(next.subagent_max_turns) ? clampSubagentMaxTurns(next.subagent_max_turns) : 0,
+      )
       setModelPrices((next.llm_model_prices || []).map(priceDraftFromApi))
       if (Number.isFinite(next.llm_min_request_interval_sec)) {
         setMinRequestInterval(next.llm_min_request_interval_sec)
@@ -1037,19 +1018,43 @@ export default function SettingsPage() {
                 : t('settings.wire.hint.chat')}
           </div>
         </div>
-        <div className="max-w-xs space-y-1.5">
-          <Label htmlFor="default-context-window">{t('settings.contextWindow.default')}</Label>
-          <Input
-            id="default-context-window"
-            type="number"
-            min={1}
-            step={1}
-            value={contextWindow}
-            onChange={(e) => setContextWindow(e.target.value)}
-            aria-describedby="default-context-window-hint"
-          />
-          <div id="default-context-window-hint" className="text-xs text-muted-foreground">
-            {t('settings.contextWindow.defaultHint')}
+        <div className="grid max-w-2xl gap-3 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="default-context-window">{t('settings.contextWindow.default')}</Label>
+            <div className="flex items-center gap-2">
+              <Input
+                id="default-context-window"
+                type="number"
+                min={0.001}
+                step={0.001}
+                value={contextWindow}
+                onChange={(e) => setContextWindow(e.target.value)}
+                aria-describedby="default-context-window-unit default-context-window-hint"
+              />
+              <span id="default-context-window-unit" className="text-sm text-muted-foreground">K</span>
+            </div>
+            <div id="default-context-window-hint" className="text-xs text-muted-foreground">
+              {t('settings.contextWindow.defaultHint')}
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="context-compression-percent">{t('settings.contextWindow.compressPercent')}</Label>
+            <div className="flex items-center gap-2">
+              <Input
+                id="context-compression-percent"
+                type="number"
+                min={0}
+                max={100}
+                step="any"
+                value={compressionPercent}
+                onChange={(e) => setCompressionPercent(e.target.value)}
+                aria-describedby="context-compression-percent-unit context-compression-percent-hint"
+              />
+              <span id="context-compression-percent-unit" className="text-sm text-muted-foreground">%</span>
+            </div>
+            <div id="context-compression-percent-hint" className="text-xs text-muted-foreground">
+              {t('settings.contextWindow.compressPercentHint')}
+            </div>
           </div>
         </div>
         <div className="space-y-1.5">
@@ -1209,16 +1214,19 @@ export default function SettingsPage() {
                   <Label htmlFor={`endpoint-context-window-${ep.id}`} className="text-xs font-normal text-muted-foreground">
                     {t('settings.contextWindow.override')}
                   </Label>
-                  <Input
-                    id={`endpoint-context-window-${ep.id}`}
-                    type="number"
-                    min={1}
-                    step={1}
-                    value={ep.context_window}
-                    placeholder={contextWindow || '128000'}
-                    aria-describedby={`endpoint-context-window-hint-${ep.id}`}
-                    onChange={(e) => updateEndpoint(ep.id, { context_window: e.target.value })}
-                  />
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id={`endpoint-context-window-${ep.id}`}
+                      type="number"
+                      min={0.001}
+                      step={0.001}
+                      value={ep.context_window}
+                      placeholder={contextWindow || DEFAULT_CONTEXT_WINDOW_K}
+                      aria-describedby={`endpoint-context-window-unit-${ep.id} endpoint-context-window-hint-${ep.id}`}
+                      onChange={(e) => updateEndpoint(ep.id, { context_window: e.target.value })}
+                    />
+                    <span id={`endpoint-context-window-unit-${ep.id}`} className="text-sm text-muted-foreground">K</span>
+                  </div>
                   <div id={`endpoint-context-window-hint-${ep.id}`} className="text-xs text-muted-foreground">
                     {t('settings.contextWindow.inherit')}
                   </div>
@@ -1320,12 +1328,12 @@ export default function SettingsPage() {
               </Label>
               <Input
                 type="number"
-                min={4}
+                min={0}
                 max={40}
                 value={subagentMaxTurns}
                 onChange={(e) => {
                   const n = Number(e.target.value)
-                  setSubagentMaxTurns(Number.isFinite(n) ? n : 16)
+                  setSubagentMaxTurns(Number.isFinite(n) ? n : 0)
                 }}
                 title={t('settings.subagent.turnsTitle')}
               />
@@ -1545,31 +1553,6 @@ export default function SettingsPage() {
           <div className="text-xs text-slate-500">{t('settings.cliDir.hint')}</div>
         </div>
         <div className="space-y-1.5">
-          <Label>{t('settings.jadx')}</Label>
-          <div className="flex flex-wrap gap-2">
-            <Input
-              className="min-w-[16rem] flex-1"
-              value={jadxPath}
-              onChange={(e) => setJadxPath(e.target.value)}
-              placeholder={t('settings.jadx.placeholder')}
-            />
-            <Button type="button" variant="outline" disabled={jadxTesting} onClick={testJadx}>
-              {jadxTesting ? t('settings.jadx.detecting') : t('settings.jadx.detect')}
-            </Button>
-          </div>
-          {jadxMsg ? (
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              {jadxOk != null ? (
-                <Badge variant={jadxOk ? 'success' : 'destructive'}>
-                  {jadxOk ? t('common.success') : t('common.fail')}
-                </Badge>
-              ) : null}
-              <span className={jadxOk === false ? 'text-red-300' : 'text-slate-300'}>{jadxMsg}</span>
-            </div>
-          ) : null}
-          <div className="text-xs text-slate-500">{t('settings.jadx.hint')}</div>
-        </div>
-        <div className="space-y-1.5">
           <Label>{t('settings.codegraph')}</Label>
           <div className="flex flex-wrap gap-2">
             <Input
@@ -1579,7 +1562,7 @@ export default function SettingsPage() {
               placeholder={t('settings.codegraph.placeholder')}
             />
             <Button type="button" variant="outline" disabled={codegraphTesting} onClick={testCodegraph}>
-              {codegraphTesting ? t('settings.jadx.detecting') : t('settings.jadx.detect')}
+              {codegraphTesting ? t('settings.tool.detecting') : t('settings.tool.detect')}
             </Button>
           </div>
           {codegraphMsg ? (
@@ -1593,31 +1576,6 @@ export default function SettingsPage() {
             </div>
           ) : null}
           <div className="text-xs text-slate-500">{t('settings.codegraph.hint')}</div>
-        </div>
-        <div className="space-y-1.5">
-          <Label>{t('settings.jarAnalyzer')}</Label>
-          <div className="flex flex-wrap gap-2">
-            <Input
-              className="min-w-[16rem] flex-1"
-              value={jarAnalyzerPath}
-              onChange={(e) => setJarAnalyzerPath(e.target.value)}
-              placeholder={t('settings.jarAnalyzer.placeholder')}
-            />
-            <Button type="button" variant="outline" disabled={jarAnalyzerTesting} onClick={testJarAnalyzer}>
-              {jarAnalyzerTesting ? t('settings.jadx.detecting') : t('settings.jadx.detect')}
-            </Button>
-          </div>
-          {jarAnalyzerMsg ? (
-            <div className="flex flex-wrap items-center gap-2 text-sm">
-              {jarAnalyzerOk != null ? (
-                <Badge variant={jarAnalyzerOk ? 'success' : 'destructive'}>
-                  {jarAnalyzerOk ? t('common.success') : t('common.fail')}
-                </Badge>
-              ) : null}
-              <span className={jarAnalyzerOk === false ? 'text-red-300' : 'text-slate-300'}>{jarAnalyzerMsg}</span>
-            </div>
-          ) : null}
-          <div className="text-xs text-slate-500">{t('settings.jarAnalyzer.hint')}</div>
         </div>
         </CardContent>
       </Card>
@@ -1745,6 +1703,28 @@ export default function SettingsPage() {
           </div>
         </DialogContent>
       </Dialog>
+      <div className="fixed right-5 bottom-5 z-30 flex flex-col gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          aria-label={t('settings.scroll.top')}
+          title={t('settings.scroll.top')}
+          onClick={() => scrollSettings('top')}
+        >
+          <ChevronUpIcon />
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          aria-label={t('settings.scroll.bottom')}
+          title={t('settings.scroll.bottom')}
+          onClick={() => scrollSettings('bottom')}
+        >
+          <ChevronDownIcon />
+        </Button>
+      </div>
     </div>
   )
 }

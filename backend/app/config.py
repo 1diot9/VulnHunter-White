@@ -9,6 +9,8 @@ DATA_DIR = ROOT_DIR / "data"
 PROJECTS_DIR = DATA_DIR / "projects"
 DB_PATH = DATA_DIR / "app.db"
 TEMPLATES_DIR = ROOT_DIR / "templates"
+DEFAULT_CONTEXT_WINDOW = 300_000
+DEFAULT_CONTEXT_COMPRESS_RATIO = 0.75
 
 
 def resolve_repo_path(value: str, *, fallback: str = "") -> Path:
@@ -62,8 +64,8 @@ class Settings(BaseSettings):
     chat_read_timeout_max: float = 600.0
 
     # Context compression: rewrite history with a summary when prompt exceeds this ratio of the window.
-    context_compress_ratio: float = 0.85
-    default_context_window: int = 128000
+    context_compress_ratio: float = DEFAULT_CONTEXT_COMPRESS_RATIO
+    default_context_window: int = DEFAULT_CONTEXT_WINDOW
 
     # Agent defaults
     worker_concurrency: int = 1
@@ -159,20 +161,11 @@ class Settings(BaseSettings):
     cli_tools_poll_sec: int = 15
     timeout_cli_index: int = 900
 
-    # Java decompilation (jadx)
-    jadx_path: str = ""
     # CodeGraph CLI；空则 PATH / data/tools/codegraph，缺失时构建阶段自动安装
     codegraph_path: str = ""
-    jar_analyzer_path: str = ""
     timeout_codegraph_install: int = 300
     timeout_codegraph_index: int = 1800
     timeout_codegraph_query: int = 30
-    timeout_jar_analyzer_install: int = 300
-    timeout_jar_analyzer_index: int = 1800
-    decompile_max_jar_bytes: int = 80 * 1024 * 1024
-    decompile_max_output_bytes: int = 500 * 1024 * 1024
-    decompile_timeout_sec: int = 1800
-    decompile_concurrency: int = 2
 
     # Import bundled MemoBoard showcase (data/projects/11 + showcase/db-seed.json) on startup.
     # Set VULNHUNTER_DEMO_SEED=0 to disable.

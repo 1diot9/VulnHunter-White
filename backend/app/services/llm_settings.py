@@ -39,7 +39,7 @@ _WIRE_ALIASES = {
 DEFAULT_ENDPOINT_INFLIGHT = 6
 DEFAULT_ENDPOINT_WEIGHT = 1.0
 MIN_ENDPOINT_WEIGHT = 0.01
-DEFAULT_SUBAGENT_MAX_TURNS = 16
+DEFAULT_SUBAGENT_MAX_TURNS = 0
 MIN_SUBAGENT_MAX_TURNS = 4
 MAX_SUBAGENT_MAX_TURNS = 40
 _METADATA_HOSTS = frozenset(
@@ -170,6 +170,7 @@ class ResolvedLlm:
     source: str
     endpoint_id: str = ""
     default_context_window: int | None = None
+    context_compress_ratio: float | None = None
 
 
 @dataclass(frozen=True)
@@ -217,11 +218,13 @@ def _clamp_inflight(value: Any, *, default: int = DEFAULT_ENDPOINT_INFLIGHT) -> 
 
 
 def clamp_subagent_max_turns(value: Any, *, default: int = DEFAULT_SUBAGENT_MAX_TURNS) -> int:
-    """Keep unconstrained sub-agent turns inside a short harness budget."""
+    """0 means no turn cap. A positive budget stays inside 4–40."""
     try:
         n = int(value)
     except (TypeError, ValueError):
         n = default
+    if n <= 0:
+        return 0
     return max(MIN_SUBAGENT_MAX_TURNS, min(MAX_SUBAGENT_MAX_TURNS, n))
 
 
@@ -650,15 +653,12 @@ def settings_out_from_row(row: AppSettings) -> SettingsOut:
         default_api_key_set=bool((row.default_api_key or "").strip())
         or any(ep.api_key_set for ep in endpoints),
         context_window=int(row.context_window or settings.default_context_window),
+        context_compress_ratio=row.context_compress_ratio or settings.context_compress_ratio,
         http_proxy=_proxy_for_api(row, "http_proxy", "https_proxy", "http_proxy"),
         chat_proxy=_proxy_for_api(row, "chat_proxy", "chat_proxy"),
         cli_tools_dir=(getattr(row, "cli_tools_dir", None) or "").strip() or "tools/cli",
-        jadx_path=(getattr(row, "jadx_path", None) or "").strip()
-        or (getattr(settings, "jadx_path", None) or "").strip(),
         codegraph_path=(getattr(row, "codegraph_path", None) or "").strip()
         or (getattr(settings, "codegraph_path", None) or "").strip(),
-        jar_analyzer_path=(getattr(row, "jar_analyzer_path", None) or "").strip()
-        or (getattr(settings, "jar_analyzer_path", None) or "").strip(),
         access_token_set=is_access_token_configured(row),
         llm_model_prices=_model_prices_for_settings(row),
         subagent_model=(getattr(row, "subagent_model", None) or "").strip(),
@@ -754,6 +754,7 @@ def resolve_llm(role: LlmRole = "worker", *, project_id: int | None = None) -> R
                 getattr(proj, "llm_model", None) if proj else None
             )
     default_context_window = getattr(row, "context_window", None) or settings.default_context_window
+    context_compress_ratio = getattr(row, "context_compress_ratio", None) or settings.context_compress_ratio
     providers = load_providers_raw(row)
     roles = load_roles_raw(row)
     assignment = roles.get(role) if isinstance(roles.get(role), dict) else {}
@@ -783,6 +784,7 @@ def resolve_llm(role: LlmRole = "worker", *, project_id: int | None = None) -> R
                 source=f"provider:{provider_id}" + ("+project" if project_model else ""),
                 endpoint_id=first.id,
                 default_context_window=default_context_window,
+                context_compress_ratio=context_compress_ratio,
             )
         base_url = assert_safe_llm_base_url(str(provider.get("base_url") or ""))
         api_key = str(provider.get("api_key") or "").strip()
@@ -798,6 +800,7 @@ def resolve_llm(role: LlmRole = "worker", *, project_id: int | None = None) -> R
             api_key=api_key,
             source=f"provider:{provider_id}" + ("+project" if project_model else ""),
             default_context_window=default_context_window,
+            context_compress_ratio=context_compress_ratio,
         )
 
     # Fallback defaults
@@ -812,6 +815,7 @@ def resolve_llm(role: LlmRole = "worker", *, project_id: int | None = None) -> R
             source="default" + ("+project" if project_model else ""),
             endpoint_id=first.id,
             default_context_window=default_context_window,
+            context_compress_ratio=context_compress_ratio,
         )
     base_url = (
         assert_safe_llm_base_url((row.default_base_url if row else "") or "")
@@ -826,6 +830,7 @@ def resolve_llm(role: LlmRole = "worker", *, project_id: int | None = None) -> R
         api_key=api_key,
         source="default" + ("+project" if project_model else ""),
         default_context_window=default_context_window,
+        context_compress_ratio=context_compress_ratio,
     )
 
 
@@ -835,14 +840,13 @@ def bind_llm_to_endpoint(llm: ResolvedLlm, endpoint: PoolEndpoint) -> ResolvedLl
         model = llm.model
     else:
         model = (endpoint.model or "").strip() or llm.model
-    return ResolvedLlm(
+    return replace(
+        llm,
         base_url=endpoint.base_url,
         wire_api=normalize_wire_api(endpoint.wire_api or llm.wire_api),
         model=model,
         api_key=endpoint.api_key,
-        source=llm.source,
         endpoint_id=endpoint.id,
-        default_context_window=llm.default_context_window,
     )
 
 

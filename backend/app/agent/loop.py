@@ -1919,7 +1919,11 @@ class AgentLoop:
 
     def _compress_if_needed(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]]) -> None:
         if not needs_compress(
-            messages, self.context_window, tools=tools, last_prompt_tokens=self._last_prompt_tokens
+            messages,
+            self.context_window,
+            tools=tools,
+            last_prompt_tokens=self._last_prompt_tokens,
+            compress_ratio=self.llm.context_compress_ratio,
         ):
             return
         est = estimate_tokens(messages, tools)

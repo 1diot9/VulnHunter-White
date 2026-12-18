@@ -116,7 +116,10 @@ def test_execute_subagent_returns_child_text(tmp_env, project, monkeypatch):
             assert self.kwargs["phase_run_id"] is None
             assert self.kwargs["silent"] is True
             assert self.kwargs["finish_on_text"] is True
-            assert self.kwargs["max_turns"] == 16
+            from app.config import settings
+
+            assert self.kwargs["max_turns"] == 0
+            assert self.kwargs["timeout_sec"] == settings.timeout_worker_round
             out = LoopResult(ok=True, state={})
             out.stop_reason = "subagent_done"
             out.final_text = "结论：匿名过滤器放行 /api/ping。证据：src/Auth.java:12"
@@ -178,7 +181,9 @@ def test_subagent_settings_roundtrip(tmp_env):
 
     from app.main import app
 
-    assert clamp_subagent_max_turns(None) == 16
+    assert clamp_subagent_max_turns(None) == 0
+    assert clamp_subagent_max_turns(0) == 0
+    assert clamp_subagent_max_turns(-3) == 0
     assert clamp_subagent_max_turns(1) == 4
     assert clamp_subagent_max_turns(99) == 40
     pinned = pin_subagent_model(
@@ -197,7 +202,13 @@ def test_subagent_settings_roundtrip(tmp_env):
     with TestClient(app) as client:
         body = client.get("/api/settings").json()
         assert body["subagent_model"] == ""
-        assert body["subagent_max_turns"] == 16
+        assert body["subagent_max_turns"] == 0
+        unlimited = client.put(
+            "/api/settings",
+            json={"subagent_model": "gpt-sub", "subagent_max_turns": 0},
+        )
+        assert unlimited.status_code == 200
+        assert unlimited.json()["subagent_max_turns"] == 0
         updated = client.put(
             "/api/settings",
             json={"subagent_model": "gpt-sub", "subagent_max_turns": 2},

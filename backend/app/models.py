@@ -19,7 +19,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 from sqlalchemy.pool import NullPool
 
-from .config import DB_PATH
+from .config import DB_PATH, DEFAULT_CONTEXT_WINDOW
 
 
 def utcnow() -> datetime:
@@ -46,20 +46,20 @@ class AppSettings(Base):
     default_model: Mapped[str | None] = mapped_column(String(256), nullable=True)
     default_base_url: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     default_api_key: Mapped[str | None] = mapped_column(Text, nullable=True)
-    context_window: Mapped[int] = mapped_column(Integer, default=128000)
+    context_window: Mapped[int] = mapped_column(Integer, default=DEFAULT_CONTEXT_WINDOW)
+    context_compress_ratio: Mapped[float | None] = mapped_column(Float, nullable=True)
     http_proxy: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     chat_proxy: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     cli_tools_dir: Mapped[str | None] = mapped_column(String(1024), nullable=True)
-    jadx_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     codegraph_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
-    jar_analyzer_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     # SHA-256 hex of the global access token. None = fall back to VULNHUNTER_ACCESS_TOKEN.
     access_token_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     # JSON object: model name -> {input_per_million, output_per_million, cache_per_million} (USD / 1M tokens)
     llm_model_prices: Mapped[str | None] = mapped_column(Text, nullable=True)
     # Unconstrained sub-agent defaults. Empty model follows the parent session model.
+    # subagent_max_turns 0 means no turn cap.
     subagent_model: Mapped[str | None] = mapped_column(String(256), nullable=True)
-    subagent_max_turns: Mapped[int] = mapped_column(Integer, default=16)
+    subagent_max_turns: Mapped[int] = mapped_column(Integer, default=0)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
@@ -488,6 +488,7 @@ _schema_lock = threading.Lock()
 # SQLite 里是 NOT NULL 且没有库级 DEFAULT，当前模型 INSERT 不写这些列就会 500。
 _LEGACY_DROPPED_COLUMNS: dict[str, tuple[str, ...]] = {
     "projects": ("source_baseline_status",),
+    "app_settings": ("jar_analyzer_path",),
 }
 
 # Windows: use forward slashes so sqlite3 does not mis-parse drive paths.
@@ -524,18 +525,17 @@ def _ensure_columns() -> None:
             "fix_concurrency": "INTEGER DEFAULT 1",
             "llm_thread_limit": "INTEGER DEFAULT 6",
             "llm_min_request_interval_sec": "REAL DEFAULT 2.0",
+            "context_compress_ratio": "REAL",
             "fofa_key": "TEXT",
             "fofa_base_url": "VARCHAR(1024)",
             "http_proxy": "VARCHAR(1024)",
             "chat_proxy": "VARCHAR(1024)",
             "cli_tools_dir": "VARCHAR(1024)",
-            "jadx_path": "VARCHAR(1024)",
             "codegraph_path": "VARCHAR(1024)",
-            "jar_analyzer_path": "VARCHAR(1024)",
             "access_token_hash": "TEXT",
             "llm_model_prices": "TEXT",
             "subagent_model": "VARCHAR(256)",
-            "subagent_max_turns": "INTEGER DEFAULT 16",
+            "subagent_max_turns": "INTEGER DEFAULT 0",
         },
         "file_weights": {
             "claimed_at": "DATETIME",
@@ -636,6 +636,11 @@ def _ensure_columns() -> None:
             for name, ddl in cols.items():
                 if name not in existing:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+            if table == "app_settings" and "context_compress_ratio" not in existing:
+                conn.execute(
+                    text("UPDATE app_settings SET context_window = :window WHERE context_window = 128000"),
+                    {"window": DEFAULT_CONTEXT_WINDOW},
+                )
 
 
 def _sql_ident(name: str) -> str:

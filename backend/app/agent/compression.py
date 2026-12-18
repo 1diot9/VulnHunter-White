@@ -55,8 +55,11 @@ def needs_compress(
     context_window: int,
     tools: list[dict[str, Any]] | None = None,
     last_prompt_tokens: int = 0,
+    *,
+    compress_ratio: float | None = None,
 ) -> bool:
-    threshold = int(context_window * settings.context_compress_ratio)
+    ratio = settings.context_compress_ratio if compress_ratio is None else compress_ratio
+    threshold = int(context_window * ratio)
     if last_prompt_tokens >= threshold:
         return True
     return estimate_tokens(messages, tools) >= threshold

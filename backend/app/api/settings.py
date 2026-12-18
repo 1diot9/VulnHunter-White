@@ -17,10 +17,6 @@ from ..schemas import (
     GithubTestOut,
     CodegraphProbeIn,
     CodegraphTestOut,
-    JarAnalyzerProbeIn,
-    JarAnalyzerTestOut,
-    JadxProbeIn,
-    JadxTestOut,
     AppUpdateApplyOut,
     AppUpdateApplyIn,
     AppUpdateStatusOut,
@@ -138,18 +134,16 @@ def update_settings(body: SettingsUpdate) -> SettingsOut:
                     apply_endpoints_to_settings_row(row, eps)
         if body.context_window is not None:
             row.context_window = int(body.context_window)
+        if body.context_compress_ratio is not None:
+            row.context_compress_ratio = body.context_compress_ratio
         if body.http_proxy is not None:
             row.http_proxy = (body.http_proxy or "").strip()
         if body.chat_proxy is not None:
             row.chat_proxy = (body.chat_proxy or "").strip()
         if body.cli_tools_dir is not None:
             row.cli_tools_dir = (body.cli_tools_dir or "").strip() or None
-        if body.jadx_path is not None:
-            row.jadx_path = (body.jadx_path or "").strip() or None
         if body.codegraph_path is not None:
             row.codegraph_path = (body.codegraph_path or "").strip() or None
-        if body.jar_analyzer_path is not None:
-            row.jar_analyzer_path = (body.jar_analyzer_path or "").strip() or None
         if body.llm_model_prices is not None:
             apply_model_prices_to_row(
                 row,
@@ -278,28 +272,12 @@ def probe_github_test(body: GithubProbeIn) -> GithubTestOut:
     return test_github_connectivity(body)
 
 
-@router.post("/jadx/test", response_model=JadxTestOut)
-def probe_jadx_test(body: JadxProbeIn) -> JadxTestOut:
-    from ..services.decompile_java import probe_jadx
-
-    result = probe_jadx(body.jadx_path)
-    return JadxTestOut(**result)
-
-
 @router.post("/codegraph/test", response_model=CodegraphTestOut)
 def probe_codegraph_test(body: CodegraphProbeIn) -> CodegraphTestOut:
     from ..code_intelligence.cli import probe_codegraph
 
     result = probe_codegraph(body.codegraph_path)
     return CodegraphTestOut(**result)
-
-
-@router.post("/jar-analyzer/test", response_model=JarAnalyzerTestOut)
-def probe_jar_analyzer_test(body: JarAnalyzerProbeIn) -> JarAnalyzerTestOut:
-    from ..code_intelligence.jar_cli import probe_jar_analyzer
-
-    result = probe_jar_analyzer(body.jar_analyzer_path)
-    return JarAnalyzerTestOut(**result)
 
 
 @router.post("/logs/purge", response_model=LiveLogPurgeOut)

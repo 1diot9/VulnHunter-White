@@ -87,10 +87,12 @@ export const settingsPack = {
     'settings.subagent.label': '默认子 Agent',
     'settings.subagent.modelPlaceholder': '留空跟随主 Agent 模型',
     'settings.subagent.modelTitle': '无约束扫描子 Agent 使用的模型；留空则跟随主 Agent',
-    'settings.subagent.turnsTitle': '每个子 Agent 最多轮次，范围 4–40',
+    'settings.subagent.turnsTitle': '每个子 Agent 最多轮次。0 为不限制，正数限制在 4–40',
     'settings.subagent.turnsPlaceholder': '轮次',
     'settings.subagent.hint':
-      '仅无约束扫描使用。主 Agent 可同时派出最多 2 个子 Agent，各自隔离上下文并返回结论。模型留空时跟随主 Agent；模型商池里填了相同模型名的端点会优先分配。右侧为每个子 Agent 的最大轮次。',
+      '仅无约束扫描使用。主 Agent 可同时派出最多 2 个子 Agent，各自隔离上下文并返回结论。模型留空时跟随主 Agent；模型商池里填了相同模型名的端点会优先分配。右侧轮次填 0 表示不限制（默认），填正数时限制在 4–40。',
+    'settings.scroll.top': '回到顶部',
+    'settings.scroll.bottom': '滚到底部',
     'settings.fallbackModel': '回退模型',
     'settings.fallbackHint': '端点未填模型时使用；项目级模型仍优先于端点与回退模型。',
     'settings.pricing.label': '模型单价（$ / 100 万 Token）',
@@ -108,11 +110,14 @@ export const settingsPack = {
       '各端点可单独拉取 / 连通测试并选模型。拉取走 GET /models，连通测试发一条极短 POST /responses。',
     'settings.probe.hint.chat':
       '各端点可单独拉取 / 连通测试并选模型。拉取走 GET /models，连通测试发一条极短 chat/completions。',
-    'settings.contextWindow.default': '全局默认上下文窗口（token）',
-    'settings.contextWindow.defaultHint': '用于计算上下文压缩阈值，未设置覆盖的端点均使用此值。',
-    'settings.contextWindow.override': '上下文窗口覆盖（token）',
+    'settings.contextWindow.default': '全局默认上下文窗口',
+    'settings.contextWindow.defaultHint': '未设置覆盖的端点均使用此值。',
+    'settings.contextWindow.compressPercent': '上下文压缩触发百分比',
+    'settings.contextWindow.compressPercentHint': '用量达到当前端点窗口的此比例时触发压缩，所有端点共用。',
+    'settings.contextWindow.invalidPercent': '压缩触发百分比须大于 0 且不超过 100。',
+    'settings.contextWindow.override': '上下文窗口覆盖',
     'settings.contextWindow.inherit': '留空时继承全局默认。',
-    'settings.contextWindow.invalid': '上下文窗口须填写正整数。端点覆盖也可以留空。',
+    'settings.contextWindow.invalid': '上下文窗口须大于 0 K，最多保留三位小数。端点覆盖也可以留空。',
     'settings.github.configured': 'GitHub PAT（已配置，留空不改）',
     'settings.github.private': 'GitHub PAT（私有仓）',
     'settings.github.hint':
@@ -130,22 +135,12 @@ export const settingsPack = {
     'settings.cliDir': 'CLI 工具目录',
     'settings.cliDir.hint':
       'Reviewer 用 SearchTools 搜索这里已索引的 CLI。每个子目录是一个工具。相对路径相对仓库根目录。后台轮询扫描，静默 Agent（最多 30 轮）生成描述；日志写在该子目录的 agent.log.jsonl。',
-    'settings.jadx': 'jadx 路径',
-    'settings.jadx.placeholder': '留空则使用 PATH 上的 jadx / jadx.bat',
-    'settings.jadx.detecting': '检测中…',
-    'settings.jadx.detect': '检测',
-    'settings.jadx.hint':
-      'Recon / Worker / Reviewer 的 DecompileJava 调用此二进制。检测跑 jadx --version，使用当前表单路径（空则已保存配置或 PATH），不会自动保存。也可设环境变量 VULNHUNTER_JADX_PATH。',
+    'settings.tool.detecting': '检测中…',
+    'settings.tool.detect': '检测',
     'settings.codegraph': 'CodeGraph 路径',
     'settings.codegraph.placeholder': '留空则自动检测或在构建时安装',
     'settings.codegraph.hint':
       '代码库用此 CLI 给 src/ 建源码图。仅当项目勾选「代码库」且地图 Agent 点名 codegraph 后才构建；未安装时会自动装到 data/tools/codegraph。也可设 VULNHUNTER_CODEGRAPH_PATH。',
-    'settings.jarAnalyzer': 'Jar Analyzer Engine 路径',
-    'settings.jarAnalyzer.placeholder': '留空则自动检测或在构建时安装',
-    'settings.jarAnalyzer.hint':
-      '代码库用此 fat jar 给点名业务 jar 建字节码调用图。需本机 java（JAVA_HOME / PATH / VULNHUNTER_MCP_JAVA）。未安装时自动下载到 data/tools/jar-analyzer。也可设 VULNHUNTER_JAR_ANALYZER_PATH。',
-    'settings.jarAnalyzer.missing': '未找到 jar-analyzer-engine',
-    'settings.jarAnalyzer.timeout': 'Jar Analyzer 检测超时，请稍后重试。',
 
     'settings.log.title': '实时日志清理',
     'settings.log.hint':
@@ -183,9 +178,6 @@ export const settingsPack = {
     'settings.conn.timeout': '连通测试超时，请稍后重试。',
     'settings.fofa.timeout': 'FOFA 连通测试超时，请稍后重试。',
     'settings.github.timeout': 'GitHub 连通测试超时，请稍后重试。',
-    'settings.jadx.fail': '检测失败',
-    'settings.jadx.available': '可用',
-    'settings.jadx.timeout': 'jadx 检测超时，请稍后重试。',
     'settings.codegraph.missing': '未找到 codegraph',
     'settings.codegraph.timeout': 'CodeGraph 检测超时，请稍后重试。',
     'settings.log.timeout': '日志清理超时，文件较多时请稍后重试。',
@@ -378,10 +370,12 @@ export const settingsPack = {
     'settings.subagent.label': 'Default sub-agent',
     'settings.subagent.modelPlaceholder': 'Empty follows the parent agent model',
     'settings.subagent.modelTitle': 'Model used by unconstrained sub-agents; empty follows the parent',
-    'settings.subagent.turnsTitle': 'Max turns per sub-agent, 4–40',
+    'settings.subagent.turnsTitle': 'Max turns per sub-agent. 0 means no limit; a positive value is clamped to 4–40',
     'settings.subagent.turnsPlaceholder': 'Turns',
     'settings.subagent.hint':
-      'Unconstrained scan only. The parent agent may run up to 2 sub-agents at once. Each has an isolated context and returns a conclusion. An empty model follows the parent; endpoints that advertise the same model name are preferred. The number is the max turns per sub-agent.',
+      'Unconstrained scan only. The parent agent may run up to 2 sub-agents at once. Each has an isolated context and returns a conclusion. An empty model follows the parent; endpoints that advertise the same model name are preferred. Turns: 0 means no limit (the default); a positive value is clamped to 4–40.',
+    'settings.scroll.top': 'Scroll to top',
+    'settings.scroll.bottom': 'Scroll to bottom',
     'settings.fallbackModel': 'Fallback model',
     'settings.fallbackHint':
       'Used when an endpoint has no model. Project-level model still wins over endpoint and fallback.',
@@ -400,11 +394,14 @@ export const settingsPack = {
       'Each endpoint can fetch models / test connectivity and pick a model. Fetch uses GET /models; the test sends a tiny POST /responses.',
     'settings.probe.hint.chat':
       'Each endpoint can fetch models / test connectivity and pick a model. Fetch uses GET /models; the test sends a tiny chat/completions request.',
-    'settings.contextWindow.default': 'Default context window (tokens)',
-    'settings.contextWindow.defaultHint': 'Used to calculate the compression threshold for endpoints without an override.',
-    'settings.contextWindow.override': 'Context window override (tokens)',
+    'settings.contextWindow.default': 'Default context window',
+    'settings.contextWindow.defaultHint': 'Used by endpoints without an override.',
+    'settings.contextWindow.compressPercent': 'Context compression threshold',
+    'settings.contextWindow.compressPercentHint': 'Compresses at this percentage of the active endpoint’s context window. Applies to all endpoints.',
+    'settings.contextWindow.invalidPercent': 'Enter a compression percentage greater than 0 and at most 100.',
+    'settings.contextWindow.override': 'Context window override',
     'settings.contextWindow.inherit': 'Leave blank to use the global default.',
-    'settings.contextWindow.invalid': 'Enter positive integers for context windows. Endpoint overrides can also be blank.',
+    'settings.contextWindow.invalid': 'Enter a context window greater than 0 K with up to three decimal places. Endpoint overrides can also be blank.',
     'settings.github.configured': 'GitHub PAT (configured; leave blank to keep)',
     'settings.github.private': 'GitHub PAT (private repos)',
     'settings.github.hint':
@@ -423,22 +420,12 @@ export const settingsPack = {
     'settings.cliDir': 'CLI tools directory',
     'settings.cliDir.hint':
       'Reviewer SearchTools looks up CLIs indexed here. Each subdirectory is one tool. Relative paths are from the repo root. A background scan runs a silent Agent (up to 30 rounds) to write descriptions; logs go to agent.log.jsonl in that subdirectory.',
-    'settings.jadx': 'jadx path',
-    'settings.jadx.placeholder': 'Empty uses jadx / jadx.bat on PATH',
-    'settings.jadx.detecting': 'Checking…',
-    'settings.jadx.detect': 'Check',
-    'settings.jadx.hint':
-      'DecompileJava for Recon / Worker / Reviewer calls this binary. The check runs jadx --version with the path on this form (empty uses saved settings or PATH) and does not auto-save. You can also set VULNHUNTER_JADX_PATH.',
+    'settings.tool.detecting': 'Checking…',
+    'settings.tool.detect': 'Check',
     'settings.codegraph': 'CodeGraph path',
     'settings.codegraph.placeholder': 'Empty = auto-detect or install at build time',
     'settings.codegraph.hint':
       'Code intel uses this CLI to graph src/. Builds only after the project enables Code Intelligence and the map Agent names codegraph; if missing it auto-installs to data/tools/codegraph. You can also set VULNHUNTER_CODEGRAPH_PATH.',
-    'settings.jarAnalyzer': 'Jar Analyzer Engine path',
-    'settings.jarAnalyzer.placeholder': 'Empty = auto-detect or install at build time',
-    'settings.jarAnalyzer.hint':
-      'Code intel uses this fat jar to build bytecode call graphs for MarkBusinessJar business jars. Requires java (JAVA_HOME / PATH / VULNHUNTER_MCP_JAVA). Auto-downloads to data/tools/jar-analyzer if missing. You can also set VULNHUNTER_JAR_ANALYZER_PATH.',
-    'settings.jarAnalyzer.missing': 'jar-analyzer-engine not found',
-    'settings.jarAnalyzer.timeout': 'Jar Analyzer check timed out. Try again later.',
 
     'settings.log.title': 'Live log cleanup',
     'settings.log.hint':
@@ -476,9 +463,6 @@ export const settingsPack = {
     'settings.conn.timeout': 'Connection test timed out. Try again later.',
     'settings.fofa.timeout': 'FOFA connection test timed out. Try again later.',
     'settings.github.timeout': 'GitHub connection test timed out. Try again later.',
-    'settings.jadx.fail': 'Check failed',
-    'settings.jadx.available': 'Available',
-    'settings.jadx.timeout': 'jadx check timed out. Try again later.',
     'settings.codegraph.missing': 'codegraph not found',
     'settings.codegraph.timeout': 'CodeGraph check timed out. Try again later.',
     'settings.log.timeout': 'Log purge timed out. Retry if there are many files.',

@@ -55,9 +55,38 @@ def test_subagent_settings_columns_added_to_legacy_database(tmp_env):
     with Session() as db:
         legacy = db.query(models.AppSettings).first()
         assert legacy.subagent_model is None
-        assert legacy.subagent_max_turns == 16
+        assert legacy.subagent_max_turns == 0
         db.add(models.AppSettings())
         db.commit()
+
+
+def test_context_settings_migrate_legacy_default_once(tmp_env):
+    models, engine, Session = tmp_env["models"], tmp_env["engine"], tmp_env["Session"]
+    with Session() as db:
+        legacy_default = models.AppSettings(context_window=128_000)
+        legacy_custom = models.AppSettings(context_window=64_000)
+        db.add_all([legacy_default, legacy_custom])
+        db.flush()
+        default_id, custom_id = legacy_default.id, legacy_custom.id
+        db.commit()
+
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE app_settings DROP COLUMN context_compress_ratio"))
+    models.ensure_schema()
+    with Session() as db:
+        updated = db.get(models.AppSettings, default_id)
+        assert updated.context_window == 300_000
+        assert updated.context_compress_ratio is None
+        assert db.get(models.AppSettings, custom_id).context_window == 64_000
+        updated.context_window = 128_000
+        updated.context_compress_ratio = 0.8
+        db.commit()
+
+    models.ensure_schema()
+    with Session() as db:
+        updated = db.get(models.AppSettings, default_id)
+        assert updated.context_window == 128_000
+        assert updated.context_compress_ratio == 0.8
 
 
 def test_legacy_source_baseline_status_is_dropped_and_insert_works(tmp_env):
@@ -117,3 +146,20 @@ def test_legacy_source_baseline_status_with_rows_is_dropped(tmp_env, project):
         db.commit()
         db.refresh(extra)
         assert extra.id != project
+
+
+def test_legacy_jar_analyzer_path_is_dropped_and_insert_works(tmp_env):
+    models = tmp_env["models"]
+    engine = tmp_env["engine"]
+    Session = tmp_env["Session"]
+
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE app_settings ADD COLUMN jar_analyzer_path VARCHAR(1024)"))
+    models.ensure_schema()
+    insp = inspect(engine)
+    insp.clear_cache()
+    assert "jar_analyzer_path" not in {c["name"] for c in insp.get_columns("app_settings")}
+
+    with Session() as db:
+        db.add(models.AppSettings())
+        db.commit()

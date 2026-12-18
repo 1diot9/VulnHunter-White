@@ -88,6 +88,15 @@ def test_needs_compress_uses_last_prompt_tokens(monkeypatch):
     assert needs_compress(msgs, 1000, last_prompt_tokens=10) is False
 
 
+def test_needs_compress_uses_configured_ratio(monkeypatch):
+    monkeypatch.setattr(settings, "context_compress_ratio", 0.75)
+    messages = [{"role": "user", "content": "test"}]
+    assert not needs_compress(messages, 300_000, last_prompt_tokens=224_999)
+    assert needs_compress(messages, 300_000, last_prompt_tokens=225_000)
+    assert not needs_compress(messages, 64_000, last_prompt_tokens=51_199, compress_ratio=0.8)
+    assert needs_compress(messages, 64_000, last_prompt_tokens=51_200, compress_ratio=0.8)
+
+
 def test_needs_compress_includes_tools(monkeypatch):
     monkeypatch.setattr(settings, "context_compress_ratio", 0.5)
     msgs = [{"role": "user", "content": "hi"}]
