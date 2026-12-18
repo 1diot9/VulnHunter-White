@@ -1300,6 +1300,18 @@ export default function SettingsPage() {
                     {ep.disabled ? t('settings.pool.notAllocated') : ''}
                   </span>
                 </div>
+                {probeMsg && probeEndpointId === ep.id ? (
+                  <div role="status" className="flex items-start gap-2 text-sm">
+                    {probeOk != null ? (
+                      <Badge variant={probeOk ? 'success' : 'destructive'}>
+                        {probeOk ? t('common.success') : t('common.fail')}
+                      </Badge>
+                    ) : null}
+                    <span className={probeOk === false ? 'text-red-300' : 'text-slate-300'}>
+                      {probeMsg}
+                    </span>
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>
@@ -1350,27 +1362,13 @@ export default function SettingsPage() {
               placeholder="gpt-4o"
             />
             <div className="text-xs text-slate-500">{t('settings.fallbackHint')}</div>
-            {probeMsg ? (
-              <div className="flex items-start gap-2 text-sm">
-                {probeOk != null ? (
-                  <Badge variant={probeOk ? 'success' : 'destructive'}>
-                    {probeOk ? t('common.success') : t('common.fail')}
-                  </Badge>
-                ) : null}
-                <span className={probeOk === false ? 'text-red-300' : 'text-slate-300'}>
-                  {probeEndpointId ? `[${probeEndpointId}] ` : ''}
-                  {probeMsg}
-                </span>
-              </div>
-            ) : (
-              <div className="text-xs text-slate-500">
-                {wireApi === 'anthropic'
-                  ? t('settings.probe.hint.anthropic')
-                  : wireApi === 'responses'
-                    ? t('settings.probe.hint.responses')
-                    : t('settings.probe.hint.chat')}
-              </div>
-            )}
+            <div className="text-xs text-slate-500">
+              {wireApi === 'anthropic'
+                ? t('settings.probe.hint.anthropic')
+                : wireApi === 'responses'
+                  ? t('settings.probe.hint.responses')
+                  : t('settings.probe.hint.chat')}
+            </div>
           </div>
         </div>
         </CardContent>
