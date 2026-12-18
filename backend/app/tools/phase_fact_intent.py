@@ -56,6 +56,7 @@ def _fact(ctx, args: dict[str, Any]) -> dict[str, Any]:
             str(args.get("text") or args.get("fact") or ""),
             str(args.get("tag") or ""),
             str(args.get("see") or ""),
+            args.get("vuln", False),
         )
     except FigError as exc:
         return _fail(exc)
@@ -64,6 +65,7 @@ def _fact(ctx, args: dict[str, Any]) -> dict[str, Any]:
         "message": (
             f"已写入 {result['id']}。猜测和下一步方向另开意图，不要写进事实。"
             "未形成漏洞是正常结论，不要为了凑漏洞继续扩查。"
+            "动态确认只在确有动态验证证据时使用；漏洞事实可用 vuln=true 加红框。"
         ),
     }
 
@@ -143,7 +145,9 @@ def register_fact_intent_tools() -> None:
             name="FigFact",
             description=(
                 "向事实-意图图追加一条事实。source 为 G0（起点事实）或一条开放意图。"
-                "一条意图只能产生一条事实。tag 只能是 静（静态确认）或 负（明确范围内已排除）。"
+                "一条意图只能产生一条事实。tag 只能是 静（静态确认）、动（动态确认）或 负（明确范围内已排除）。"
+                "只有本轮确有动态验证证据时才用 动；仅静态审计或只是准备交给 Reviewer 动态验证时用 静。"
+                "vuln 为 true 时给对应漏洞事实加红框；仅用于已经形成并提交的漏洞结论，不要给候选或排除项加标记。"
                 "静态候选写在正文里（状态=静态候选），不要用其它标签。"
                 "see 可选，不含空格。证据文件用 workspace/fact-intent/evidence/ 下的相对路径；"
                 "要让后续轮次读总结时，改为已存在的 workspace/rounds/unconstrained-round-N.md，"
@@ -159,7 +163,11 @@ def register_fact_intent_tools() -> None:
                         "type": "string",
                         "description": "结论；证据=路径:行号；范围=…；条件=…；缺口=…",
                     },
-                    "tag": {"type": "string", "enum": ["静", "负"]},
+                    "tag": {"type": "string", "enum": ["静", "动", "负"]},
+                    "vuln": {
+                        "type": "boolean",
+                        "description": "是否为已形成并提交的漏洞事实；true 在图中显示红框。默认 false。",
+                    },
                     "see": {
                         "type": "string",
                         "description": "证据相对路径，或已存在的无约束总结路径。可空。",

@@ -161,6 +161,8 @@ class Project(Base):
     max_token_usage: Mapped[int] = mapped_column(Integer, default=0)
     # 项目 LLM 费用上限（美元估算）；0 = 不限制
     max_llm_spend_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    # 预算耗尽后仅继续审核已有待审/返修漏洞，队列清空后再暂停
+    continue_review_on_budget_exhausted: Mapped[bool] = mapped_column(Boolean, default=False)
     # 重启时同步上游失败原因；成功或未检查则为空
     source_sync_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     # 最近一次成功拉取上游的说明（提交与变更摘要）；无更新则保留上次
@@ -580,6 +582,7 @@ def _ensure_columns() -> None:
             "recon_hint": "TEXT",
             "max_token_usage": "INTEGER DEFAULT 0",
             "max_llm_spend_usd": "REAL DEFAULT 0",
+            "continue_review_on_budget_exhausted": "BOOLEAN DEFAULT 0",
             "code_intel_enabled": "BOOLEAN DEFAULT 0",
             "code_intel_status": "VARCHAR(32) DEFAULT 'pending'",
             "code_intel_done": "BOOLEAN DEFAULT 0",

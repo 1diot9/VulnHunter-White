@@ -440,6 +440,7 @@ class ProjectCreate(BaseModel):
     worker_hint: str = Field(default="", max_length=WORKER_HINT_MAX)
     recon_hint: str = Field(default="", max_length=RECON_HINT_MAX)
     max_llm_spend_usd: float = Field(default=0, ge=0, le=1_000_000_000)
+    continue_review_on_budget_exhausted: bool = False
 
 
 class ProjectUpdate(BaseModel):
@@ -467,6 +468,7 @@ class ProjectUpdate(BaseModel):
     worker_hint: str | None = Field(default=None, max_length=WORKER_HINT_MAX)
     recon_hint: str | None = Field(default=None, max_length=RECON_HINT_MAX)
     max_llm_spend_usd: float | None = Field(default=None, ge=0, le=1_000_000_000)
+    continue_review_on_budget_exhausted: bool | None = None
 
 
 class WeightExtOut(BaseModel):
@@ -524,6 +526,7 @@ class ProjectOut(BaseModel):
     worker_hint: str = ""
     recon_hint: str = ""
     max_llm_spend_usd: float = 0
+    continue_review_on_budget_exhausted: bool = False
     llm_spend_usd: float = 0
     source_sync_error: str | None = None
     source_sync_notice: str | None = None
@@ -613,6 +616,7 @@ class ProjectListItemOut(BaseModel):
     recon_mark_enabled: bool = True
     llm_model: str = ""
     max_llm_spend_usd: float = 0
+    continue_review_on_budget_exhausted: bool = False
     llm_spend_usd: float = 0
     source_sync_error: str | None = None
     source_sync_notice: str | None = None

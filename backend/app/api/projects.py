@@ -448,6 +448,9 @@ def _project_out(
         bounty_focus=load_bounty_focus(getattr(p, "bounty_focus", None)),
         recon_hint=(getattr(p, "recon_hint", None) or "").strip(),
         max_llm_spend_usd=float(getattr(p, "max_llm_spend_usd", 0) or 0),
+        continue_review_on_budget_exhausted=bool(
+            getattr(p, "continue_review_on_budget_exhausted", False)
+        ),
         llm_spend_usd=float(summary.get("llm_spend_usd") or 0),
         source_sync_error=(getattr(p, "source_sync_error", None) or "").strip() or None,
         source_sync_notice=(getattr(p, "source_sync_notice", None) or "").strip() or None,
@@ -538,6 +541,9 @@ def _project_list_out(
         recon_mark_enabled=bool(getattr(p, "recon_mark_enabled", True)),
         llm_model=normalize_project_llm_model(getattr(p, "llm_model", None)) or "",
         max_llm_spend_usd=float(getattr(p, "max_llm_spend_usd", 0) or 0),
+        continue_review_on_budget_exhausted=bool(
+            getattr(p, "continue_review_on_budget_exhausted", False)
+        ),
         llm_spend_usd=float(summary.get("llm_spend_usd") or 0),
         source_sync_error=(getattr(p, "source_sync_error", None) or "").strip() or None,
         source_sync_notice=(getattr(p, "source_sync_notice", None) or "").strip() or None,
@@ -941,6 +947,7 @@ def create_project_github(body: ProjectCreate) -> ProjectOut:
             worker_hint=worker_hint or None,
             recon_hint=recon_hint or None,
             max_llm_spend_usd=max_llm_spend_usd,
+            continue_review_on_budget_exhausted=bool(body.continue_review_on_budget_exhausted),
             **code_intel_create_fields(enabled=bool(body.code_intel_enabled)),
         )
         if custom_preset is not None:
@@ -996,6 +1003,7 @@ async def create_project_zip(
     worker_hint: str = Form(""),
     recon_hint: str = Form(""),
     max_llm_spend_usd: str = Form("0"),
+    continue_review_on_budget_exhausted: bool = Form(False),
 ) -> ProjectOut:
     raw_name = name.strip() or _upload_zip_stem(file.filename)
     try:
@@ -1080,6 +1088,7 @@ async def create_project_zip(
             worker_hint=hint or None,
             recon_hint=recon or None,
             max_llm_spend_usd=spend_cap,
+            continue_review_on_budget_exhausted=bool(continue_review_on_budget_exhausted),
             **code_intel_create_fields(enabled=bool(code_intel_enabled)),
         )
         if custom_preset is not None:
@@ -1134,6 +1143,7 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
         and body.bounty_focus is None
         and body.recon_hint is None
         and body.max_llm_spend_usd is None
+        and body.continue_review_on_budget_exhausted is None
     ):
         raise HTTPException(400, "没有需要更新的字段")
     mode = None
@@ -1192,6 +1202,9 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
         old_worker_hint = (getattr(p, "worker_hint", None) or "").strip()
         old_recon_hint = (getattr(p, "recon_hint", None) or "").strip()
         old_max_llm_spend_usd = float(getattr(p, "max_llm_spend_usd", 0) or 0)
+        old_continue_review = bool(
+            getattr(p, "continue_review_on_budget_exhausted", False)
+        )
         if kind is not None:
             p.target_kind = kind
         if categories is not None:
@@ -1364,6 +1377,10 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
             p.recon_hint = recon or None
         if spend_cap is not None:
             p.max_llm_spend_usd = spend_cap
+        if body.continue_review_on_budget_exhausted is not None:
+            p.continue_review_on_budget_exhausted = bool(
+                body.continue_review_on_budget_exhausted
+            )
         try:
             assert_verify_mode_allowed_for_runtime(
                 project_verify_mode(p),
@@ -1473,6 +1490,20 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
                 )
             else:
                 live_log.system(project_id, "已取消 LLM 费用上限")
+        continue_review = bool(
+            getattr(p, "continue_review_on_budget_exhausted", False)
+        )
+        if continue_review != old_continue_review:
+            live_log.system(
+                project_id,
+                "已开启“预算耗尽后继续审核”：仅处理已有待审/返修漏洞，队列清空后暂停"
+                if continue_review
+                else "已关闭“预算耗尽后继续审核”：预算耗尽后暂停全部阶段",
+            )
+        if (
+            (spend_cap is not None and spend_cap != old_max_llm_spend_usd)
+            or continue_review != old_continue_review
+        ):
             maybe_pause_for_spend_budget(project_id)
             db.refresh(p)
             out = _project_out(db, p)

@@ -139,20 +139,31 @@ def test_prompt_sections_only_when_a_category_is_excluded():
     assert "当前选择的漏洞类别" in worker
     assert "本项目只挖前台漏洞" in worker
     assert "视同**前台漏洞**" in worker
+    assert "认证绕过 + 后台漏洞利用的完整链也算前台漏洞" in worker
 
     backend = prompt_section([CATEGORY_BACKEND], role="worker")
     assert "本项目只挖后台漏洞" in backend
 
     unconstrained = prompt_section([CATEGORY_BACKEND], role="unconstrained")
-    assert "后台漏洞达成 RCE 效果" in unconstrained
+    assert "目标须默认配置可达且有实际危害" in unconstrained
+    assert "优先考虑后台 RCE" in unconstrained
+    assert "其他需要有效账号才可利用" in unconstrained
+    assert "默认配置可达且能造成实际危害的高危后台漏洞" in unconstrained
+    assert "RCE 不是意图提出或事实产出的限制" in unconstrained
     assert "rce_effect=true 且 attack_surface=backend" in unconstrained
-    assert "本路径目标不变" in prompt_section([CATEGORY_FRONTEND], role="unconstrained")
+    frontend_unconstrained = prompt_section([CATEGORY_FRONTEND], role="unconstrained")
+    assert "目标须默认配置可达且有实际危害" in frontend_unconstrained
+    assert "优先考虑前台 RCE" in frontend_unconstrained
+    assert "其他无需认证即可匿名利用" in frontend_unconstrained
+    assert "RCE 不是意图提出或事实产出的限制" in frontend_unconstrained
 
     reviewer = prompt_section([CATEGORY_BACKEND], role="reviewer")
     assert "self_registerable=true|false" in reviewer
+    assert "认证绕过 + 后台漏洞利用的完整链按前台处理" in reviewer
     assert "MarkFalsePositive" in reviewer
 
     assert "本项目选择的漏洞类别" in round_note([CATEGORY_FRONTEND])
+    assert "认证绕过 + 后台利用的完整链也算前台" in round_note([CATEGORY_FRONTEND])
     assert "只收录前台漏洞" in round_note([CATEGORY_FRONTEND], role="reviewer")
     assert "只收录后台漏洞" in round_note([CATEGORY_BACKEND])
 
@@ -251,7 +262,9 @@ def test_category_zip_upload_and_prompts(tmp_env, project, monkeypatch):
     assert "本项目选择的漏洞类别" not in pipeline._prompt_with_summary("reviewer", project, "审核")
 
     _set_categories(project, [CATEGORY_BACKEND], unconstrained_enabled=True)
-    assert "后台漏洞达成 RCE 效果" in pipeline._phase_system_prompt(project, "worker-unconstrained.md")
+    backend_system = pipeline._phase_system_prompt(project, "worker-unconstrained.md")
+    assert "优先考虑后台 RCE" in backend_system
+    assert "目标须默认配置可达且有实际危害" in backend_system
     from app.models import Project, SessionLocal
 
     with SessionLocal() as db:
@@ -328,6 +341,29 @@ def test_confirm_blocked_outside_selected_categories(tmp_env, project):
     )
     assert kept["ok"] is True, kept
     assert kept["vuln_category"] == CATEGORY_BACKEND
+
+
+def test_auth_bypass_backend_chain_confirms_as_frontend(tmp_env, project):
+    from app.models import SessionLocal, Vuln
+
+    _set_categories(project, [CATEGORY_FRONTEND])
+    vuln_id = _submit(project)
+    confirmed = _confirm(
+        project,
+        vuln_id,
+        evidence_level="static_only",
+        attack_surface="frontend",
+        **_FRONTEND_CVSS,
+        **_TIER,
+    )
+    assert confirmed["ok"] is True, confirmed
+    assert confirmed["attack_surface"] == "frontend"
+    assert confirmed["vuln_category"] == CATEGORY_FRONTEND
+    with SessionLocal() as db:
+        row = db.get(Vuln, vuln_id)
+        assert row.status == "static_only"
+        assert row.attack_surface == "frontend"
+        assert row.required_account is None
 
 
 def test_both_selected_needs_no_registration_flag(tmp_env, project):

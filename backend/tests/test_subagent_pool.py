@@ -68,7 +68,7 @@ def test_subagent_pool_settings_roundtrip_and_clear(tmp_env):
                         "api_key": "sk-sub-a",
                         "model": "sub-model-a",
                         "max_inflight": 2,
-                        "weight": 0.4,
+                        "weight": 2.5,
                     },
                     {
                         "id": "ep-2",
@@ -88,7 +88,7 @@ def test_subagent_pool_settings_roundtrip_and_clear(tmp_env):
         assert body["subagent_endpoints"][0]["api_key_set"] is True
         assert body["subagent_endpoints"][0]["base_url"] == "https://sub-a.example/v1"
         assert body["subagent_endpoints"][0]["model"] == "sub-model-a"
-        assert body["subagent_endpoints"][0]["weight"] == 0.4
+        assert body["subagent_endpoints"][0]["weight"] == 2.5
         assert body["subagent_endpoints"][1]["wire_api"] == "anthropic"
         assert body["subagent_endpoints"][1]["disabled"] is True
         assert body["llm_thread_limit"] == 6

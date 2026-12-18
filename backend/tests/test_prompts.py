@@ -113,6 +113,20 @@ def test_worker_prompts_use_recon_gate_and_attack_surface_overview():
         assert "不是全量接口 / 参数清单" in text
 
 
+@pytest.mark.parametrize(
+    "name",
+    ("worker.md", "worker-unconstrained.md", "reviewer.md", "initial/reviewer.md"),
+)
+def test_auth_bypass_backend_chain_is_explicitly_frontend(name):
+    text = load_prompt(name)
+    assert "认证绕过 + 后台漏洞利用" in text
+    assert "无账号" in text
+    assert "后台" in text
+    if name in ("reviewer.md", "initial/reviewer.md"):
+        assert "attack_surface=frontend" in text
+        assert "PR:N" in text
+
+
 def test_render_prompt_substitutes_placeholders():
     text = render_prompt("initial/recon.md", project_id=42)
     assert "项目 ID=42" in text
@@ -738,6 +752,8 @@ def test_unconstrained_worker_prompts():
     assert "没有 `FinishFile`" in worker
     assert "不要为了结束路径或凑 RCE 硬写" in worker
     assert "赏金闸门" in worker
+    assert "默认配置可达" in worker
+    assert "config_premise` 必须为 `default" in worker
     assert "即使项目挖掘模式是全量或自定义" in worker
     assert "rce_effect=true" in worker
     assert "不由 `vuln_type`" in worker
@@ -778,6 +794,9 @@ def test_unconstrained_worker_prompts():
     assert "规划轮" in worker
     assert "审计轮" in worker
     assert "FigFact" in worker
+    assert "确有动态验证证据" in worker
+    assert "vuln=true" in worker
+    assert "绿色背景和红框" in worker
     assert "## 本轮结论" in worker
     assert "## 下一步" in worker
     assert "templates/round-report.md" not in worker
@@ -787,11 +806,19 @@ def test_unconstrained_worker_prompts():
     assert "## 本轮结论" in initial
     assert "templates/round-report.md" not in initial
     assert "本轮只规划，不执行挖掘" in plan
-    assert "优先声明 RCE 相关意图" in plan
+    assert "目标须默认配置可达且有实际危害" in plan
+    assert "优先声明可能达成匿名前台 RCE 的问题" in plan
+    assert "其次声明其他无需认证即可匿名利用" in plan
+    assert "RCE 只是优先级，不是意图提出的限制" in plan
+    assert "第 1–5 轮只声明" not in plan
     assert "这里只排优先级，不执行审计" in plan
     assert "不深挖 RCE sink" in plan
     assert "声明完成后立即 `FinishRound`" in plan
+    assert "不要标 `动` 或 `vuln=true`" in plan
     assert "本轮从图中已有开放意图出发审计，不新开意图" in audit
+    assert "目标须默认配置可达且有实际危害" in audit
+    assert "确有动态验证证据" in audit
+    assert "vuln=true" in audit
     assert "未形成漏洞是正常结论" in audit
     assert "不要求清空全部开放意图" in audit
 
@@ -811,19 +838,11 @@ def test_unconstrained_worker_prompts():
     assert "${" not in rendered
 
 
-def test_unconstrained_round_focus_switches_after_five(tmp_env, project):
-    early = pipeline._unconstrained_round_focus(1)
-    fifth = pipeline._unconstrained_round_focus(5)
-    later = pipeline._unconstrained_round_focus(6)
-
-    assert early == fifth
-    assert "第 1–5 轮优先审计匿名前台 RCE 意图" in early
-    assert "未形成漏洞是正常审计结论" in early
-    assert "最终类型由 Reviewer 审核确定" in early
-    assert "第 6 轮起 RCE 优先" in later
-    assert "其他能造成实际危害的高危前台漏洞" in later
-
+def test_unconstrained_rounds_keep_rce_priority_without_rce_gate(tmp_env, project):
     early_system = pipeline._phase_system_prompt(
+        project, "worker-unconstrained.md", round_id=1, round_kind="audit"
+    )
+    fifth_system = pipeline._phase_system_prompt(
         project, "worker-unconstrained.md", round_id=5, round_kind="audit"
     )
     later_system = pipeline._phase_system_prompt(
@@ -832,14 +851,22 @@ def test_unconstrained_round_focus_switches_after_five(tmp_env, project):
     plan_system = pipeline._phase_system_prompt(
         project, "worker-unconstrained.md", round_id=5, round_kind="plan"
     )
-    assert early in early_system
-    assert later not in early_system
-    assert later in later_system
-    assert early not in later_system
-    assert early not in plan_system
+
+    for system in (early_system, fifth_system, later_system):
+        assert "目标须默认配置可达且有实际危害" in system
+        assert "优先审计可能达成匿名前台 RCE 的开放意图" in system
+        assert "其他无需认证即可匿名利用" in system
+        assert "RCE 不是意图提出或事实产出的门槛" in system
+        assert "第 1–5 轮" not in system
+        assert "第 6 轮起" not in system
+        assert "审计范围限定" not in system
+
     assert "本轮只规划，不执行挖掘" in plan_system
-    assert "意图优先级沿用轮次策略" in plan_system
-    assert "优先声明 RCE 相关意图" in plan_system
+    assert "目标须默认配置可达且有实际危害" in plan_system
+    assert "优先声明可能达成匿名前台 RCE 的问题" in plan_system
+    assert "其次声明其他无需认证即可匿名利用" in plan_system
+    assert "RCE 只是优先级，不是意图提出的限制" in plan_system
+    assert "第 1–5 轮只声明" not in plan_system
 
 
 def test_recon_source_ext_prompt_and_map_does_not_add_ext():

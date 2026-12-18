@@ -46,6 +46,7 @@ from .llm_compat import (
     param_to_drop,
     prepare_chat_body,
     preserves_assistant_reasoning,
+    requires_assistant_reasoning,
     sampling_temperature,
     strip_reasoning_fields,
 )
@@ -162,6 +163,7 @@ def _sanitize_chat_messages(
     messages: list[dict[str, Any]],
     *,
     model: str | None = None,
+    preserve_reasoning: bool | None = None,
 ) -> list[dict[str, Any]]:
     """Coerce null/missing content to empty string for OpenAI-compatible gateways.
 
@@ -172,7 +174,11 @@ def _sanitize_chat_messages(
     Kimi K2.5+ / K3 require the complete assistant message (including
     ``reasoning_content``) on later turns; other providers may 400 on that field.
     """
-    keep_reasoning = preserves_assistant_reasoning(model)
+    keep_reasoning = (
+        preserves_assistant_reasoning(model)
+        if preserve_reasoning is None
+        else preserve_reasoning
+    )
     out: list[dict[str, Any]] = []
     for m in messages:
         if not isinstance(m, dict):
@@ -320,6 +326,7 @@ class AgentLoop:
         self._slot_handle: SlotHandle | None = None
         self._sticky_endpoint = ""
         self._sticky_model = ""
+        self._reasoning_echo_key: tuple[str, str, str] | None = None
         self.state: dict[str, Any] = {}
         self.watchdog = AgentWatchdog(phase=phase, project_id=project_id)
         self._last_prompt_tokens = 0
@@ -677,6 +684,21 @@ class AgentLoop:
             if not self.silent:
                 unregister_loop(self)
 
+    def _code_intel_prompt_block(self) -> str:
+        query_tools = {"FindSymbol", "FindCallers", "FindCallees", "TraceCalls"}
+        if not query_tools.intersection(tools_allowed_for_role(self.role)):
+            return ""
+        from ..code_intelligence.service import index_ready
+
+        if index_ready(self.project_id):
+            return ""
+        return (
+            "【代码库】\n"
+            "本项目未启用代码库或 CodeGraph 尚未就绪，禁止调用 "
+            "FindSymbol / FindCallers / FindCallees / TraceCalls；"
+            "请使用 Read / Grep 核对源码与调用关系。"
+        )
+
     def _runtime_prompt_block(self) -> str:
         if not self.runtime_round_id:
             return ""
@@ -706,17 +728,21 @@ class AgentLoop:
         return block
 
     def _inject_runtime_prompt(self, messages: list[dict[str, Any]]) -> None:
-        block = self._runtime_prompt_block()
-        if not block:
-            return
+        block = "\n\n".join(
+            part for part in (self._runtime_prompt_block(), self._code_intel_prompt_block()) if part
+        )
         for message in messages:
             if message.get("role") == "system":
                 content = str(message.get("content") or "")
-                if "【运行时目录】" in content:
-                    content = content.split("【运行时目录】", 1)[0].rstrip()
-                message["content"] = f"{content}\n\n{block}"
+                markers = [marker for marker in ("【运行时目录】", "【代码库】") if marker in content]
+                if markers:
+                    content = content[: min(content.index(marker) for marker in markers)].rstrip()
+                if block:
+                    content = f"{content}\n\n{block}"
+                message["content"] = content
                 return
-        messages.insert(0, {"role": "system", "content": block})
+        if block:
+            messages.insert(0, {"role": "system", "content": block})
 
     def _run_loop_inner(self) -> LoopResult:
         deadline = time.time() + max(60, self.timeout_sec)
@@ -1286,8 +1312,14 @@ class AgentLoop:
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
+        *,
+        preserve_reasoning: bool | None = None,
     ) -> tuple[bool, str, dict[str, str], dict[str, Any], Any]:
-        messages = _sanitize_chat_messages(messages, model=self.llm.model)
+        messages = _sanitize_chat_messages(
+            messages,
+            model=self.llm.model,
+            preserve_reasoning=preserve_reasoning,
+        )
         anthropic = is_anthropic_wire(self.llm.wire_api)
         if anthropic:
             url = anthropic_url(self.llm.base_url)
@@ -1383,10 +1415,16 @@ class AgentLoop:
                 self._compress_if_needed(messages, tools)
                 est_tokens = estimate_tokens(messages, tools)
             checked_window = self.context_window
-            _anthropic, url, headers, body, consume = self._rebuild_chat_request(messages, tools)
+            eid = self._chat_endpoint_label()
+            reasoning_echo_key = (eid, self.llm.model, self.llm.wire_api)
+            force_reasoning = self._reasoning_echo_key == reasoning_echo_key
+            _anthropic, url, headers, body, consume = self._rebuild_chat_request(
+                messages,
+                tools,
+                preserve_reasoning=True if force_reasoning else None,
+            )
             for drop_key in list(self.state.get("_chat_drop_keys") or []):
                 body.pop(drop_key, None)
-            eid = self._chat_endpoint_label()
             try:
                 timeout = chat_http_timeout(remaining, est_tokens)
                 cd = llm_gate.cooldown_remaining(eid)
@@ -1487,6 +1525,21 @@ class AgentLoop:
                         continue
                     raise TransientError(f"HTTP {status}: {(err_text or '')[:300]}")
                 if status == 400:
+                    if (
+                        requires_assistant_reasoning(err_text)
+                        and not force_reasoning
+                        and isinstance(body.get("messages"), list)
+                        and any(_reasoning_text(m) for m in messages)
+                        and not any(_reasoning_text(m) for m in body["messages"])
+                    ):
+                        self._reasoning_echo_key = reasoning_echo_key
+                        self._live.system(
+                            self.project_id,
+                            "HTTP 400，端点要求回传 reasoning_content，保留推理内容后重试",
+                            phase=self.phase,
+                            role=self.role,
+                        )
+                        continue
                     drop_key = param_to_drop(body, err_text)
                     if drop_key:
                         # Mutate for next rebuild — prepare_chat_body may re-add; strip after rebuild
@@ -1660,7 +1713,7 @@ class AgentLoop:
         try:
             from ..services.token_budget import maybe_pause_for_token_budget
 
-            return maybe_pause_for_token_budget(self.project_id)
+            return maybe_pause_for_token_budget(self.project_id, role=self.role)
         except Exception:  # noqa: BLE001
             return False
 

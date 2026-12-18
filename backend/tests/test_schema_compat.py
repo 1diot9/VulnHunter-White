@@ -13,6 +13,25 @@ def test_bounty_focus_column_added_to_legacy_database(tmp_env, project):
         db.commit()
 
 
+def test_budget_review_option_added_to_legacy_database(tmp_env, project):
+    models, engine, Session = tmp_env["models"], tmp_env["engine"], tmp_env["Session"]
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE projects DROP COLUMN continue_review_on_budget_exhausted"))
+    models.ensure_schema()
+    assert "continue_review_on_budget_exhausted" in {
+        c["name"] for c in inspect(engine).get_columns("projects")
+    }
+    with Session() as db:
+        assert db.get(models.Project, project).continue_review_on_budget_exhausted is False
+        fresh = models.Project(name="new project", source_type="zip")
+        db.add(fresh)
+        db.commit()
+        assert fresh.continue_review_on_budget_exhausted is False
+    models.ensure_schema()
+    with Session() as db:
+        assert db.get(models.Project, project).continue_review_on_budget_exhausted is False
+
+
 def test_vuln_category_columns_added_to_legacy_database(tmp_env, project):
     """DBs from before vuln categories keep NULL rows; both categories stay in scope."""
     from app.vuln_categories import CATEGORY_BACKEND, CATEGORY_FRONTEND, selected_vuln_categories

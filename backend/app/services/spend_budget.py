@@ -69,12 +69,39 @@ def spend_budget_block_reason(project_id: int) -> str | None:
     )
 
 
-def maybe_pause_for_spend_budget(project_id: int) -> bool:
+def maybe_pause_for_spend_budget(project_id: int, *, role: str | None = None) -> bool:
     over, used, limit = spend_budget_status(project_id)
     if not over:
-        return False
-    from .pipeline import get_phase_states, request_pause
+        from .pipeline import _budget_pause_event
 
+        _budget_pause_event(project_id).clear()
+        return False
+
+    from .pipeline import (
+        _budget_pause_event,
+        get_phase_states,
+        request_budget_review_only,
+        request_pause,
+        review_queue_count,
+    )
+
+    with SessionLocal() as db:
+        proj = db.get(Project, project_id)
+        continue_review = bool(
+            proj and getattr(proj, "continue_review_on_budget_exhausted", False)
+        )
+    if continue_review and review_queue_count(project_id) > 0:
+        request_budget_review_only(
+            project_id,
+            reason=(
+                f"已达到 LLM 费用上限（已用约 {format_usd(used)} / 上限 {format_usd(limit)}），"
+                "已停止非审核阶段，仅继续审核已有待审/返修漏洞"
+            ),
+        )
+        normalized_role = (role or "").strip().lower()
+        return normalized_role not in {"reviewer", "reviewer_lab", "fix"}
+
+    _budget_pause_event(project_id).clear()
     if get_phase_states(project_id).get("project_paused"):
         return True
     request_pause(
@@ -87,8 +114,8 @@ def maybe_pause_for_spend_budget(project_id: int) -> bool:
 
 
 # Backward-compatible aliases for imports/tests being migrated
-def maybe_pause_for_token_budget(project_id: int) -> bool:
-    return maybe_pause_for_spend_budget(project_id)
+def maybe_pause_for_token_budget(project_id: int, *, role: str | None = None) -> bool:
+    return maybe_pause_for_spend_budget(project_id, role=role)
 
 
 def token_budget_block_reason(project_id: int) -> str | None:

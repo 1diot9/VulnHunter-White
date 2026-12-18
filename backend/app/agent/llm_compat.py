@@ -56,7 +56,7 @@ _CLAUDE_NO_TEMP = re.compile(
     re.IGNORECASE,
 )
 _GLM_THINKING = re.compile(
-    r"(?:^|[-./_])glm-(?:4\.[5-9]|5)(?:[-.].*)?$",
+    r"(?:^|[-./_])glm-(?:4\.[5-9]|5(?:\.[0-9]+)?)(?:[-.].*)?$",
     re.IGNORECASE,
 )
 _QWEN_THINKING = re.compile(
@@ -104,6 +104,23 @@ def uses_fixed_sampling(model: str | None) -> bool:
 def preserves_assistant_reasoning(model: str | None) -> bool:
     """Thinking models that need the full assistant message, including reasoning_content."""
     return model_profile(model).preserve_reasoning
+
+
+def requires_assistant_reasoning(error_text: str | None) -> bool:
+    """Whether an HTTP 400 asks for the assistant's reasoning to be echoed back."""
+    err = (error_text or "").lower()
+    if "reasoning_content" not in err:
+        return False
+    return any(
+        marker in err
+        for marker in (
+            "must be passed back",
+            "must be provided",
+            "is required",
+            "are required",
+            "missing",
+        )
+    )
 
 
 def sampling_temperature(model: str | None, temperature: float | None) -> float | None:

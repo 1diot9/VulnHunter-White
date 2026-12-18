@@ -96,3 +96,32 @@ def test_subagent_runtime_prompt_does_not_advertise_shell(tmp_env, project):
     assert "本轮临时目录" in block
     assert "javap -classpath" not in block
     assert "tools/cfr/cfr-0.152.jar" not in block
+
+
+def test_codegraph_prompt_block_tracks_project_availability(tmp_env, project):
+    from app.code_intelligence.service import index_ready, status_payload, write_metadata
+    from app.services.paths import src_dir
+
+    loop = _DummyLoop(project_id=project)
+    messages = [{"role": "system", "content": "sys"}]
+    loop._inject_runtime_prompt(messages)
+    assert "禁止调用 FindSymbol / FindCallers / FindCallees / TraceCalls" in messages[0]["content"]
+    assert "Read / Grep" in messages[0]["content"]
+
+    models = tmp_env["models"]
+    Session = tmp_env["Session"]
+    with Session() as db:
+        proj = db.get(models.Project, project)
+        proj.code_intel_enabled = True
+        proj.code_intel_status = "ready"
+        proj.code_intel_done = True
+        db.commit()
+    write_metadata(project, {"requested_backends": ["codegraph"], "backends": {"codegraph": {"status": "ready"}}})
+    db_path = src_dir(project) / ".codegraph" / "codegraph.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    db_path.write_bytes(b"stub")
+    assert status_payload(project)["enabled"] is True
+    assert index_ready(project) is True
+
+    loop._inject_runtime_prompt(messages)
+    assert "【代码库】" not in messages[0]["content"]

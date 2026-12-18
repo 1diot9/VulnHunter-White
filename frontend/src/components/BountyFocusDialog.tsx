@@ -9,7 +9,9 @@ export const BOUNTY_FOCUS_IDS = [
   'ssrf', 'disclosure', 'auth', 'idor', 'dos', 'stored_xss', 'csrf', 'secret', 'other',
 ]
 
-export const DEFAULT_BOUNTY_FOCUS_IDS = BOUNTY_FOCUS_IDS.filter((id) => id !== 'dos')
+export const DEFAULT_BOUNTY_FOCUS_IDS = BOUNTY_FOCUS_IDS.filter(
+  (id) => !['dos', 'csrf', 'idor'].includes(id),
+)
 
 export function BountyFocusDialog({ value, onChange }: { value: string[]; onChange: (value: string[]) => void }) {
   const [open, setOpen] = useState(false)

@@ -290,8 +290,6 @@ class LlmThreadLimiter:
                         url = url or pe.base_url
                         model = model or pe.model
                         wire = wire or pe.wire_api
-                        if item.get("weight") is None:
-                            weight = pe.weight
                     used = min(old_used.get(eid, 0), cap)
                     new_buckets[eid] = _EndpointBucket(
                         id=eid,
@@ -440,10 +438,10 @@ class LlmThreadLimiter:
 
         Same-conversation ``prefer_model`` ranks matching endpoints first so
         prompt-prefix cache can hit; an empty endpoint model is compatible.
-        Among those, higher ``weight`` (1 is highest) wins, then the lowest
-        utilization (used/cap), then the lowest inflight count. ``prefer`` is a
-        tie-breaker only. Quota / 429 / 5xx only skip an endpoint while its
-        cooldown is active; after that it re-enters the pool.
+        Among those, higher ``weight`` wins, then the lowest utilization
+        (used/cap), then the lowest inflight count. ``prefer`` is a tie-breaker
+        only. Quota / 429 / 5xx only skip an endpoint while its cooldown is
+        active; after that it re-enters the pool.
         """
         if pool == "subagent":
             subagent_ids = [eid for eid in self._order if self._buckets[eid].pool == "subagent"]

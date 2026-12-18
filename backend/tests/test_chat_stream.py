@@ -441,6 +441,62 @@ def test_chat_drops_temperature_on_400(tmp_env, monkeypatch):
     assert captured[1]["stream"] is True
 
 
+def test_chat_retries_with_reasoning_when_endpoint_requires_echo(tmp_env, monkeypatch):
+    responses = [
+        _FakeResponse(
+            status_code=400,
+            body=(
+                b'{"error":{"message":"The `reasoning_content` in thinking mode '
+                b'must be passed back to the API."}}'
+            ),
+        ),
+        _FakeResponse(
+            lines=[
+                'data: {"choices":[{"delta":{"content":"ok"}}]}',
+                "data: [DONE]",
+            ]
+        ),
+        _FakeResponse(
+            lines=[
+                'data: {"choices":[{"delta":{"content":"ok again"}}]}',
+                "data: [DONE]",
+            ]
+        ),
+    ]
+    captured = []
+
+    class _SeqClient(_FakeClient):
+        def stream(self, method, url, headers=None, json=None):
+            captured.append(json)
+            return responses[len(captured) - 1]
+
+    loop = _loop(monkeypatch, _SeqClient(responses[0]), model="custom-thinking-alias")
+    messages = [
+        {"role": "user", "content": "hi"},
+        {
+            "role": "assistant",
+            "content": "",
+            "reasoning_content": "plan",
+            "tool_calls": [
+                {
+                    "id": "call_1",
+                    "type": "function",
+                    "function": {"name": "Read", "arguments": "{}"},
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "call_1", "content": "ok"},
+    ]
+    data, _usage, _ra = loop._chat(messages, [], remaining=1800)
+    assert data["choices"][0]["message"]["content"] == "ok"
+    assert "reasoning_content" not in captured[0]["messages"][1]
+    assert captured[1]["messages"][1]["reasoning_content"] == "plan"
+
+    data, _usage, _ra = loop._chat(messages, [], remaining=1800)
+    assert data["choices"][0]["message"]["content"] == "ok again"
+    assert captured[2]["messages"][1]["reasoning_content"] == "plan"
+
+
 def test_chat_sends_empty_string_for_null_assistant_content(tmp_env, monkeypatch):
     resp = _FakeResponse(
         lines=[

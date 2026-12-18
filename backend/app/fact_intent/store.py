@@ -9,6 +9,7 @@ from pathlib import Path
 from ..services.paths import src_dir, summaries_dir, workspace_dir
 from .graph import (
     TAGS,
+    VULNERABILITY_TAG,
     Graph,
     clean,
     fact_line,
@@ -278,7 +279,7 @@ def add_intent(project_id: int, sources: list[str], text: str, see: str = "") ->
         return {"ok": True, "id": iid, "sources": srcs, "see": seen, "text": body}
 
 
-def add_fact(project_id: int, source: str, text: str, tag: str, see: str = "") -> dict:
+def add_fact(project_id: int, source: str, text: str, tag: str, see: str = "", vuln: bool = False) -> dict:
     body = clean(text)
     if not body:
         raise FigError("事实文本为空")
@@ -287,7 +288,11 @@ def add_fact(project_id: int, source: str, text: str, tag: str, see: str = "") -
         raise FigError("事实缺少来源（G0 或一条开放意图）")
     label = (tag or "").strip()
     if label not in TAGS:
-        raise FigError("事实标签只能是 静 或 负")
+        raise FigError("事实标签只能是 静（静态确认）、动（动态确认）或 负（已排除）")
+    if not isinstance(vuln, bool):
+        raise FigError("漏洞标记必须是布尔值")
+    if vuln and label == "负":
+        raise FigError("已排除的事实不能标记为漏洞")
     seen = check_see(project_id, see)
     with _lock(project_id):
         graph = read_graph(project_id)
@@ -296,9 +301,17 @@ def add_fact(project_id: int, source: str, text: str, tag: str, see: str = "") -
         if round_kind(graph) == ROUND_AUDIT and src == "G0":
             raise FigError("审计轮只能用 FigFact 给已有开放意图写结论，不能从 G0 新增事实")
         fid = next_id(graph.facts, "F")
-        line = fact_line(now_ts(), fid, src, label, seen, body)
+        line = fact_line(now_ts(), fid, src, label, seen, body, vuln)
         _commit_unlocked(project_id, line)
-        return {"ok": True, "id": fid, "source": src, "tag": label, "see": seen, "text": body}
+        return {
+            "ok": True,
+            "id": fid,
+            "source": src,
+            "tag": label,
+            "vuln": vuln,
+            "see": seen,
+            "text": body,
+        }
 
 
 def merge_nodes(project_id: int, src: str, dst: str, reason: str = "") -> dict:
@@ -380,7 +393,8 @@ def format_digest(graph: Graph) -> str:
         lines.append("- （无）")
     else:
         for fact in recent:
-            lines.append(f"- {fact['id']} [{fact['tag']}] {fact['text'][:240]}")
+            marker = f" [{VULNERABILITY_TAG}]" if fact.get("vuln") else ""
+            lines.append(f"- {fact['id']} [{fact['tag']}]{marker} {fact['text'][:240]}")
     lines.append("负事实（不要重复探索）：")
     negatives = [fact for fact in active if fact["tag"] == "负"][-8:]
     if not negatives:

@@ -1204,6 +1204,9 @@ def test_unconstrained_worker_starts_first_round_when_old_vuln_recon_disabled(
     assert captured["loop"].state["unconstrained_round_kind"] == "plan"
     assert "本轮类型：规划轮" in captured["system_prompt"]
     assert "第 1–5 轮优先审计匿名前台 RCE 意图" not in captured["system_prompt"]
+    assert "目标须默认配置可达且有实际危害" in captured["system_prompt"]
+    assert "优先声明可能达成匿名前台 RCE 的问题" in captured["system_prompt"]
+    assert "RCE 只是优先级，不是意图提出的限制" in captured["system_prompt"]
     assert "轮次类型=规划轮" in captured["user_prompt"]
     with SessionLocal() as db:
         runs = (
@@ -1508,6 +1511,50 @@ def test_ensure_reviewer_starts_lab_round_without_pending_vulns(tmp_env, project
 
     monkeypatch.setattr(pipeline.threading, "Thread", FakeThread)
     pipeline.reset_runtime_state()
+    pipeline._ensure_reviewer(project, pipeline._cancel_event(project))
+    assert started == [project]
+
+
+def test_budget_review_only_reviewer_requires_existing_queue(tmp_env, project, monkeypatch):
+    _enable_dynamic_verify(project)
+    models = tmp_env["models"]
+    Session = tmp_env["Session"]
+    started: list[int] = []
+
+    class FakeThread:
+        def __init__(self, *args, **kwargs):  # noqa: ANN002, ARG002
+            self._alive = False
+            self.name = kwargs.get("name") or ""
+
+        def is_alive(self) -> bool:
+            return self._alive
+
+        def start(self) -> None:
+            self._alive = True
+            started.append(project)
+
+    monkeypatch.setattr(pipeline.threading, "Thread", FakeThread)
+    pipeline.reset_runtime_state()
+    pipeline._budget_pause_event(project).set()
+    with Session() as db:
+        proj = db.get(models.Project, project)
+        proj.status = "reviewing"
+        proj.phase = "reviewer"
+        db.commit()
+
+    pipeline._ensure_reviewer(project, pipeline._cancel_event(project))
+    assert started == []
+
+    with Session() as db:
+        db.add(
+            models.Vuln(
+                project_id=project,
+                title="budget-review",
+                vuln_type="sqli",
+                status="pending_review",
+            )
+        )
+        db.commit()
     pipeline._ensure_reviewer(project, pipeline._cancel_event(project))
     assert started == [project]
 

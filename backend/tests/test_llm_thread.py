@@ -7,7 +7,7 @@ import time
 
 from app.agent.loop import AgentLoop, LoopResult
 from app.services.llm_gate import llm_gate
-from app.services.llm_settings import ResolvedLlm
+from app.services.llm_settings import PoolEndpoint, ResolvedLlm
 from app.services.llm_thread import (
     DEFAULT_LLM_THREAD_LIMIT,
     LlmThreadLimiter,
@@ -386,14 +386,14 @@ def test_higher_weight_is_filled_before_lower_weight():
                 "base_url": "https://a.example/v1",
                 "api_key": "ka",
                 "max_inflight": 3,
-                "weight": 0.5,
+                "weight": 2,
             },
             {
                 "id": "ep-b",
                 "base_url": "https://b.example/v1",
                 "api_key": "kb",
                 "max_inflight": 3,
-                "weight": 1,
+                "weight": 10,
             },
         ]
     )
@@ -405,7 +405,7 @@ def test_higher_weight_is_filled_before_lower_weight():
         lim.release(h)
 
 
-def test_omitted_weight_defaults_to_highest():
+def test_omitted_weight_defaults_to_one_and_explicit_higher_wins():
     lim = LlmThreadLimiter()
     lim.refresh_pool(
         [
@@ -417,12 +417,55 @@ def test_omitted_weight_defaults_to_highest():
                 "max_inflight": 2,
                 "weight": 0.3,
             },
+            {
+                "id": "ep-c",
+                "base_url": "https://c.example/v1",
+                "api_key": "kc",
+                "max_inflight": 2,
+                "weight": 2,
+            },
         ]
     )
+    endpoint = lim.get_endpoint("ep-a")
+    assert endpoint is not None and endpoint.weight == 1.0
     handles = [lim.acquire() for _ in range(2)]
-    assert all(h is not None and h.endpoint_id == "ep-a" for h in handles)
+    assert all(h is not None and h.endpoint_id == "ep-c" for h in handles)
     for h in handles:
         lim.release(h)
+
+
+def test_explicit_pool_does_not_inherit_same_id_settings_weight(monkeypatch):
+    monkeypatch.setattr(
+        "app.services.llm_settings.pool_endpoints_resolved",
+        lambda: [
+            PoolEndpoint(
+                id="ep-1",
+                base_url="https://settings.example/v1",
+                api_key="settings-key",
+                model="settings-model",
+                wire_api="chat",
+                weight=10,
+            )
+        ],
+    )
+    monkeypatch.setattr("app.services.llm_settings.subagent_endpoints_resolved", lambda: [])
+    lim = LlmThreadLimiter()
+    lim.refresh_pool(
+        [
+            {
+                "id": "ep-1",
+                "base_url": "https://explicit.example/v1",
+                "api_key": "explicit-key",
+                "model": "explicit-model",
+                "max_inflight": 1,
+            }
+        ]
+    )
+    endpoint = lim.get_endpoint("ep-1")
+    assert endpoint is not None
+    assert endpoint.weight == 1.0
+    assert endpoint.base_url == "https://explicit.example/v1"
+    assert endpoint.model == "explicit-model"
 
 
 def test_prefer_model_still_beats_higher_weight_other_model():

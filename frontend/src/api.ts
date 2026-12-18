@@ -56,6 +56,7 @@ export type Project = {
   worker_hint?: string
   recon_hint?: string
   max_llm_spend_usd: number
+  continue_review_on_budget_exhausted?: boolean
   llm_spend_usd: number
   source_sync_error?: string | null
   source_sync_notice?: string | null
@@ -1081,6 +1082,7 @@ export const api = {
       worker_hint?: string
       recon_hint?: string
       max_llm_spend_usd?: number
+      continue_review_on_budget_exhausted?: boolean
     } = {},
   ) =>
     request<Project>('/api/projects', {
@@ -1114,6 +1116,9 @@ export const api = {
         worker_hint: opts.worker_hint || '',
         recon_hint: opts.recon_hint || '',
         max_llm_spend_usd: opts.max_llm_spend_usd || 0,
+        continue_review_on_budget_exhausted: Boolean(
+          opts.continue_review_on_budget_exhausted,
+        ),
       }),
     }),
   uploadZip: async (
@@ -1144,6 +1149,7 @@ export const api = {
       worker_hint?: string
       recon_hint?: string
       max_llm_spend_usd?: number
+      continue_review_on_budget_exhausted?: boolean
     } = {},
   ) => {
     const fd = new FormData()
@@ -1178,6 +1184,10 @@ export const api = {
     fd.append('worker_hint', opts.worker_hint || '')
     fd.append('recon_hint', opts.recon_hint || '')
     fd.append('max_llm_spend_usd', String(opts.max_llm_spend_usd || 0))
+    fd.append(
+      'continue_review_on_budget_exhausted',
+      opts.continue_review_on_budget_exhausted ? 'true' : 'false',
+    )
     return request<Project>('/api/projects/upload', {
       method: 'POST',
       body: fd,
@@ -1211,6 +1221,7 @@ export const api = {
       worker_hint?: string
       recon_hint?: string
       max_llm_spend_usd?: number
+      continue_review_on_budget_exhausted?: boolean
     },
   ) =>
     request<Project>(`/api/projects/${id}`, {

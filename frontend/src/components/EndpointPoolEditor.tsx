@@ -67,9 +67,8 @@ export function wireApiLabel(wire: WireApi): string {
 
 export function clampWeight(value: number | undefined | null): number {
   const n = Number(value)
-  if (!Number.isFinite(n)) return 1
-  if (n <= 0) return 0.01
-  return Math.min(1, Math.round(n * 100) / 100)
+  if (!Number.isFinite(n) || n <= 0) return 1
+  return n
 }
 
 export function emptyEndpoint(id: string, model = ''): EndpointDraft {
@@ -364,9 +363,8 @@ export function EndpointPoolEditor({
                 </Label>
                 <Input
                   type="number"
-                  min={0.01}
-                  max={1}
-                  step={0.1}
+                  min={0}
+                  step="any"
                   value={ep.weight}
                   onChange={(e) =>
                     onUpdate(ep.id, { weight: clampWeight(Number(e.target.value)) })

@@ -43,6 +43,72 @@ def test_fact_intent_append_only_and_one_intent_one_fact(tmp_env, project):
     assert "不是开放状态" in blocked["error"]
 
 
+def test_fact_intent_marks_static_and_dynamic_vulnerabilities(tmp_env, project):
+    from app.fact_intent.store import (
+        FigError,
+        add_fact,
+        add_intent,
+        close_round,
+        graph_html,
+        log_path,
+        open_round,
+        read_graph,
+        show_text,
+    )
+
+    open_round(project, 1)
+    root = add_fact(project, "G0", "入口与鉴权已确认；证据=src/app/Main.java:1", "静")
+    static_intent = add_intent(project, [root["id"]], "确认查询拼接是否形成静态漏洞")
+    dynamic_intent = add_intent(project, [root["id"]], "动态验证命令执行是否成立")
+    negative_intent = add_intent(project, [root["id"]], "确认另一条路径是否已排除")
+    close_round(project, "规划结束")
+
+    assert open_round(project, 2)["kind"] == "audit"
+    static = add_fact(
+        project,
+        static_intent["id"],
+        "状态=静态确认：参数直接进入查询；证据=src/app/Main.java:20",
+        "静",
+        vuln=True,
+    )
+    dynamic = add_fact(
+        project,
+        dynamic_intent["id"],
+        "状态=动态确认：PoC 已执行并回显；证据=dynamic/poc.py:1",
+        "动",
+        vuln=True,
+    )
+    try:
+        add_fact(project, negative_intent["id"], "范围内已排除", "负", vuln=True)
+    except FigError as exc:
+        assert "不能标记为漏洞" in exc.message
+    else:
+        raise AssertionError("负事实不应允许漏洞标记")
+
+    logged = log_path(project).read_text(encoding="utf-8")
+    assert "[静] [洞]" in logged
+    assert "[动] [洞]" in logged
+    graph = read_graph(project)
+    assert not graph.errors
+    assert graph.facts[static["id"]]["vuln"] is True
+    assert graph.facts[dynamic["id"]]["tag"] == "动"
+    assert graph.facts[dynamic["id"]]["vuln"] is True
+    assert "[动] [洞]" in show_text(project)
+
+    page = graph_html(project)
+    assert "动 动态确认" in page
+    assert "洞 已收录漏洞" in page
+    assert '"vuln": true' in page
+    assert "node.vuln" in page
+    assert "#d9f2df" in page
+    assert '"opacity": 0.2' in page
+
+    tools = registry.openai_tools_for_role("unconstrained_worker", project_id=project)
+    fig_fact = next(t["function"] for t in tools if t["function"]["name"] == "FigFact")
+    assert fig_fact["parameters"]["properties"]["tag"]["enum"] == ["静", "动", "负"]
+    assert fig_fact["parameters"]["properties"]["vuln"]["type"] == "boolean"
+
+
 def test_fact_intent_caps_tags_see_and_negative_prune(tmp_env, project):
     from app.fact_intent.store import (
         FigError,
@@ -71,7 +137,7 @@ def test_fact_intent_caps_tags_see_and_negative_prune(tmp_env, project):
     bad_tag = registry.dispatch(
         ToolContext(project_id=project, role="unconstrained_worker", phase="unconstrained-worker"),
         "FigFact",
-        {"source": made[0]["id"], "text": "不该用动", "tag": "动"},
+        {"source": made[0]["id"], "text": "不该用未知标签", "tag": "假"},
     )
     assert bad_tag["ok"] is False
     assert "静" in bad_tag["error"]
@@ -200,8 +266,10 @@ def test_old_checkpoint_refreshes_plan_rules(tmp_env, project):
     assert loop.state["unconstrained_round_kind"] == "plan"
     assert "本轮类型：规划轮" in loop.system_prompt
     assert "第 1–5 轮优先审计匿名前台 RCE 意图" not in loop.system_prompt
-    assert "意图优先级沿用轮次策略" in loop.system_prompt
-    assert "优先声明 RCE 相关意图" in loop.system_prompt
+    assert "目标须默认配置可达且有实际危害" in loop.system_prompt
+    assert "优先声明可能达成匿名前台 RCE 的问题" in loop.system_prompt
+    assert "其次声明其他无需认证即可匿名利用" in loop.system_prompt
+    assert "RCE 只是优先级，不是意图提出的限制" in loop.system_prompt
     assert loop._initial_messages[0]["content"] == loop.system_prompt
     assert sum("无约束轮次规则已更新" in (m.get("content") or "") for m in loop._initial_messages) == 1
 
@@ -307,8 +375,9 @@ def test_graph_html_and_api(tmp_env, project):
     assert "cytoscape" in page
     assert "F001" in page
     assert "页面上应能看到这条事实" in page
-    assert "洞 已收录漏洞" not in page
-    assert "动 靶场动态成立" not in page
+    assert "洞 已收录漏洞" in page
+    assert "动 动态确认" in page
+    assert "node.vuln" in page
     html_path(project).write_text("<script>alert('tampered')</script>", encoding="utf-8")
     assert "alert('tampered')" not in graph_html(project)
 

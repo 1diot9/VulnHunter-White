@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { SlidersHorizontal } from 'lucide-react'
+import { BudgetReviewToggle } from './BudgetReviewToggle'
 import { MaxSpendField } from './MaxSpendField'
 import { ProjectModelSelect } from './ProjectModelSelect'
 import { ReconHintFields } from './ReconHintFields'
@@ -21,17 +22,20 @@ import { cn } from '@/lib/utils'
 export function advancedOptionLabels({
   llmModel,
   maxSpend,
+  continueReview,
   workerHint,
   reconHint,
 }: {
   llmModel: string
   maxSpend: string
+  continueReview: boolean
   workerHint: string
   reconHint: string
 }): string[] {
   const items: string[] = []
   if (llmModel.trim()) items.push(t('comp.adv.item.model'))
   if (maxSpend.trim() && maxSpend.trim() !== '0') items.push(t('comp.adv.item.spend'))
+  if (continueReview) items.push(t('comp.adv.item.reviewAfterCap'))
   if (reconHint.trim()) items.push(t('comp.adv.item.recon'))
   if (workerHint.trim()) items.push(t('comp.adv.item.worker'))
   return items
@@ -44,6 +48,8 @@ export function AdvancedProjectOptions({
   onLlmModelChange,
   maxSpend,
   onMaxSpendChange,
+  continueReview,
+  onContinueReviewChange,
   workerHint,
   onWorkerHintChange,
   reconHint,
@@ -57,6 +63,8 @@ export function AdvancedProjectOptions({
   onLlmModelChange: (value: string) => void
   maxSpend: string
   onMaxSpendChange: (value: string) => void
+  continueReview: boolean
+  onContinueReviewChange: (value: boolean) => void
   workerHint: string
   onWorkerHintChange: (value: string) => void
   reconHint: string
@@ -82,6 +90,11 @@ export function AdvancedProjectOptions({
           <div className="space-y-4" inert={Boolean(guide)}>
             <ProjectModelSelect value={llmModel} onValueChange={onLlmModelChange} />
             <MaxSpendField value={maxSpend} onChange={onMaxSpendChange} disabled={disabled} />
+            <BudgetReviewToggle
+              enabled={continueReview}
+              onEnabledChange={onContinueReviewChange}
+              disabled={disabled}
+            />
             <ReconHintFields value={reconHint} onChange={onReconHintChange} disabled={disabled} />
             <WorkerHintFields value={workerHint} onChange={onWorkerHintChange} disabled={disabled} />
           </div>
@@ -102,6 +115,7 @@ export function AdvancedProjectOptionsButton({
   onClick,
   llmModel,
   maxSpend,
+  continueReview,
   workerHint,
   reconHint,
   disabled = false,
@@ -109,12 +123,19 @@ export function AdvancedProjectOptionsButton({
   onClick: () => void
   llmModel: string
   maxSpend: string
+  continueReview: boolean
   workerHint: string
   reconHint: string
   disabled?: boolean
 }) {
   const { t, locale } = useI18n()
-  const configured = advancedOptionLabels({ llmModel, maxSpend, workerHint, reconHint })
+  const configured = advancedOptionLabels({
+    llmModel,
+    maxSpend,
+    continueReview,
+    workerHint,
+    reconHint,
+  })
   const listJoin = locale === 'zh' ? '、' : ', '
 
   return (

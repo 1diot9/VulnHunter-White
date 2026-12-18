@@ -1,7 +1,8 @@
 """Append-only fact-intent event log.
 
 Event lines match the static-audit graph format. Tags written by this
-product are only 静 and 负. 动 / 洞 are not accepted.
+product are 静 (static), 动 (dynamic), and 负 (excluded). A trailing [洞]
+marker identifies the fact that produced a submitted vulnerability.
 """
 
 from __future__ import annotations
@@ -10,7 +11,8 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-TAGS = ("静", "负")
+TAGS = ("静", "动", "负")
+VULNERABILITY_TAG = "洞"
 STATE = {"open": "开放", "done": "已结论", "pruned": "已剪除", "retired": "已失效"}
 
 TZ = timezone(timedelta(hours=8))
@@ -74,10 +76,12 @@ def next_id(existing: list[str] | dict, prefix: str) -> str:
     return f"{prefix}{max(nums, default=0) + 1:03d}"
 
 
-def fact_line(ts: str, fid: str, src: str, tag: str, see: str, text: str) -> str:
+def fact_line(ts: str, fid: str, src: str, tag: str, see: str, text: str, vuln: bool = False) -> str:
     line = f"FACT @{ts} {fid} <- {src}"
     if tag:
         line += f" [{tag}]"
+    if vuln:
+        line += f" [{VULNERABILITY_TAG}]"
     if see:
         line += f" 见={see}"
     return f"{line} {text}"
@@ -152,13 +156,15 @@ class Graph:
             "end": None,
         }
 
-    def on_fact(self, ln: int, fid: str, src: str, tag: str, see: str, text: str) -> None:
+    def on_fact(self, ln: int, fid: str, src: str, tag: str, see: str, text: str, vuln: bool = False) -> None:
         if fid in self.facts:
             return self.err(ln, f"事实 {fid} 重复")
         if not text:
             return self.err(ln, "事实文本为空")
         if tag and tag not in TAGS:
             return self.err(ln, f"事实 {fid} 的标签 {tag} 不认识（可选：{' '.join(TAGS)}）")
+        if vuln and tag == "负":
+            return self.err(ln, f"事实 {fid} 已排除，不能标记为漏洞")
         if src.startswith("G"):
             if not self.goal:
                 return self.err(ln, "G0 尚未声明，先写 GOAL 行")
@@ -177,6 +183,7 @@ class Graph:
             "text": text,
             "src": src,
             "tag": tag,
+            "vuln": vuln,
             "see": see,
             "round": self.round,
             "state": "active",
@@ -390,16 +397,20 @@ def load_text(text: str, *, through_round: int | None = None) -> Graph:
         elif kind == "FACT":
             rest = matched.group(3)
             tag = see = ""
+            vuln = False
             tag_match = RE_TAG.match(rest)
             if tag_match and tag_match.group(1) in TAGS:
                 tag, rest = tag_match.group(1), rest[tag_match.end() :]
-            elif tag_match and tag_match.group(1) in {"动", "洞"}:
-                graph.err(ln, f"事实标签 {tag_match.group(1)} 不用于无约束扫描（只用 静 或 负）")
+            elif tag_match and tag_match.group(1) == VULNERABILITY_TAG:
+                graph.err(ln, "漏洞标记 [洞] 必须跟在 静 / 动 / 负 标签后")
                 continue
+            if rest.startswith(f"[{VULNERABILITY_TAG}]"):
+                vuln = True
+                rest = rest[len(f"[{VULNERABILITY_TAG}]") :].lstrip()
             see_match = RE_SEE.match(rest)
             if see_match:
                 see, rest = see_match.group(1), rest[see_match.end() :]
-            graph.on_fact(ln, matched.group(1), matched.group(2), tag, see, clean(rest))
+            graph.on_fact(ln, matched.group(1), matched.group(2), tag, see, clean(rest), vuln)
         elif kind == "INTENT":
             srcs = [part for part in matched.group(2).split(",") if part]
             rest = matched.group(3)
@@ -455,6 +466,8 @@ def fmt_fact(fact: dict) -> str:
     text = fact["id"]
     if fact["tag"]:
         text += f" [{fact['tag']}]"
+    if fact.get("vuln"):
+        text += f" [{VULNERABILITY_TAG}]"
     text += " " + short_ts(fact["time"])
     if fact["see"]:
         text += f" 见={fact['see']}"

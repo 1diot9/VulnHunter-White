@@ -455,7 +455,7 @@ def test_enforce_token_budget_tolerates_locked_db(tmp_env, project, monkeypatch)
         user_prompt="u",
     )
 
-    def boom(_pid):
+    def boom(_pid, *, role=None):
         raise OperationalError(
             "SELECT",
             {},

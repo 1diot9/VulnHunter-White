@@ -22,8 +22,8 @@ def parse_max_token_usage(raw, *, default: int = 0) -> int:
     return int(usd) if usd == int(usd) else int(usd)
 
 
-def maybe_pause_for_token_budget(project_id: int) -> bool:
-    return maybe_pause_for_spend_budget(project_id)
+def maybe_pause_for_token_budget(project_id: int, *, role: str | None = None) -> bool:
+    return maybe_pause_for_spend_budget(project_id, role=role)
 
 
 __all__ = [

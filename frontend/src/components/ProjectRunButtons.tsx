@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { PauseIcon, PlayIcon } from 'lucide-react'
 import { api, formatApiError, type Project } from '../api'
 import { applyProjectRunToListCaches } from '../lib/listCache'
-import { projectRunBucket, spendBudgetReached } from '../lib/utils'
+import { canContinueReviewOnBudget, projectRunBucket, spendBudgetReached } from '../lib/utils'
 import { Button } from '@/components/ui/button'
 import { useI18n } from '@/i18n'
 
@@ -33,7 +33,8 @@ export function ProjectRunButtons({ project, size = 'sm' }: { project: Project; 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const bucket = projectRunBucket(project.status, project.project_paused)
-  const budgetBlocked = spendBudgetReached(project)
+  const reviewOnly = canContinueReviewOnBudget(project)
+  const budgetBlocked = spendBudgetReached(project) && !reviewOnly
   const canPause = !busy && bucket === 'running'
   const canStart = !busy && bucket !== 'running' && !budgetBlocked
 
@@ -45,9 +46,11 @@ export function ProjectRunButtons({ project, size = 'sm' }: { project: Project; 
         : bucket === 'stopped'
           ? t('comp.run.stoppedNoPause')
           : undefined
-  const startTitle = budgetBlocked
-    ? t('comp.run.spendCap')
-    : bucket === 'running'
+  const startTitle = reviewOnly
+    ? t('comp.run.reviewOnly')
+    : budgetBlocked
+      ? t('comp.run.spendCap')
+      : bucket === 'running'
       ? t('comp.run.alreadyRunning')
       : undefined
 
@@ -102,7 +105,7 @@ export function ProjectRunButtons({ project, size = 'sm' }: { project: Project; 
         }}
       >
         <PlayIcon />
-        {t('comp.run.start')}
+        {reviewOnly ? t('comp.run.reviewOnlyShort') : t('comp.run.start')}
       </Button>
       {error ? (
         <span className="max-w-40 truncate text-xs text-red-300" title={error}>

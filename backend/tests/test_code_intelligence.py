@@ -5,6 +5,8 @@ import json
 import zipfile
 from pathlib import Path
 
+import pytest
+
 from app.code_intelligence.cli import extract_bundle, release_target
 from app.code_intelligence.query import callers, find_symbol, trace
 from app.code_intelligence.service import mark_code_intel, run_build, source_fingerprint, status_payload, write_metadata
@@ -48,6 +50,77 @@ def test_find_symbol_unavailable_without_index(tmp_env, project):
     dispatched = registry.dispatch(_ctx(project, "worker"), "FindSymbol", {"query": "UserService"})
     assert dispatched["ok"] is False
     assert "Grep" in dispatched["error"]
+
+
+@pytest.mark.parametrize(
+    "role",
+    ("worker", "fast_worker", "bypass_worker", "unconstrained_worker", "unconstrained_subagent", "reviewer"),
+)
+def test_codegraph_query_tools_hidden_when_disabled(tmp_env, project, role):
+    names = {tool["function"]["name"] for tool in registry.openai_tools_for_role(role, project_id=project)}
+    assert names.isdisjoint({"FindSymbol", "FindCallers", "FindCallees", "TraceCalls"})
+
+
+def test_recon_mark_code_intel_hidden_when_disabled(tmp_env, project):
+    names = {tool["function"]["name"] for tool in registry.openai_tools_for_role("recon", project_id=project)}
+    assert "MarkCodeIntel" not in names
+    dispatched = registry.dispatch(_ctx(project, "recon"), "MarkCodeIntel", {"codegraph": True})
+    assert dispatched["ok"] is False
+    assert dispatched["error_class"] == "call"
+    assert "未开启代码库" in dispatched["error"]
+
+
+def test_codegraph_query_tools_hidden_until_ready(tmp_env, project):
+    models = tmp_env["models"]
+    Session = tmp_env["Session"]
+    with Session() as db:
+        proj = db.get(models.Project, project)
+        proj.code_intel_enabled = True
+        proj.code_intel_status = "pending"
+        db.commit()
+
+    worker_names = {tool["function"]["name"] for tool in registry.openai_tools_for_role("worker", project_id=project)}
+    assert worker_names.isdisjoint({"FindSymbol", "FindCallers", "FindCallees", "TraceCalls"})
+    recon_names = {tool["function"]["name"] for tool in registry.openai_tools_for_role("recon", project_id=project)}
+    assert "MarkCodeIntel" in recon_names
+
+    _mark_code_intel_ready(tmp_env, project)
+    ready_names = {tool["function"]["name"] for tool in registry.openai_tools_for_role("worker", project_id=project)}
+    assert {"FindSymbol", "FindCallers", "FindCallees", "TraceCalls"} <= ready_names
+
+
+def test_disabled_project_with_stale_ready_index_cannot_query(tmp_env, project, monkeypatch):
+    models = tmp_env["models"]
+    Session = tmp_env["Session"]
+    db_path = src_dir(project) / ".codegraph" / "codegraph.db"
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    db_path.write_bytes(b"stale")
+    write_metadata(project, {"requested_backends": ["codegraph"], "backends": {"codegraph": {"status": "ready"}}})
+    with Session() as db:
+        proj = db.get(models.Project, project)
+        proj.code_intel_enabled = False
+        proj.code_intel_status = "ready"
+        proj.code_intel_done = True
+        db.commit()
+
+    def unexpected_query(*args, **kwargs):  # noqa: ARG001
+        raise AssertionError("disabled CodeGraph must not execute a query")
+
+    for name in ("find_symbol", "callers", "callees", "trace"):
+        monkeypatch.setattr(f"app.tools.phase_code_intel.{name}", unexpected_query)
+
+    calls = (
+        ("FindSymbol", {"query": "UserService"}),
+        ("FindCallers", {"symbol": "UserService.login"}),
+        ("FindCallees", {"symbol": "UserService.login"}),
+        ("TraceCalls", {"source": "Controller.login", "sink": "Runtime.exec"}),
+    )
+    for name, arguments in calls:
+        dispatched = registry.dispatch(_ctx(project, "worker"), name, arguments)
+        assert dispatched["ok"] is False
+        assert dispatched["error_class"] == "call"
+        assert "禁止调用" in dispatched["error"]
+        assert "Read / Grep" in dispatched["error"]
 
 
 def test_build_waits_without_mark_code_intel(tmp_env, project, monkeypatch):

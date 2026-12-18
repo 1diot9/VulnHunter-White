@@ -404,7 +404,7 @@ def test_llm_endpoint_disabled_skips_pool(tmp_env):
         assert "未禁用" in rejected.json()["detail"]
 
 
-def test_llm_endpoint_weight_roundtrip_and_clamp(tmp_env):
+def test_llm_endpoint_weight_roundtrip_and_normalize(tmp_env):
     from app.main import app
     from app.services.llm_settings import pool_endpoints_resolved
 
@@ -426,12 +426,19 @@ def test_llm_endpoint_weight_roundtrip_and_clamp(tmp_env):
                         "base_url": "https://pool-b.example/v1",
                         "api_key": "sk-b",
                         "max_inflight": 2,
-                        "weight": 2,
+                        "weight": 100,
                     },
                     {
                         "id": "ep-3",
                         "base_url": "https://pool-c.example/v1",
                         "api_key": "sk-c",
+                        "max_inflight": 2,
+                        "weight": 0.001,
+                    },
+                    {
+                        "id": "ep-4",
+                        "base_url": "https://pool-d.example/v1",
+                        "api_key": "sk-d",
                         "max_inflight": 2,
                         "weight": 0,
                     },
@@ -440,9 +447,9 @@ def test_llm_endpoint_weight_roundtrip_and_clamp(tmp_env):
         )
         assert upd.status_code == 200, upd.text
         weights = {ep["id"]: ep["weight"] for ep in upd.json()["llm_endpoints"]}
-        assert weights == {"ep-1": 0.5, "ep-2": 1.0, "ep-3": 0.01}
+        assert weights == {"ep-1": 0.5, "ep-2": 100.0, "ep-3": 0.001, "ep-4": 1.0}
         pool = {ep.id: ep.weight for ep in pool_endpoints_resolved()}
-        assert pool == {"ep-1": 0.5, "ep-2": 1.0, "ep-3": 0.01}
+        assert pool == {"ep-1": 0.5, "ep-2": 100.0, "ep-3": 0.001, "ep-4": 1.0}
 
 
 def test_llm_thread_usage_api(tmp_env):

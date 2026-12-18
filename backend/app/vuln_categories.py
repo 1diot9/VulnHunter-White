@@ -176,8 +176,11 @@ def self_registerable_missing_reason() -> str:
 
 _CATEGORY_DEFINITIONS = (
     "- **前台漏洞**：无需认证即可匿名利用。攻击者无本应用账号、不带登录 Cookie / Session / Authorization / 业务 token，"
-    "就能把输入送到 sink。",
-    "- **后台漏洞**：需要账号登录才可利用，且账号无法自行注册（邀请制 / 仅管理员创建 / 内部发放）。",
+    "就能把输入送到 sink。**认证绕过 + 后台漏洞利用的完整链也算前台漏洞**：攻击者从无账号 / 未认证状态出发，"
+    "先证明认证绕过成立，再利用后台功能或后台 sink；Reviewer 核验完整链后标 `attack_surface=frontend`、CVSS `PR:N`，"
+    "并在 `auth_premise` 和报告「触发条件」写清绕过点、绕过后的权限与后台利用过程。",
+    "- **后台漏洞**：需要有效账号登录才可利用，且账号无法自行注册（邀请制 / 仅管理员创建 / 内部发放）；"
+    "认证绕过未证明、仍须攻击者先持有有效账号或管理员会话的不算前台。",
     "- 需要登录、但账号开放自助注册（任何人都能自己注册）的洞视同**前台漏洞**。"
     "须管理员先把攻击者控制的设备 / 邮箱 / Webhook / SNMP / unix-agent 源加进系统的，仍是后台管理员洞。",
 )
@@ -201,13 +204,16 @@ def prompt_section(selected: Any, *, role: str = "worker") -> str:
     if role == "unconstrained":
         if frontend:
             lines.append(
-                "本路径目标不变：前台漏洞达成 RCE 效果。本项目未选后台漏洞，后台洞不要 SubmitVuln，写入本轮「已排除」。"
+                "本路径目标须默认配置可达且有实际危害：优先考虑前台 RCE，其次其他无需认证即可匿名利用、"
+                "默认配置可达且能造成实际危害的高危前台漏洞；RCE 不是意图提出或事实产出的限制。"
+                "本项目未选后台漏洞，后台洞不要 SubmitVuln，写入本轮「已排除」。"
+                "Reviewer 标 rce_effect=true 且 attack_surface=frontend 后结束本路径。"
             )
         else:
             lines.append(
-                "**本项目只挖后台漏洞，本路径目标改为后台漏洞达成 RCE 效果。** "
-                "优先寻找须登录（普通权限或管理员）才可利用、且最终能打出 RCE 效果的问题；"
-                "Reviewer 标 rce_effect=true 且 attack_surface=backend 后结束本路径。"
+                "**本项目只挖后台漏洞，目标须默认配置可达且有实际危害：优先考虑后台 RCE，"
+                "其次其他需要有效账号才可利用、默认配置可达且能造成实际危害的高危后台漏洞。** "
+                "RCE 不是意图提出或事实产出的限制；Reviewer 标 rce_effect=true 且 attack_surface=backend 后结束本路径。"
                 "上文「前台可达」的核对步骤按「后台可达」执行：核对所需账号、角色与菜单权限能否到达 sink，"
                 "并在 auth_premise 写清所需账号及其获取方式。无需登录即可利用的洞不在本项目范围内，不要提交。"
             )
@@ -215,6 +221,8 @@ def prompt_section(selected: Any, *, role: str = "worker") -> str:
         lines.append(
             "类别不在上述范围内的漏洞即使成立也不要 ConfirmVuln：用 MarkFalsePositive，"
             "reason 写明「不在所选漏洞类别内」及实际类别。"
+            "认证绕过 + 后台漏洞利用的完整链按前台处理：核验无账号起点、绕过点和后台 sink 均成立后，"
+            "ConfirmVuln 标 attack_surface=frontend、CVSS PR:N，不要因为最终利用发生在后台就标 backend。"
             "ConfirmVuln 标 attack_surface=backend + required_account=user 时必须同时传 "
             "self_registerable=true|false（所需普通账号能否由任何人自助注册；对照 docs/auth.md 与注册接口源码），"
             "系统据此判定类别。"
@@ -227,7 +235,8 @@ def prompt_section(selected: Any, *, role: str = "worker") -> str:
         if frontend:
             lines.append(
                 "**本项目只挖前台漏洞。** 不要在须登录、须后台菜单或管理员权限才能利用的问题上花时间；"
-                "遇到后台洞写入本轮「已排除」，不要 SubmitVuln。"
+                "但认证绕过 + 后台漏洞利用的完整链属于前台，须证明从无账号 / 未认证状态绕过并打通后台 sink，"
+                "在 auth_premise 和报告中写清完整链。其余后台洞写入本轮「已排除」，不要 SubmitVuln。"
             )
         else:
             lines.append(
@@ -248,10 +257,13 @@ def round_note(selected: Any, *, role: str = "worker") -> str:
     if role == "reviewer":
         scope = (
             "类别不在范围内的漏洞即使成立也用 MarkFalsePositive，不要 ConfirmVuln；"
-            "后台普通权限洞必须传 self_registerable=true|false。"
+            "认证绕过 + 后台利用的完整链核验后按前台确认；后台普通权限洞必须传 self_registerable=true|false。"
         )
     elif CATEGORY_FRONTEND in chosen:
-        scope = "只提交、只确认前台漏洞；后台洞写入「已排除」，不要提交。"
+        scope = (
+            "只提交、只确认前台漏洞；认证绕过 + 后台利用的完整链也算前台，须写清绕过与后台利用过程；"
+            "其余后台洞写入「已排除」，不要提交。"
+        )
     else:
         scope = "只提交、只确认后台漏洞；无需登录即可利用的洞写入「已排除」，不要提交。"
     return f"## 本项目选择的漏洞类别\n本项目只收录{label}。{scope}\n\n"

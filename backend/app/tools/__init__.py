@@ -37,6 +37,7 @@ PARALLEL_SAFE = frozenset(
 )
 
 SHELL_TOOLS = frozenset({"Bash", "PowerShell"})
+_CODE_INTEL_QUERY_TOOLS = frozenset({"FindSymbol", "FindCallers", "FindCallees", "TraceCalls"})
 UNCONSTRAINED_PLAN_TOOLS = frozenset(
     {"FigShow", "FigFact", "FigIntend", "FinishRound", "Read", "Grep", "Glob"}
 )
@@ -487,6 +488,14 @@ class ToolRegistry:
         from .phase_worker import unconstrained_finish_round_description
 
         allowed = tools_allowed_for_role(role)
+        if project_id is not None:
+            from ..code_intelligence.service import index_ready, status_payload
+
+            code_intel = status_payload(project_id)
+            if not code_intel.get("enabled"):
+                allowed = allowed - _CODE_INTEL_QUERY_TOOLS - {"MarkCodeIntel"}
+            elif not index_ready(project_id):
+                allowed = allowed - _CODE_INTEL_QUERY_TOOLS
         hide_run_code = role == "reviewer"
         hide_dynamic_tools = False
         unconstrained = role in ("unconstrained_worker", "unconstrained-worker")
@@ -554,6 +563,30 @@ class ToolRegistry:
                 }
             events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role)
             return result
+        if name in _CODE_INTEL_QUERY_TOOLS or name == "MarkCodeIntel":
+            from ..code_intelligence.service import index_ready, status_payload
+
+            code_intel = status_payload(ctx.project_id)
+            if name == "MarkCodeIntel" and not code_intel.get("enabled"):
+                result = {
+                    "ok": False,
+                    "error": "本项目未开启代码库；不要调用 MarkCodeIntel",
+                    "error_class": "call",
+                }
+            elif name in _CODE_INTEL_QUERY_TOOLS and not index_ready(ctx.project_id):
+                result = {
+                    "ok": False,
+                    "error": (
+                        "本项目未启用代码库或 CodeGraph 尚未就绪，禁止调用 "
+                        f"{name}；请使用 Read / Grep"
+                    ),
+                    "error_class": "call",
+                }
+            else:
+                result = None
+            if result is not None:
+                events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role)
+                return result
         state = getattr(ctx, "state", {}) or {}
         if (
             _unconstrained_round_kind(

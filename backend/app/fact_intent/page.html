@@ -2,9 +2,10 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
+<meta name="color-scheme" content="light">
 <title>事实-意图图__ARCHIVE__ · 第 __ROUND__ 轮</title>
 <style>
-html,body{margin:0;font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:#222;background:#f6f7f9}
+html,body{margin:0;font-family:"Microsoft YaHei","PingFang SC",system-ui,sans-serif;color:#1f2937;background:#f8fafc;color-scheme:light}
 header{padding:10px 16px;background:#fff;border-bottom:1px solid #e1e4e8;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center}
 h1{font-size:16px;margin:0;font-weight:600}
 h1 small{font-weight:400;color:#666;margin-left:10px}
@@ -15,7 +16,7 @@ h1 small{font-weight:400;color:#666;margin-left:10px}
 .tools button,.tools select{padding:4px 8px;border:1px solid #cfd4da;border-radius:4px;background:#fff;font-size:13px;cursor:pointer}
 .hint{font-size:12px;color:#888}
 main{display:flex}
-#cy{flex:1;background:#fcfcfd}
+#cy{flex:1;background:#ffffff}
 #panel{width:390px;flex:none;overflow:auto;border-left:1px solid #e1e4e8;background:#fff;padding:14px 16px;box-sizing:border-box;font-size:13px;line-height:1.7}
 #panel h2{font-size:15px;margin:0 0 6px}
 #panel .k{color:#888}
@@ -35,8 +36,10 @@ tbody td:nth-child(2){white-space:nowrap;color:#666}
 <header>
   <h1>事实-意图图__ARCHIVE__<small>__HEADLINE__</small></h1>
   <div class="legend">
-    <span class="chip" style="border-color:#ca6f1e;background:#fdebd0">静 仅静态确认</span>
+    <span class="chip" style="border-color:#ca6f1e;background:#fdebd0">静 静态确认</span>
+    <span class="chip" style="border-color:#2e7d32;background:#d9f2df">动 动态确认</span>
     <span class="chip" style="border-color:#78909c;background:#eceff1">负 已排除</span>
+    <span class="chip" style="border-color:#d32f2f;background:#fff;border-width:2px">洞 已收录漏洞</span>
     <span class="chip" style="border-color:#d4a017;background:#fffbe6;border-style:dashed">虚线框 开放意图</span>
   </div>
   <div class="tools">
@@ -58,10 +61,11 @@ __TABLES__
 "use strict";
 const D = __DATA__;
 const KIND = { goal: "目标", fact: "事实", intent: "意图" };
-const TAGNAME = { "静": "仅静态确认", "负": "已排除" };
+const TAGNAME = { "静": "静态确认", "动": "动态确认", "负": "已排除" };
 const FILL = {
   "": ["#e3ecfb", "#3f6bb5", "#1f3a5f"],
   "静": ["#fdebd0", "#ca6f1e", "#7c2d12"],
+  "动": ["#d9f2df", "#2e7d32", "#1b5e20"],
   "负": ["#eceff1", "#78909c", "#37474f"]
 };
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -77,8 +81,8 @@ const nodes = [{ data: { id: "G0", kind: "goal", text: D.goal, time: D.goal_time
                           label: "G0 目标 · " + tshort(D.goal_time) + "\n" + short(D.goal, 60) } }];
 const edges = [];
 for (const f of D.facts) {
-  nodes.push({ data: { id: f.id, kind: "fact", tag: f.tag, text: f.text, see: f.see, href: f.href, round: f.round, time: f.time,
-                       label: f.id + (f.tag ? " · " + f.tag : "") + " · " + tshort(f.time) + "\n" + short(f.text, 60) } });
+  nodes.push({ classes: f.vuln ? "vuln" : "", data: { id: f.id, kind: "fact", tag: f.tag, vuln: !!f.vuln, text: f.text, see: f.see, href: f.href, round: f.round, time: f.time,
+                       label: f.id + (f.tag ? " · " + f.tag : "") + (f.vuln ? " · 洞" : "") + " · " + tshort(f.time) + "\n" + short(f.text, 60) } });
   if (f.src === "G0") edges.push({ data: { source: "G0", target: f.id } });   // 起点事实直接从目标长出
 }
 for (const i of D.intents) {
@@ -98,7 +102,7 @@ const cy = cytoscape({
     { selector: "node", style: { shape: "round-rectangle", "text-valign": "center", "text-halign": "center",
         "font-family": "'Microsoft YaHei','PingFang SC',system-ui,sans-serif", "font-size": "12px", "line-height": 1.4,
         "text-wrap": "wrap", "text-overflow-wrap": "anywhere", "text-max-width": 220, "width": "label", "height": "label",
-        "padding": "9px", "border-width": 2, "label": "data(label)" } },
+        "padding": "9px", "border-width": 2, "label": "data(label)", "color": "#1f2937" } },
     { selector: 'node[kind="goal"]', style: { "background-color": "#fff2cc", "border-color": "#b8860b", "border-width": 3,
         "color": "#5c4300", "font-weight": "bold", "text-max-width": 220 } },
     ...Object.keys(FILL).map(t => ({ selector: 'node[kind="fact"][tag="' + t + '"]',
@@ -113,12 +117,13 @@ const cy = cytoscape({
         "line-color": "#c5cbd4", "target-arrow-color": "#c5cbd4" } },
     { selector: "node.lit", style: { "z-index": 10 } },
     { selector: "edge.lit", style: { "z-index": 9, "width": 2.4, "line-color": "#3f6bb5", "target-arrow-color": "#3f6bb5" } },
-    { selector: "node.dim", style: { "opacity": 0.12 } },
-    { selector: "edge.dim", style: { "opacity": 0.06 } },
+    { selector: "node.dim", style: { "opacity": 0.2 } },
+    { selector: "edge.dim", style: { "opacity": 0.08 } },
     { selector: "node.focus", style: { "border-width": 4, "border-color": "#1f3a5f" } },
     { selector: "node.hit", style: { "border-width": 4 } },
-    { selector: "node.miss", style: { "opacity": 0.1 } },
-    { selector: "edge.miss", style: { "opacity": 0.05 } }
+    { selector: "node.miss", style: { "opacity": 0.14 } },
+    { selector: "edge.miss", style: { "opacity": 0.06 } },
+    { selector: "node.vuln", style: { "border-width": 4, "border-color": "#d32f2f" } }
   ]
 });
 
@@ -150,6 +155,7 @@ function show(id) {
   h += '<div><span class="k">时间</span> ' + tfull(d.time) + "（东八区）</div>";
   if (d.round !== undefined) h += '<div><span class="k">轮次</span> 第 ' + d.round + " 轮</div>";
   if (d.kind === "fact") h += '<div><span class="k">标签</span> ' + (d.tag ? d.tag + "（" + TAGNAME[d.tag] + "）" : "无") + "</div>";
+  if (d.kind === "fact" && d.vuln) h += '<div><span class="k" style="color:#c62828">漏洞标记</span> 洞（红框，已收录漏洞）</div>';
   if (d.kind === "intent") h += '<div><span class="k">状态</span> ' + (d.state === "open" ? "开放，还没有结论" : "已结论") + "</div>";
   h += '<div class="text">' + esc(d.text) + "</div>";
   if (d.kind === "intent") {
@@ -171,6 +177,7 @@ function show(id) {
 function showIntro() {
   document.getElementById("panel").innerHTML = "<h2>怎么看这张图</h2>" +
     "<div>从 <b>G0 目标</b> 出发，<b>事实 → 意图 → 事实</b> 交替生长；虚线框是还没有结论的意图。</div>" +
+    "<div><b style=\"color:#c62828\">红框</b>表示已收录漏洞对应的事实，<b style=\"color:#2e7d32\">绿色背景</b>表示动态确认。</div>" +
     '<div class="text">' + esc(D.goal) + "</div>" +
     "<div>点击任意节点：高亮它的全部上游（凭什么得出）和下游（从它长出了什么），这里显示全文。</div>" +
     "<div>节点上的时间是东八区的实际写入时间：事实是结论时间，意图是声明时间。</div>";

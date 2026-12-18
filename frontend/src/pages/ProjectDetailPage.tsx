@@ -22,6 +22,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import {
+  canContinueReviewOnBudget,
   cn,
   formatAuditMode,
   formatAuditModeHint,
@@ -602,11 +603,13 @@ export default function ProjectDetailPage() {
             </Button>
             <Button
               variant="outline"
-              disabled={runBusy || spendBudgetReached(project)}
+              disabled={runBusy || (spendBudgetReached(project) && !canContinueReviewOnBudget(project))}
               title={
-                spendBudgetReached(project)
-                  ? t('detail.spendCap')
-                  : undefined
+                canContinueReviewOnBudget(project)
+                  ? t('detail.resumeReview')
+                  : spendBudgetReached(project)
+                    ? t('detail.spendCap')
+                    : undefined
               }
               onClick={() => {
                 setActionError('')
@@ -633,7 +636,7 @@ export default function ProjectDetailPage() {
                   .finally(() => setRunBusy(false))
               }}
             >
-              {t('detail.resumeAll')}
+              {canContinueReviewOnBudget(project) ? t('detail.resumeReview') : t('detail.resumeAll')}
             </Button>
             <ResetProgressButton project={project} onReset={applyProject} />
             <Button variant="destructive" onClick={() => api.cancel(projectId)}>

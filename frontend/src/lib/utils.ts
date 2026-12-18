@@ -723,6 +723,19 @@ export function spendBudgetReached(p: {
   return (p.llm_spend_usd ?? 0) >= cap - 1e-9
 }
 
+export function canContinueReviewOnBudget(p: {
+  llm_spend_usd?: number | null
+  max_llm_spend_usd?: number | null
+  continue_review_on_budget_exhausted?: boolean
+  vuln_pending?: number | null
+}): boolean {
+  return (
+    spendBudgetReached(p)
+    && p.continue_review_on_budget_exhausted === true
+    && (p.vuln_pending ?? 0) > 0
+  )
+}
+
 /** @deprecated use spendBudgetReached */
 export function tokenBudgetReached(p: {
   llm_spend_usd?: number | null

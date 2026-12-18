@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ipaddress
 import json
+import math
 import os
 from dataclasses import dataclass, replace
 from typing import Any, Literal
@@ -45,7 +46,6 @@ _WIRE_ALIASES = {
 }
 DEFAULT_ENDPOINT_INFLIGHT = 6
 DEFAULT_ENDPOINT_WEIGHT = 1.0
-MIN_ENDPOINT_WEIGHT = 0.01
 DEFAULT_SUBAGENT_MAX_TURNS = 0
 MIN_SUBAGENT_MAX_TURNS = 4
 MAX_SUBAGENT_MAX_TURNS = 40
@@ -237,16 +237,14 @@ def clamp_subagent_max_turns(value: Any, *, default: int = DEFAULT_SUBAGENT_MAX_
 
 
 def clamp_endpoint_weight(value: Any, *, default: float = DEFAULT_ENDPOINT_WEIGHT) -> float:
-    """Keep weight in (0, 1]; 1 is highest priority. Missing/invalid → 1."""
+    """Keep any finite positive weight; missing/invalid → default. Larger wins."""
     try:
         n = float(value)
     except (TypeError, ValueError):
         n = default
-    if n != n:  # NaN
+    if not math.isfinite(n) or n <= 0:
         n = default
-    if n <= 0:
-        n = MIN_ENDPOINT_WEIGHT
-    return round(min(DEFAULT_ENDPOINT_WEIGHT, n), 2)
+    return n
 
 
 def endpoint_disabled(item: Any) -> bool:

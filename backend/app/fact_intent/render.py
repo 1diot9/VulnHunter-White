@@ -67,13 +67,14 @@ def html_page(graph: Graph, project_id: int) -> str:
             ),
             f"<h3>活跃事实（{len(facts)}）</h3>",
             _table(
-                ["事实", "时间", "轮次", "标签", "来源", "事实", "见"],
+                ["事实", "时间", "轮次", "标签", "标记", "来源", "事实", "见"],
                 [
                     [
                         fact["id"],
                         full_ts(fact["time"]),
                         f"r{fact['round']}",
                         fact["tag"],
+                        '<span style="color:#c62828;font-weight:600">洞</span>' if fact.get("vuln") else "—",
                         fact["src"],
                         _esc(fact["text"]),
                         _esc(fact["see"]),

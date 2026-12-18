@@ -65,6 +65,7 @@ export default function CreateProjectPage() {
   const [workerHint, setWorkerHint] = useState('')
   const [reconHint, setReconHint] = useState('')
   const [maxSpend, setMaxSpend] = useState('')
+  const [continueReview, setContinueReview] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const [flowNotice, setFlowNotice] = useState('')
   const [flowFlash, setFlowFlash] = useState<{ id: string; n: number } | null>(null)
@@ -229,6 +230,7 @@ export default function CreateProjectPage() {
       worker_hint: workerHint,
       recon_hint: reconHint,
       max_llm_spend_usd: parseMaxSpendInput(maxSpend),
+      continue_review_on_budget_exhausted: continueReview,
     }
   }
 
@@ -327,6 +329,7 @@ export default function CreateProjectPage() {
             onClick={() => setAdvancedOpen(true)}
             llmModel={llmModel}
             maxSpend={maxSpend}
+            continueReview={continueReview}
             workerHint={workerHint}
             reconHint={reconHint}
             disabled={busy}
@@ -469,6 +472,8 @@ export default function CreateProjectPage() {
         onLlmModelChange={setLlmModel}
         maxSpend={maxSpend}
         onMaxSpendChange={setMaxSpend}
+        continueReview={continueReview}
+        onContinueReviewChange={setContinueReview}
         workerHint={workerHint}
         onWorkerHintChange={setWorkerHint}
         reconHint={reconHint}

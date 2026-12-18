@@ -610,9 +610,13 @@ def reset_runtime_state() -> None:
 
 
 def index_ready(project_id: int) -> bool:
-    """True when CodeGraph DB is ready (source graph)."""
-    status = status_payload(project_id)["status"]
-    return status in ("ready", "stale") and (_index_dir(project_id) / "codegraph.db").is_file()
+    """True only when the project enabled CodeGraph and its source graph is queryable."""
+    payload = status_payload(project_id)
+    return (
+        bool(payload.get("enabled"))
+        and payload.get("status") in ("ready", "stale")
+        and (_index_dir(project_id) / "codegraph.db").is_file()
+    )
 
 
 def codegraph_index_ready(project_id: int) -> bool:

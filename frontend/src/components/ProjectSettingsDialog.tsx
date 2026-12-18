@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { api, formatApiError, type CustomAuditMode, type Project } from '../api'
 import { AuditModeSelect } from './AuditModeSelect'
+import { BudgetReviewToggle } from './BudgetReviewToggle'
 import { DynamicVerifyToggle, normalizeDynamicVerifyMode, type DynamicVerifyMode } from './DynamicVerifyToggle'
 import { manualLabHint, manualLabPlaceholder } from './ManualLabFields'
 import { dockerManualLabHint } from './dockerLabCopy'
@@ -77,8 +78,12 @@ export function ProjectSettingsButton({
   const [llmModel, setLlmModel] = useState(project.llm_model || '')
   const [workerHint, setWorkerHint] = useState(project.worker_hint || '')
   const [bountyFocus, setBountyFocus] = useState<string[]>(project.bounty_focus || [...BOUNTY_FOCUS_IDS])
+  const [bountyFocusDirty, setBountyFocusDirty] = useState(false)
   const [reconHint, setReconHint] = useState(project.recon_hint || '')
   const [maxSpend, setMaxSpend] = useState(formatMaxSpendInput(project.max_llm_spend_usd))
+  const [continueReview, setContinueReview] = useState(
+    project.continue_review_on_budget_exhausted === true,
+  )
   const [saving, setSaving] = useState(false)
   const [savedNotice, setSavedNotice] = useState(0)
   const [error, setError] = useState('')
@@ -131,8 +136,10 @@ export function ProjectSettingsButton({
     setLlmModel(project.llm_model || '')
     setWorkerHint(project.worker_hint || '')
     setBountyFocus(project.bounty_focus || [...BOUNTY_FOCUS_IDS])
+    setBountyFocusDirty(false)
     setReconHint(project.recon_hint || '')
     setMaxSpend(formatMaxSpendInput(project.max_llm_spend_usd))
+    setContinueReview(project.continue_review_on_budget_exhausted === true)
     setError('')
     setReconAttention(null)
     setOpen(true)
@@ -170,9 +177,12 @@ export function ProjectSettingsButton({
         dynamic_verify_mode: dynamicVerifyMode,
         llm_model: llmModel.trim(),
         worker_hint: workerHint.trim(),
-        ...(auditMode === 'bounty' ? { bounty_focus: bountyFocus } : {}),
+        ...(auditMode === 'bounty' && (project.bounty_focus != null || bountyFocusDirty || modeChanged)
+          ? { bounty_focus: bountyFocus }
+          : {}),
         recon_hint: reconHint.trim(),
         max_llm_spend_usd: parseMaxSpendInput(maxSpend),
+        continue_review_on_budget_exhausted: continueReview,
         target_kind: targetKind,
         vuln_categories: vulnCategories,
         code_intel_enabled: codeIntel,
@@ -234,7 +244,10 @@ export function ProjectSettingsButton({
                     if (id != null) setCustomModeId(id)
                   }}
                   bountyFocus={bountyFocus}
-                  onBountyFocusChange={saving ? undefined : setBountyFocus}
+                  onBountyFocusChange={saving ? undefined : (value) => {
+                    setBountyFocus(value)
+                    setBountyFocusDirty(true)
+                  }}
                   disabled={!editable}
                 />
               </div>
@@ -344,6 +357,11 @@ export function ProjectSettingsButton({
             <ProjectSettingsSection title={t('comp.settings.modelSpend')}>
               <ProjectModelSelect value={llmModel} onValueChange={setLlmModel} />
               <MaxSpendField value={maxSpend} onChange={setMaxSpend} disabled={saving} />
+              <BudgetReviewToggle
+                enabled={continueReview}
+                onEnabledChange={setContinueReview}
+                disabled={saving}
+              />
             </ProjectSettingsSection>
           </div>
           {error ? <p role="alert" className="shrink-0 text-sm text-red-300">{error}</p> : null}

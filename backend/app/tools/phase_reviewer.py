@@ -1215,6 +1215,10 @@ def register_reviewer_tools() -> None:
                 "必须标注 attack_surface=frontend|backend（前台/后台）；"
                 "Worker 声称前台时须独立核验无认证可达，不要照抄 auth_premise；"
                 "核完其实要登录则标 backend，不要硬标 frontend。"
+                "**认证绕过 + 后台漏洞利用的完整链也算前台**：攻击者从无账号 / 未认证状态出发，"
+                "绕过成立后打通后台功能或后台 sink，核验完整链后标 frontend、CVSS PR:N，"
+                "并在 auth_premise / 报告写清绕过点、取得的权限与后台利用过程；"
+                "绕过未证明、仍须有效账号或管理员会话的不适用。"
                 "须管理员先把攻击者控制的设备/邮箱/Webhook/SNMP 源/unix-agent 加进系统再注入的，"
                 "不是前台，必须标 backend + required_account=admin，不要标 user；"
                 "不要用「设备侧/unix-agent 不用登录」或「普通用户打开页面中招」硬标 frontend。"
@@ -1280,6 +1284,8 @@ def register_reviewer_tools() -> None:
                         "type": "string",
                         "description": (
                             "必填。frontend=前台，backend=后台。也可写中文：前台 / 后台。"
+                            "认证绕过 + 后台漏洞利用的完整链核验后标 frontend（PR:N），"
+                            "不要因最终利用发生在后台而标 backend。"
                             "须管理员先加入攻击者设备/邮箱/Webhook/SNMP/unix-agent 源的，"
                             "必须 backend，禁止 frontend。"
                         ),

@@ -167,6 +167,7 @@ _lock = threading.RLock()
 _cancel_events: dict[int, threading.Event] = {}
 _pause_flags: dict[int, threading.Event] = {}
 _phase_pause_flags: dict[tuple[int, str], threading.Event] = {}
+_budget_pause_flags: dict[int, threading.Event] = {}
 _phase_generation: dict[tuple[int, str], int] = {}
 _unconstrained_generation: dict[int, int] = {}
 _mining_path_generation: dict[tuple[int, str], int] = {}
@@ -253,6 +254,17 @@ class CombinedEvent:
                 return False
             time.sleep(min(0.2, remaining if remaining is not None else 0.2))
         return True
+
+
+class BudgetPhaseEvent:
+    """Dynamic budget gate for Agent loops created before the cap was reached."""
+
+    def __init__(self, project_id: int, phase: str) -> None:
+        self.project_id = project_id
+        self.phase = phase
+
+    def is_set(self) -> bool:
+        return _budget_blocks_phase(self.project_id, self.phase)
 
 
 class GenerationCancel:
@@ -346,8 +358,25 @@ def _phase_pause_event(project_id: int, phase: str) -> threading.Event:
         return _phase_pause_flags[key]
 
 
+def _budget_pause_event(project_id: int) -> threading.Event:
+    with _lock:
+        if project_id not in _budget_pause_flags:
+            _budget_pause_flags[project_id] = threading.Event()
+        return _budget_pause_flags[project_id]
+
+
+def _budget_blocks_phase(project_id: int, phase: str) -> bool:
+    if not _budget_pause_event(project_id).is_set():
+        return False
+    return control_phase(phase) != "reviewer" and phase != "fix"
+
+
 def _combined_pause(project_id: int, phase: str) -> CombinedEvent:
-    return CombinedEvent(_pause_event(project_id), _phase_pause_event(project_id, phase))
+    return CombinedEvent(
+        _pause_event(project_id),
+        _phase_pause_event(project_id, phase),
+        BudgetPhaseEvent(project_id, phase),
+    )
 
 
 def _loop_cancel(project_id: int, phase: str) -> GenerationCancel:
@@ -416,7 +445,11 @@ def _bump_unconstrained_generation(project_id: int) -> int:
 
 
 def _phase_is_paused(project_id: int, phase: str) -> bool:
-    return _pause_event(project_id).is_set() or _phase_pause_event(project_id, phase).is_set()
+    return (
+        _pause_event(project_id).is_set()
+        or _phase_pause_event(project_id, phase).is_set()
+        or _budget_blocks_phase(project_id, phase)
+    )
 
 
 def reset_runtime_state() -> None:
@@ -427,6 +460,7 @@ def reset_runtime_state() -> None:
         _cancel_events.clear()
         _pause_flags.clear()
         _phase_pause_flags.clear()
+        _budget_pause_flags.clear()
         _phase_generation.clear()
         _unconstrained_generation.clear()
         _mining_path_generation.clear()
@@ -495,6 +529,7 @@ def request_pause(project_id: int, *, reason: str | None = None) -> None:
         proj = db.get(Project, project_id)
         if proj and proj.status == "completed":
             return
+    _budget_pause_event(project_id).clear()
     _pause_event(project_id).set()
     for phase in CONTROL_PHASES:
         _phase_pause_event(project_id, phase).set()
@@ -504,6 +539,43 @@ def request_pause(project_id: int, *, reason: str | None = None) -> None:
             proj.status = "paused"
             db.commit()
     live_log.system(project_id, reason or "用户暂停全部阶段")
+
+
+def request_budget_review_only(
+    project_id: int,
+    *,
+    reason: str,
+    resume: bool = False,
+) -> bool:
+    """Keep Reviewer/Fix running while every other phase is budget-blocked."""
+    if resume:
+        _pause_event(project_id).clear()
+        for phase in CONTROL_PHASES:
+            _phase_pause_event(project_id, phase).clear()
+        cancel = _cancel_event(project_id)
+        if cancel.is_set():
+            cancel.clear()
+    elif _pause_event(project_id).is_set():
+        return False
+
+    with SessionLocal() as db:
+        proj = db.get(Project, project_id)
+        if not proj or proj.status in ("completed", "cancelled", "error"):
+            return False
+    was_active = _budget_pause_event(project_id).is_set()
+    _budget_pause_event(project_id).set()
+    _phase_pause_event(project_id, "reviewer").clear()
+    with SessionLocal() as db:
+        proj = db.get(Project, project_id)
+        if not proj or proj.status in ("completed", "cancelled", "error"):
+            return False
+        proj.status = "reviewing"
+        proj.phase = "reviewer"
+        proj.error = None
+        db.commit()
+    if not was_active or resume:
+        live_log.system(project_id, reason, phase="reviewer")
+    return True
 
 
 # 这些状态上已有调度循环。改配置只写入库，当前轮用已装入的提示词跑完，下一轮再读新值。
@@ -1073,12 +1145,34 @@ def _sync_github_before_unpause(project_id: int) -> None:
 
 
 def request_resume(project_id: int) -> None:
-    from .spend_budget import spend_budget_block_reason
+    from .spend_budget import spend_budget_block_reason, spend_budget_status
 
     blocked = spend_budget_block_reason(project_id)
     if blocked:
+        over, used, limit = spend_budget_status(project_id)
+        with SessionLocal() as db:
+            proj = db.get(Project, project_id)
+            continue_review = bool(
+                proj and getattr(proj, "continue_review_on_budget_exhausted", False)
+            )
+        if over and continue_review and review_queue_count(project_id) > 0:
+            from .llm_pricing import format_usd
+
+            request_budget_review_only(
+                project_id,
+                reason=(
+                    f"已达到 LLM 费用上限（已用约 {format_usd(used)} / 上限 {format_usd(limit)}），"
+                    "仅继续审核已有待审/返修漏洞，队列清空后暂停"
+                ),
+                resume=True,
+            )
+            _prepare_project_resume(project_id)
+            live_log.system(project_id, "继续审核已有待审/返修漏洞")
+            start_audit(project_id)
+            return
         raise ValueError(blocked)
     _sync_github_before_unpause(project_id)
+    _budget_pause_event(project_id).clear()
     _pause_event(project_id).clear()
     for phase in CONTROL_PHASES:
         _phase_pause_event(project_id, phase).clear()
@@ -1647,7 +1741,7 @@ def get_phase_states(project_id: int) -> dict[str, Any]:
     project_paused = _pause_event(project_id).is_set()
     states: dict[str, Any] = {}
     for phase in CONTROL_PHASES:
-        paused = project_paused or _phase_pause_event(project_id, phase).is_set()
+        paused = _phase_is_paused(project_id, phase)
         resumable = bool(_resumable_for_control(project_id, phase))
         states[phase] = {
             "paused": paused,
@@ -2124,6 +2218,19 @@ def _prepare_lab_for_review(project_id: int) -> str:
     return "static"
 
 
+def review_queue_count(project_id: int) -> int:
+    """All existing review debt, including returned/fixing and parked AskUser items."""
+    with SessionLocal() as db:
+        return (
+            db.query(Vuln)
+            .filter(
+                Vuln.project_id == project_id,
+                Vuln.status.in_(("pending_review", "returned", "fixing")),
+            )
+            .count()
+        )
+
+
 def _actionable_review_pending(project_id: int) -> int:
     """pending_review vulns that are not parked on a harness AskUser."""
     from .harness_ask import HARNESS_ASK_AWAITING
@@ -2416,8 +2523,6 @@ def _phase_system_prompt(
             kind = "audit"
         round_overlay = load_prompt(f"unconstrained-{kind}.md").strip()
         parts = [round_overlay, base]
-        if kind == "audit" and round_id is not None:
-            parts.append(_unconstrained_round_focus(round_id))
         parts.extend([overlay, _target_kind_overlay(project_id), categories])
         if name in _POC_PROMPT_PHASES:
             parts.append(load_prompt("poc.md").strip())
@@ -3620,6 +3725,8 @@ def _maybe_complete_project(
     verifier_busy: bool = False,
     attack_chain_busy: bool = False,
 ) -> bool:
+    if _budget_pause_event(project_id).is_set():
+        return False
     if reviewer_busy or fix_busy or verifier_busy or attack_chain_busy:
         return False
     if list_resumable_runs(project_id, "reviewer") or list_resumable_runs(
@@ -3655,6 +3762,13 @@ def _refresh_project_after_reviewer(project_id: int) -> None:
     """Clear leftover reviewing when the review queue is empty."""
     from .harness_ask import awaiting_harness_count
 
+    if _budget_pause_event(project_id).is_set():
+        if review_queue_count(project_id) > 0:
+            return
+        from .spend_budget import maybe_pause_for_spend_budget
+
+        maybe_pause_for_spend_budget(project_id)
+        return
     if (
         _reviewer_has_lab_work(project_id)
         or _reviewer_has_review_work(project_id)
@@ -3875,6 +3989,8 @@ def _ensure_reviewer(project_id: int, cancel: threading.Event) -> None:
         return
     has_lab_work = _reviewer_has_lab_work(project_id)
     has_review_work = _reviewer_has_review_work(project_id, pending)
+    if _budget_pause_event(project_id).is_set() and not has_review_work:
+        has_lab_work = False
     if not has_lab_work and not has_review_work:
         return
     with _lock:
@@ -3910,10 +4026,11 @@ def _run_reviewer_loop(project_id: int) -> None:
                     cancel.wait(timeout=_DB_LOCK_RETRY_SECONDS)
                     continue
                 raise
-            if (
-                not _reviewer_has_lab_work(project_id)
-                and not _reviewer_has_review_work(project_id, pending)
-            ):
+            has_lab_work = _reviewer_has_lab_work(project_id)
+            has_review_work = _reviewer_has_review_work(project_id, pending)
+            if _budget_pause_event(project_id).is_set() and not has_review_work:
+                has_lab_work = False
+            if not has_lab_work and not has_review_work:
                 _refresh_project_after_reviewer(project_id)
                 cancel.wait(timeout=5.0)
                 continue
@@ -4385,7 +4502,7 @@ def _ensure_unconstrained_workers(
             return [t for t in active_workers if t.is_alive()]
         unconstrained_on = bool(getattr(proj, "unconstrained_enabled", False))
         status = proj.status
-    if _pause_event(project_id).is_set():
+    if _phase_is_paused(project_id, "worker"):
         return [t for t in active_workers if t.is_alive()]
     alive = [t for t in active_workers if t.is_alive()]
     if not unconstrained_on:
@@ -4428,6 +4545,12 @@ def _orchestrate(project_id: int) -> None:
         live_log.error(project_id, f"数据库 schema 初始化失败: {e}")
         return
     live_log.system(project_id, "调度器启动")
+    try:
+        from .spend_budget import maybe_pause_for_spend_budget
+
+        maybe_pause_for_spend_budget(project_id)
+    except Exception as e:  # noqa: BLE001
+        live_log.error(project_id, f"启动时检查 LLM 费用上限失败: {e}")
     active_workers: list[threading.Thread] = []
     active_fast_workers: list[threading.Thread] = []
     active_bypass_workers: list[threading.Thread] = []
@@ -4499,7 +4622,7 @@ def _orchestrate(project_id: int) -> None:
                 )
 
                 for vid in returned_ids:
-                    if _phase_is_paused(project_id, "worker"):
+                    if _phase_is_paused(project_id, "fix"):
                         break
                     if vid in submitted_fix:
                         continue
@@ -5407,11 +5530,6 @@ def _unconstrained_round_duty(round_kind: str) -> str:
     )
 
 
-def _unconstrained_round_focus(round_id: int) -> str:
-    name = "unconstrained-rce-only.md" if int(round_id) <= 5 else "unconstrained-rce-priority.md"
-    return load_prompt(name).strip()
-
-
 def _next_unconstrained_round_id(project_id: int) -> int:
     from ..agent.compression import list_recent_unconstrained_round_summaries
 
@@ -6196,7 +6314,7 @@ def _run_fix(project_id: int, vuln_id: int) -> None:
                     phase_run_id=run_id,
                     vuln_id=vuln_id,
                     cancel_event=_loop_cancel(project_id, "worker"),
-                    pause_event=_combined_pause(project_id, "worker"),
+                    pause_event=_combined_pause(project_id, "fix"),
                     timeout_sec=settings.timeout_worker_round,
                     context_window=_context_window(),
                     stop_when=lambda st: bool(st.get("fix_finished")),

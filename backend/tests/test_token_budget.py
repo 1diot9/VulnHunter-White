@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import json
 import zipfile
 
 import pytest
@@ -60,16 +61,22 @@ def test_create_github_max_llm_spend(tmp_env, monkeypatch):
                 "source_type": "github",
                 "source_url": "https://github.com/owner/budget",
                 "max_llm_spend_usd": 25.5,
+                "continue_review_on_budget_exhausted": True,
             },
         )
         assert created.status_code == 200
         assert created.json()["max_llm_spend_usd"] == 25.5
+        assert created.json()["continue_review_on_budget_exhausted"] is True
         pid = created.json()["id"]
         shown = client.get(f"/api/projects/{pid}").json()
         assert shown["max_llm_spend_usd"] == 25.5
-        cleared = client.patch(f"/api/projects/{pid}", json={"max_llm_spend_usd": 0})
+        cleared = client.patch(
+            f"/api/projects/{pid}",
+            json={"max_llm_spend_usd": 0, "continue_review_on_budget_exhausted": False},
+        )
         assert cleared.status_code == 200
         assert cleared.json()["max_llm_spend_usd"] == 0
+        assert cleared.json()["continue_review_on_budget_exhausted"] is False
         raised = client.patch(f"/api/projects/{pid}", json={"max_llm_spend_usd": 100})
         assert raised.status_code == 200
         assert raised.json()["max_llm_spend_usd"] == 100
@@ -96,10 +103,14 @@ def test_create_zip_max_llm_spend(tmp_env, monkeypatch):
         created = client.post(
             "/api/projects/upload",
             files={"file": ("src.zip", raw, "application/zip")},
-            data={"max_llm_spend_usd": "20"},
+            data={
+                "max_llm_spend_usd": "20",
+                "continue_review_on_budget_exhausted": "true",
+            },
         )
         assert created.status_code == 200
         assert created.json()["max_llm_spend_usd"] == 20
+        assert created.json()["continue_review_on_budget_exhausted"] is True
 
 
 def test_spend_budget_auto_pause_and_resume_gate(tmp_env, project, monkeypatch):
@@ -230,3 +241,187 @@ def test_lowering_cap_pauses_running_project(tmp_env, project, monkeypatch):
         assert out.status_code == 200
         assert out.json()["status"] == "paused"
         assert out.json()["max_llm_spend_usd"] == 0.6
+
+
+def _configure_spend_budget(
+    project: int,
+    *,
+    continue_review: bool,
+    vuln_statuses: tuple[str, ...] = (),
+    status: str = "auditing",
+) -> None:
+    from app.models import AppSettings, Project, SessionLocal, TokenUsage, Vuln
+
+    prices = {
+        "gpt-test": {
+            "input_per_million": 1_000_000.0,
+            "output_per_million": 0.0,
+            "cache_per_million": 0.0,
+        }
+    }
+    with SessionLocal() as db:
+        row = db.query(AppSettings).first()
+        if row is None:
+            row = AppSettings()
+            db.add(row)
+        row.llm_model_prices = json.dumps(prices)
+        proj = db.get(Project, project)
+        proj.max_llm_spend_usd = 1.0
+        proj.continue_review_on_budget_exhausted = continue_review
+        proj.status = status
+        proj.phase = "reviewer" if status == "reviewing" else "worker"
+        db.add(
+            TokenUsage(
+                project_id=project,
+                phase="worker",
+                role="worker",
+                model="gpt-test",
+                tokens_input=1,
+                tokens_output=0,
+                tokens_cached=0,
+                tokens_total=1,
+            )
+        )
+        for vuln_status in vuln_statuses:
+            db.add(
+                Vuln(
+                    project_id=project,
+                    title=f"budget-{vuln_status}",
+                    vuln_type="sqli",
+                    status=vuln_status,
+                )
+            )
+        db.commit()
+
+
+def test_spend_budget_review_only_allows_reviewer_and_fix(tmp_env, project):
+    from app.services import pipeline
+
+    _configure_spend_budget(
+        project,
+        continue_review=True,
+        vuln_statuses=("pending_review",),
+    )
+    worker_pause = pipeline._combined_pause(project, "worker")
+    fix_pause = pipeline._combined_pause(project, "fix")
+    assert worker_pause.is_set() is False
+    assert maybe_pause_for_spend_budget(project, role="worker") is True
+    assert worker_pause.is_set() is True
+    assert fix_pause.is_set() is False
+    states = pipeline.get_phase_states(project)
+    assert states["project_paused"] is False
+    assert states["phases"]["reviewer"]["paused"] is False
+    for phase in ("recon", "code_intel", "worker", "verifier", "attack_chain", "vuln_dedup"):
+        assert states["phases"][phase]["paused"] is True
+    assert pipeline._phase_is_paused(project, "fix") is False
+    assert pipeline._combined_pause(project, "fix").is_set() is False
+    assert pipeline._combined_pause(project, "worker").is_set() is True
+    assert maybe_pause_for_spend_budget(project, role="reviewer") is False
+    assert maybe_pause_for_spend_budget(project, role="fix") is False
+
+
+def test_spend_budget_review_only_drains_returned_and_fixing(tmp_env, project):
+    from app.models import SessionLocal, Vuln
+    from app.services import pipeline
+
+    _configure_spend_budget(
+        project,
+        continue_review=True,
+        vuln_statuses=("returned", "fixing"),
+    )
+    assert maybe_pause_for_spend_budget(project, role="worker") is True
+    assert pipeline.review_queue_count(project) == 2
+    pipeline._refresh_project_after_reviewer(project)
+    assert pipeline.get_phase_states(project)["project_paused"] is False
+
+    with SessionLocal() as db:
+        for vuln in db.query(Vuln).filter(Vuln.project_id == project).all():
+            vuln.status = "confirmed"
+        db.commit()
+    pipeline._refresh_project_after_reviewer(project)
+    assert pipeline.get_phase_states(project)["project_paused"] is True
+    with SessionLocal() as db:
+        from app.models import Project
+
+        assert db.get(Project, project).status == "paused"
+
+
+def test_spend_budget_review_only_empty_queue_pauses_immediately(tmp_env, project):
+    from app.services import pipeline
+
+    _configure_spend_budget(project, continue_review=True)
+    assert maybe_pause_for_spend_budget(project, role="reviewer") is True
+    assert pipeline.get_phase_states(project)["project_paused"] is True
+
+
+def test_spend_budget_review_only_user_pause_wins(tmp_env, project):
+    from app.services import pipeline
+
+    _configure_spend_budget(
+        project,
+        continue_review=True,
+        vuln_statuses=("pending_review",),
+    )
+    assert maybe_pause_for_spend_budget(project, role="worker") is True
+    pipeline.request_pause(project, reason="用户暂停")
+    states = pipeline.get_phase_states(project)
+    assert states["project_paused"] is True
+    assert states["phases"]["reviewer"]["paused"] is True
+
+
+def test_spend_budget_review_only_cap_raise_restores_other_phases(tmp_env, project, monkeypatch):
+    from app.main import app
+    from app.services import pipeline
+
+    monkeypatch.setattr("app.services.pipeline.start_audit", lambda pid: None)
+    _configure_spend_budget(
+        project,
+        continue_review=True,
+        vuln_statuses=("pending_review",),
+    )
+    assert maybe_pause_for_spend_budget(project, role="worker") is True
+    with TestClient(app) as client:
+        out = client.patch(f"/api/projects/{project}", json={"max_llm_spend_usd": 5})
+        assert out.status_code == 200
+    states = pipeline.get_phase_states(project)
+    assert states["project_paused"] is False
+    assert states["phases"]["worker"]["paused"] is False
+    assert states["phases"]["reviewer"]["paused"] is False
+
+
+def test_spend_budget_review_only_resume_api(tmp_env, project, monkeypatch):
+    from app.main import app
+    from app.services import pipeline
+
+    monkeypatch.setattr("app.services.pipeline.start_audit", lambda pid: None)
+    _configure_spend_budget(
+        project,
+        continue_review=True,
+        vuln_statuses=("pending_review",),
+        status="paused",
+    )
+    pipeline.request_pause(project, reason="预算暂停")
+    with TestClient(app) as client:
+        resumed = client.post(f"/api/projects/{project}/resume")
+        assert resumed.status_code == 200
+    from app.models import Project, SessionLocal
+
+    with SessionLocal() as db:
+        assert db.get(Project, project).status == "reviewing"
+    states = pipeline.get_phase_states(project)
+    assert states["project_paused"] is False
+    assert states["phases"]["worker"]["paused"] is True
+    assert states["phases"]["reviewer"]["paused"] is False
+
+
+def test_spend_budget_review_only_resume_without_queue_stays_blocked(tmp_env, project, monkeypatch):
+    from app.main import app
+    from app.services import pipeline
+
+    monkeypatch.setattr("app.services.pipeline.start_audit", lambda pid: None)
+    _configure_spend_budget(project, continue_review=True, status="paused")
+    pipeline.request_pause(project, reason="预算暂停")
+    with TestClient(app) as client:
+        resumed = client.post(f"/api/projects/{project}/resume")
+        assert resumed.status_code == 400
+        assert "费用上限" in resumed.json()["detail"]

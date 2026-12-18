@@ -4,6 +4,7 @@ from app.agent.llm_compat import (
     param_to_drop,
     prepare_chat_body,
     preserves_assistant_reasoning,
+    requires_assistant_reasoning,
     sampling_temperature,
     uses_fixed_sampling,
 )
@@ -35,11 +36,21 @@ def test_deepseek_reasoner_omits_temperature():
 
 
 def test_glm_and_qwen_thinking_keep_reasoning():
-    assert preserves_assistant_reasoning("glm-5.2")
-    assert preserves_assistant_reasoning("glm-4.5-air")
+    for model in ("glm-5.4", "glm-5.3-flash", "glm-5.2", "glm-4.7", "glm-4.5-air"):
+        assert preserves_assistant_reasoning(model), model
     assert preserves_assistant_reasoning("qwen3-max")
     assert not uses_fixed_sampling("glm-5.2")
     assert sampling_temperature("glm-5.2", 0.2) == 0.2
+
+
+def test_requires_assistant_reasoning_detects_provider_echo_errors():
+    assert requires_assistant_reasoning(
+        "The `reasoning_content` in thinking mode must be passed back to the API."
+    )
+    assert requires_assistant_reasoning("reasoning_content is required for this model")
+    assert requires_assistant_reasoning("missing reasoning_content in assistant message")
+    assert not requires_assistant_reasoning("Unknown parameter: reasoning_content")
+    assert not requires_assistant_reasoning("invalid temperature")
 
 
 def test_openai_reasoning_and_claude_opus_omit_temperature():
