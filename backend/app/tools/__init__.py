@@ -359,6 +359,8 @@ class ToolContext:
     pause_event: threading.Event | None = None
     state: dict[str, Any] = field(default_factory=dict)
     llm: Any | None = None
+    runtime_role: str = ""
+    runtime_round_id: str = ""
 
 
 @dataclass

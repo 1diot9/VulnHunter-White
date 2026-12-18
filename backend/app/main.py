@@ -42,6 +42,10 @@ def on_startup() -> None:
     init_db()
     register_all_tools()
     install_signal_bridge()
+    from .services.paths import cleanup_stale_agent_runtime, iter_project_ids
+
+    for project_id in iter_project_ids():
+        cleanup_stale_agent_runtime(project_id)
     from .services.pipeline import recover_inflight_projects
 
     recover_inflight_projects()

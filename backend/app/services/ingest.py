@@ -443,12 +443,12 @@ def clone_github(project_id: int, url: str, pat: str | None = None) -> Path:
     # git clone 要求目标不存在或为空；Windows 上残留 .git 只读文件常导致 rmtree 不干净
     force_rmtree(dest)
     try:
-        from .decompile_java import clear_decompiled
+        from .paths import clear_project_runtime
 
-        clear_decompiled(project_id)
+        clear_project_runtime(project_id)
     except Exception:  # noqa: BLE001
         pass
-    # clear_decompiled → workspace_dir → ensure_project_dirs 会把 src/ 再建出来
+    # clear_project_runtime → ensure_project_dirs 会把 src/ 再建出来
     force_rmtree(dest)
     clone_url = _authenticated_github_url(url, pat)
     # git -c 让本次 clone 的 checkout 绕过 Windows MAX_PATH；clone -c 写入新仓
@@ -656,9 +656,9 @@ def extract_zip(project_id: int, zip_path: Path) -> Path:
     dest = src_dir(project_id)
     force_rmtree(dest)
     try:
-        from .decompile_java import clear_decompiled
+        from .paths import clear_project_runtime
 
-        clear_decompiled(project_id)
+        clear_project_runtime(project_id)
     except Exception:  # noqa: BLE001
         pass
     dest.mkdir(parents=True, exist_ok=True)

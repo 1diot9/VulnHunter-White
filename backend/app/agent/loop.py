@@ -5,13 +5,14 @@ from __future__ import annotations
 import json
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
 from sqlalchemy.exc import OperationalError
 
-from ..config import settings
+from ..config import ROOT_DIR, settings
 from ..models import PhaseRun, SessionLocal, TokenUsage, utcnow
 from ..services.http_client import chat_http_client, chat_http_timeout, conclude_http_timeout
 from ..services.live_log import live_log
@@ -24,7 +25,13 @@ from ..services.llm_settings import (
     pool_endpoints_resolved,
     resolve_llm,
 )
-from ..tools import ToolContext, registry
+from ..services.paths import (
+    agent_runtime_dir,
+    agent_runtime_role,
+    agent_runtime_temp_dir,
+    cleanup_agent_runtime_round,
+)
+from ..tools import SHELL_TOOLS, ToolContext, registry, tools_allowed_for_role
 from ..tools.common import load_todos
 from ..tools.phase_worker import (
     UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS,
@@ -287,6 +294,8 @@ class AgentLoop:
         self.project_id = project_id
         self.role = role
         self.phase = phase
+        self.runtime_role = agent_runtime_role(role)
+        self.runtime_round_id = ""
         self.system_prompt = system_prompt
         self.user_prompt = user_prompt
         self.phase_run_id = phase_run_id
@@ -585,18 +594,49 @@ class AgentLoop:
         return True
 
     def run(self) -> LoopResult:
-        if not self._acquire_llm_slot():
-            result = LoopResult(ok=False, state=self.state)
-            result.cancelled = True
-            result.stop_reason = "cancelled"
-            return result
+        self.runtime_round_id = ""
+        if self.project_id and self.project_id > 0:
+            business_round = str(self.state.get("round_id") or "").strip()
+            phase_run = str(self.phase_run_id or "").strip()
+            invocation = uuid.uuid4().hex[:8]
+            if business_round:
+                self.runtime_round_id = f"round-{business_round}-run-{phase_run or 'none'}-{invocation}"
+            elif phase_run:
+                self.runtime_round_id = f"run-{phase_run}-{invocation}"
+            else:
+                self.runtime_round_id = invocation
+            agent_runtime_temp_dir(self.project_id, self.runtime_role, self.runtime_round_id)
         try:
-            result = self._run_loop()
-            if self.finish_on_text and not (result.final_text or "").strip():
-                result.final_text = _last_assistant_text(self._live_messages)
-            return result
+            if not self._acquire_llm_slot():
+                result = LoopResult(ok=False, state=self.state)
+                result.cancelled = True
+                result.stop_reason = "cancelled"
+                return result
+            try:
+                result = self._run_loop()
+                if self.finish_on_text and not (result.final_text or "").strip():
+                    result.final_text = _last_assistant_text(self._live_messages)
+                return result
+            finally:
+                self._release_llm_slot()
         finally:
-            self._release_llm_slot()
+            if self.runtime_round_id:
+                try:
+                    cleanup_agent_runtime_round(
+                        self.project_id,
+                        self.runtime_role,
+                        self.runtime_round_id,
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    try:
+                        self._live.error(
+                            self.project_id,
+                            f"运行时临时目录清理失败: {exc}",
+                            phase=self.phase,
+                            role=self.role,
+                        )
+                    except Exception:  # noqa: BLE001
+                        pass
 
     def _run_loop(self) -> LoopResult:
         if not self.silent:
@@ -624,6 +664,47 @@ class AgentLoop:
             if not self.silent:
                 unregister_loop(self)
 
+    def _runtime_prompt_block(self) -> str:
+        if not self.runtime_round_id:
+            return ""
+        temp = agent_runtime_temp_dir(self.project_id, self.runtime_role, self.runtime_round_id)
+        workdir = agent_runtime_dir(self.project_id, self.runtime_role, kind="workdir")
+        block = (
+            "【运行时目录】\n"
+            f"当前角色：{self.runtime_role}\n"
+            f"当前阶段：{self.phase}\n"
+            f"本轮临时目录：{temp.as_posix()}\n"
+            f"角色持久工作目录：{workdir.as_posix()}\n"
+            "临时文件只写 temp，轮末自动清理；需要跨轮保留的角色私有文件写 workdir。"
+            "不要删除 runtime 根目录或其他角色目录，也不要把临时路径写入持久报告。"
+        )
+        if SHELL_TOOLS.intersection(tools_allowed_for_role(self.role)):
+            cfr = (ROOT_DIR / "tools" / "cfr" / "cfr-0.152.jar").as_posix()
+            block += (
+                "\n\n【Java 字节码查看（Shell）】\n"
+                "按需定位：用 Glob/find 根据依赖或类名找 jar，用 jar tf / unzip -l 查看类清单；不要全量扫描 src。\n"
+                "业务/第三方结合 Manifest、META-INF/maven 元数据、包名和源码引用判断，不按 jar 名硬判。\n"
+                "优先按类或包缩小范围，不要默认整包反编译。\n"
+                "字节码：javap -classpath <jar绝对路径> -c -p -v -s <完整类名>\n"
+                "源码：先用 jar xf 把单个 .class 解到本轮 temp，再执行：\n"
+                f"java -jar {cfr} <class绝对路径> --outputdir <temp>/cfr --silent true\n"
+                "也可用 unzip -p 提取单个 class；所有中间文件只写本轮 temp。"
+            )
+        return block
+
+    def _inject_runtime_prompt(self, messages: list[dict[str, Any]]) -> None:
+        block = self._runtime_prompt_block()
+        if not block:
+            return
+        for message in messages:
+            if message.get("role") == "system":
+                content = str(message.get("content") or "")
+                if "【运行时目录】" in content:
+                    content = content.split("【运行时目录】", 1)[0].rstrip()
+                message["content"] = f"{content}\n\n{block}"
+                return
+        messages.insert(0, {"role": "system", "content": block})
+
     def _run_loop_inner(self) -> LoopResult:
         deadline = time.time() + max(60, self.timeout_sec)
         if self._initial_messages:
@@ -633,6 +714,7 @@ class AgentLoop:
                 {"role": "system", "content": self.system_prompt},
                 {"role": "user", "content": self.user_prompt},
             ]
+        self._inject_runtime_prompt(messages)
         self._live_messages = messages
         if self._resumed:
             last = messages[-1] if messages else {}
@@ -1034,6 +1116,8 @@ class AgentLoop:
                 pause_event=self.pause_event,
                 state=self.state,
                 llm=self.llm,
+                runtime_role=self.runtime_role,
+                runtime_round_id=self.runtime_round_id,
             )
             runcode_park = False
             self._subagent_slot_lost = False

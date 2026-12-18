@@ -109,7 +109,7 @@ def test_resumed_loop_keeps_messages_not_initial_prompt(tmp_env, project, monkey
     result = loop.run()
     assert result.ok
     sent = captured[0]
-    assert sent[0]["content"] == "sys"
+    assert sent[0]["content"].startswith("sys\n\n【运行时目录】")
     assert sent[1]["content"] == "orig-task"
     assert sent[2]["content"] == "I was looking at login"
     assert any((m.get("content") or "") == INTERRUPT_RESUME for m in sent)
@@ -233,7 +233,7 @@ def test_inprocess_pause_continues_same_messages(tmp_env, project, monkeypatch):
     assert len(ours) == 1
     sent = ours[0]
     assert sent[2]["content"] == "I was looking at login"
-    assert sent[0]["content"] == "sys"
+    assert sent[0]["content"].startswith("sys\n\n【运行时目录】")
     assert sent[1]["content"] == "orig-task"
 
 

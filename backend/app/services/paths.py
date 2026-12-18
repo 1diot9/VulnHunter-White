@@ -1,12 +1,85 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import stat
 import time
 from pathlib import Path
 
 from ..config import PROJECTS_DIR
+
+
+AGENT_RUNTIME_ROLES = (
+    "recon",
+    "heuristic",
+    "fast",
+    "bypass",
+    "unconstrained",
+    "reviewer",
+    "reviewer_lab",
+    "fix",
+    "verifier",
+    "sink_triage",
+    "attack_chain",
+    "vuln_dedup",
+    "subagent",
+)
+
+_AGENT_ROLE_ALIASES = {
+    "recon": "recon",
+    "recon_attack_surface": "recon",
+    "recon-attack-surface": "recon",
+    "recon_mark": "recon",
+    "recon-mark": "recon",
+    "recon_source_ext": "recon",
+    "recon-source-ext": "recon",
+    "recon_old_vuln": "recon",
+    "recon-old-vuln": "recon",
+    "recon_old_vuln_ghsa": "recon",
+    "recon-old-vuln-ghsa": "recon",
+    "worker": "heuristic",
+    "heuristic": "heuristic",
+    "heuristic_worker": "heuristic",
+    "fast": "fast",
+    "fast_worker": "fast",
+    "fast-worker": "fast",
+    "bypass": "bypass",
+    "bypass_worker": "bypass",
+    "bypass-worker": "bypass",
+    "unconstrained": "unconstrained",
+    "unconstrained_worker": "unconstrained",
+    "unconstrained-worker": "unconstrained",
+    "reviewer": "reviewer",
+    "reviewer_lab": "reviewer_lab",
+    "reviewer-lab": "reviewer_lab",
+    "fix": "fix",
+    "verifier": "verifier",
+    "sink_triage": "sink_triage",
+    "sink-triage": "sink_triage",
+    "attack_chain": "attack_chain",
+    "attack-chain": "attack_chain",
+    "vuln_dedup": "vuln_dedup",
+    "vuln-dedup": "vuln_dedup",
+    "subagent": "subagent",
+    "unconstrained_subagent": "subagent",
+    "unconstrained-subagent": "subagent",
+}
+
+
+def agent_runtime_role(role: str) -> str:
+    """Map internal Agent role/phase names to stable runtime directory names."""
+    text = str(role or "").strip().lower().replace("-", "_")
+    if text in _AGENT_ROLE_ALIASES:
+        return _AGENT_ROLE_ALIASES[text]
+    safe = re.sub(r"[^a-z0-9_]+", "_", text).strip("_")
+    return safe or "misc"
+
+
+def _safe_runtime_part(value: str) -> str:
+    text = str(value or "").strip()
+    text = re.sub(r"[^A-Za-z0-9_.-]+", "_", text).strip("._-")
+    return text[:160] or "unknown"
 
 
 def windows_long_path(path: Path | str) -> Path:
@@ -112,7 +185,7 @@ def ensure_project_dirs(project_id: int) -> Path:
         "workspace/last-conversation",
         "workspace/steer",
         "workspace/rounds",
-        "workspace/decompiled",
+        "workspace/runtime",
         "workspace/code_intelligence",
         "docs",
         "docs/old-vulns",
@@ -124,6 +197,9 @@ def ensure_project_dirs(project_id: int) -> Path:
         "logs",
     ):
         (root / sub).mkdir(parents=True, exist_ok=True)
+    for role in AGENT_RUNTIME_ROLES:
+        for kind in ("temp", "workdir"):
+            (root / "workspace" / "runtime" / role / kind).mkdir(parents=True, exist_ok=True)
     return root
 
 
@@ -177,6 +253,61 @@ def data_tmp_dir(*parts: str) -> Path:
 
 def workspace_dir(project_id: int) -> Path:
     return ensure_project_dirs(project_id) / "workspace"
+
+
+def agent_runtime_dir(project_id: int, role: str, *, kind: str = "workdir") -> Path:
+    """Role-private runtime directory. ``temp`` is per-round; ``workdir`` persists."""
+    role_name = agent_runtime_role(role)
+    if kind not in {"temp", "workdir"}:
+        raise ValueError("kind 只能是 temp 或 workdir")
+    path = workspace_dir(project_id) / "runtime" / role_name / kind
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def agent_runtime_temp_dir(project_id: int, role: str, round_id: str | int) -> Path:
+    """Create one isolated temp directory for a single Agent round."""
+    path = agent_runtime_dir(project_id, role, kind="temp") / _safe_runtime_part(str(round_id))
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def cleanup_agent_runtime_round(project_id: int, role: str, round_id: str | int) -> None:
+    """Remove only the current round's temp directory, never sibling roles/rounds."""
+    path = agent_runtime_dir(project_id, role, kind="temp") / _safe_runtime_part(str(round_id))
+    if path.exists():
+        force_rmtree(path)
+
+
+def cleanup_stale_agent_runtime(project_id: int) -> None:
+    """Drop all temp rounds after a process restart; keep persistent workdirs."""
+    runtime = workspace_dir(project_id) / "runtime"
+    if not runtime.is_dir():
+        return
+    for role_dir in runtime.iterdir():
+        if not role_dir.is_dir():
+            continue
+        temp = role_dir / "temp"
+        if not temp.is_dir():
+            continue
+        for child in list(temp.iterdir()):
+            if child.is_dir():
+                force_rmtree(child)
+            else:
+                try:
+                    child.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+
+def clear_project_runtime(project_id: int) -> None:
+    """Clear role runtime state and legacy decompiled artifacts on re-import."""
+    workspace = workspace_dir(project_id)
+    for name in ("runtime", "decompiled"):
+        path = workspace / name
+        if path.exists():
+            force_rmtree(path)
+    ensure_project_dirs(project_id)
 
 
 def code_intel_dir(project_id: int) -> Path:
