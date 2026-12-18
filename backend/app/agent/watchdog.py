@@ -366,6 +366,12 @@ class AgentWatchdog:
             return ATTACK_CHAIN_NO_TOOL_NUDGE
         if self.phase in ("fast-worker", "fast_worker"):
             return FAST_NO_TOOL_NUDGE
+        if self.phase in ("unconstrained-subagent", "unconstrained_subagent"):
+            return (
+                "你这一轮没有调用工具，也没有给出结论。"
+                "若调查已完成，直接用中文写出结论、证据（路径:行号）、排除项和未验证项，不要再调用工具。"
+                "若还缺证据，再调用 Read / Grep / 调用图工具。"
+            )
         if self.phase in ("unconstrained-worker", "unconstrained_worker"):
             return UNCONSTRAINED_NO_TOOL_NUDGE
         if self.phase in ("bypass-worker", "bypass_worker"):

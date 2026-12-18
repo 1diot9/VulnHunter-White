@@ -212,6 +212,20 @@ ROLE_ACL: dict[str, frozenset[str]] = {
             "FigFact",
             "FigMerge",
             "FigPrune",
+            "Agent",
+        }
+    ),
+    "unconstrained_subagent": frozenset(
+        {
+            "Read",
+            "Grep",
+            "Glob",
+            "ListBytecode",
+            "DecompileJava",
+            "FindSymbol",
+            "FindCallers",
+            "FindCallees",
+            "TraceCalls",
         }
     ),
     "sink_triage": frozenset({"FinishSinkTriage"}),
@@ -341,7 +355,10 @@ class ToolContext:
     silent: bool = False
     log_path: str | None = None
     cancel_requested: Callable[[], bool] = field(default=lambda: False)
+    cancel_event: threading.Event | None = None
+    pause_event: threading.Event | None = None
     state: dict[str, Any] = field(default_factory=dict)
+    llm: Any | None = None
 
 
 @dataclass
@@ -683,3 +700,4 @@ def register_all_tools() -> None:
     from . import phase_decompile  # noqa: F401
     from . import phase_code_intel  # noqa: F401
     from . import phase_fact_intent  # noqa: F401
+    from . import phase_subagent  # noqa: F401

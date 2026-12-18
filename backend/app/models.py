@@ -57,6 +57,9 @@ class AppSettings(Base):
     access_token_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     # JSON object: model name -> {input_per_million, output_per_million, cache_per_million} (USD / 1M tokens)
     llm_model_prices: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Unconstrained sub-agent defaults. Empty model follows the parent session model.
+    subagent_model: Mapped[str | None] = mapped_column(String(256), nullable=True)
+    subagent_max_turns: Mapped[int] = mapped_column(Integer, default=16)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
@@ -531,6 +534,8 @@ def _ensure_columns() -> None:
             "jar_analyzer_path": "VARCHAR(1024)",
             "access_token_hash": "TEXT",
             "llm_model_prices": "TEXT",
+            "subagent_model": "VARCHAR(256)",
+            "subagent_max_turns": "INTEGER DEFAULT 16",
         },
         "file_weights": {
             "claimed_at": "DATETIME",

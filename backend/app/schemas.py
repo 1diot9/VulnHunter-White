@@ -91,6 +91,8 @@ class SettingsOut(BaseModel):
     jar_analyzer_path: str = ""
     access_token_set: bool = False
     llm_model_prices: list[LlmModelPriceOut] = Field(default_factory=list)
+    subagent_model: str = ""
+    subagent_max_turns: int = 16
 
 
 class LlmEndpointUsageOut(BaseModel):
@@ -131,6 +133,8 @@ class SettingsUpdate(BaseModel):
     codegraph_path: str | None = None
     jar_analyzer_path: str | None = None
     llm_model_prices: list[LlmModelPriceIn] | None = None
+    subagent_model: str | None = None
+    subagent_max_turns: int | None = None
 
 
 class AccessTokenUpdate(BaseModel):

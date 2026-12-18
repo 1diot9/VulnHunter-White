@@ -128,6 +128,16 @@ class LoopResult:
     error: str | None = None
     round_summary: str | None = None
     summary_path: str | None = None
+    final_text: str = ""
+
+
+def _last_assistant_text(messages: list[dict[str, Any]] | None) -> str:
+    for message in reversed(messages or []):
+        if isinstance(message, dict) and message.get("role") == "assistant":
+            text = _content_text(message)
+            if text:
+                return text
+    return ""
 
 
 def _content_text(message: dict[str, Any]) -> str:
@@ -272,6 +282,7 @@ class AgentLoop:
         workspace_root: Path | str | None = None,
         max_turns: int | None = None,
         summary_dir: Path | str | None = None,
+        finish_on_text: bool = False,
     ) -> None:
         self.project_id = project_id
         self.role = role
@@ -287,6 +298,9 @@ class AgentLoop:
         self.workspace_root = str(workspace_root) if workspace_root else None
         self.max_turns = int(max_turns) if max_turns else None
         self.summary_dir = Path(summary_dir) if summary_dir else None
+        self.finish_on_text = bool(finish_on_text)
+        self._live_messages: list[dict[str, Any]] = []
+        self._subagent_slot_lost = False
         self.cancel_event = cancel_event or threading.Event()
         self.pause_event = pause_event
         self.timeout_sec = timeout_sec or settings.timeout_worker_round
@@ -577,7 +591,10 @@ class AgentLoop:
             result.stop_reason = "cancelled"
             return result
         try:
-            return self._run_loop()
+            result = self._run_loop()
+            if self.finish_on_text and not (result.final_text or "").strip():
+                result.final_text = _last_assistant_text(self._live_messages)
+            return result
         finally:
             self._release_llm_slot()
 
@@ -616,6 +633,7 @@ class AgentLoop:
                 {"role": "system", "content": self.system_prompt},
                 {"role": "user", "content": self.user_prompt},
             ]
+        self._live_messages = messages
         if self._resumed:
             last = messages[-1] if messages else {}
             if last.get("role") != "user" or last.get("content") != INTERRUPT_RESUME:
@@ -825,6 +843,12 @@ class AgentLoop:
             persist_nudge = self.watchdog.note_turn(tool_names)
 
             if not tool_calls:
+                if self.finish_on_text and content:
+                    result.ok = True
+                    result.stop_reason = "subagent_done"
+                    result.final_text = content
+                    result.state = self.state
+                    return result
                 if self.stop_when and self.stop_when(self.state):
                     result.ok = True
                     result.stop_reason = "stop_when"
@@ -992,7 +1016,7 @@ class AgentLoop:
                 self._persist(messages)
                 continue
 
-            # Dispatch: parallel-safe first batch then serial
+            # Agent calls in one turn run together, at most two. Other tools stay serial.
             any_failed = parse_failed
             ctx = ToolContext(
                 project_id=self.project_id,
@@ -1006,16 +1030,16 @@ class AgentLoop:
                 silent=self.silent,
                 log_path=str(self.log_path) if self.log_path else None,
                 cancel_requested=self._cancelled,
+                cancel_event=self.cancel_event,
+                pause_event=self.pause_event,
                 state=self.state,
+                llm=self.llm,
             )
             runcode_park = False
-            for call in parsed_calls:
-                if self._cancelled():
-                    result.cancelled = True
-                    result.stop_reason = "cancelled"
-                    return result
-                tr = registry.dispatch(ctx, call["name"], call["arguments"])
-                # AskUser parks without a tool result; the consent API appends it later.
+            self._subagent_slot_lost = False
+
+            def _consume(call: dict[str, Any], tr: dict[str, Any]) -> str | None:
+                nonlocal any_failed, runcode_park
                 if ctx.state.get("awaiting_user") and call["name"] == "AskUser":
                     self._persist(messages, status="awaiting_user")
                     self._live.system(
@@ -1027,7 +1051,7 @@ class AgentLoop:
                     result.ok = True
                     result.stop_reason = "awaiting_user"
                     result.state = self.state
-                    return result
+                    return "awaiting_user"
                 if self.phase == "reviewer":
                     note_tool_for_wrapup(
                         self.state,
@@ -1054,6 +1078,50 @@ class AgentLoop:
                         "content": json.dumps(tr, ensure_ascii=False),
                     }
                 )
+                return None
+
+            call_index = 0
+            while call_index < len(parsed_calls):
+                if self._cancelled():
+                    result.cancelled = True
+                    result.stop_reason = "cancelled"
+                    return result
+                if parsed_calls[call_index]["name"] != "Agent":
+                    call = parsed_calls[call_index]
+                    tr = registry.dispatch(ctx, call["name"], call["arguments"])
+                    if _consume(call, tr) == "awaiting_user":
+                        return result
+                    call_index += 1
+                    continue
+                batch: list[dict[str, Any]] = []
+                while (
+                    call_index < len(parsed_calls)
+                    and parsed_calls[call_index]["name"] == "Agent"
+                    and len(batch) < 2
+                ):
+                    batch.append(parsed_calls[call_index])
+                    call_index += 1
+                extras: list[dict[str, Any]] = []
+                while call_index < len(parsed_calls) and parsed_calls[call_index]["name"] == "Agent":
+                    extras.append(parsed_calls[call_index])
+                    call_index += 1
+                for call, tr in zip(batch, self._dispatch_subagents(ctx, batch)):
+                    if _consume(call, tr) == "awaiting_user":
+                        return result
+                overflow = {
+                    "ok": False,
+                    "error": "同时最多启动 2 个子 Agent。请先收回已派出的结果，再派下一批。",
+                    "error_class": "call",
+                }
+                for call in extras:
+                    if _consume(call, overflow) == "awaiting_user":
+                        return result
+                if self._subagent_slot_lost:
+                    self._persist(messages)
+                    result.cancelled = True
+                    result.stop_reason = "cancelled"
+                    result.error = "子 Agent 结束后未能重新取得 LLM 名额"
+                    return result
             self._persist(messages)
             self.watchdog.note_tool_results(failed=any_failed)
             if runcode_park:
@@ -1134,7 +1202,9 @@ class AgentLoop:
                         result.round_summary = conclude.read_text(encoding="utf-8", errors="replace")
                     return result
                 if left in (5, 1):
-                    if self.phase in ("reviewer-lab", "reviewer_lab"):
+                    if self.finish_on_text:
+                        warn = f"还剩 {left} 轮。请停止扩查，把已有证据写成最终结论。"
+                    elif self.phase in ("reviewer-lab", "reviewer_lab"):
                         warn = (
                             f"还剩 {left} 轮。若靶场仍不可用，FinishLab(skipped=true, reason=...)；"
                             "否则 FinishLab() 结束搭建。"
@@ -1147,6 +1217,26 @@ class AgentLoop:
                     self._live.system(self.project_id, warn, phase=self.phase, role=self.role)
                     messages.append({"role": "user", "content": warn})
                     self._persist(messages)
+
+    def _dispatch_subagents(self, ctx: ToolContext, calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Run up to two Agent calls together. Release the parent LLM slot so children can acquire one."""
+        if not calls:
+            return []
+        from concurrent.futures import ThreadPoolExecutor
+
+        self._release_llm_slot()
+        try:
+            if len(calls) == 1:
+                call = calls[0]
+                return [registry.dispatch(ctx, call["name"], call["arguments"])]
+            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="vh-subagent") as pool:
+                futures = [
+                    pool.submit(registry.dispatch, ctx, call["name"], call["arguments"])
+                    for call in calls
+                ]
+                return [future.result() for future in futures]
+        finally:
+            self._subagent_slot_lost = not self._acquire_llm_slot()
 
     def _chat_endpoint_label(self) -> str:
         eid = self.llm.endpoint_id or (
@@ -1706,6 +1796,8 @@ class AgentLoop:
 
     def _is_unconstrained(self) -> bool:
         role = (self.role or "").strip().lower()
+        if role in ("unconstrained_subagent", "unconstrained-subagent"):
+            return False
         phase = (self.phase or "").strip().lower()
         return role in ("unconstrained_worker", "unconstrained-worker") or phase in (
             "unconstrained-worker",

@@ -43,6 +43,7 @@ from ..services.llm_gate import clamp_min_request_interval
 from ..services.llm_settings import (
     apply_endpoints_to_settings_row,
     assert_safe_llm_base_url,
+    clamp_subagent_max_turns,
     load_pool_endpoints_raw,
     apply_model_prices_to_row,
     load_providers_raw,
@@ -154,6 +155,10 @@ def update_settings(body: SettingsUpdate) -> SettingsOut:
                 row,
                 [p.model_dump() for p in body.llm_model_prices],
             )
+        if body.subagent_model is not None:
+            row.subagent_model = (body.subagent_model or "").strip() or None
+        if body.subagent_max_turns is not None:
+            row.subagent_max_turns = clamp_subagent_max_turns(body.subagent_max_turns)
         db.commit()
         db.refresh(row)
         out = settings_out_from_row(row)

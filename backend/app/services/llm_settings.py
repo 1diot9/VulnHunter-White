@@ -39,6 +39,9 @@ _WIRE_ALIASES = {
 DEFAULT_ENDPOINT_INFLIGHT = 6
 DEFAULT_ENDPOINT_WEIGHT = 1.0
 MIN_ENDPOINT_WEIGHT = 0.01
+DEFAULT_SUBAGENT_MAX_TURNS = 16
+MIN_SUBAGENT_MAX_TURNS = 4
+MAX_SUBAGENT_MAX_TURNS = 40
 _METADATA_HOSTS = frozenset(
     {
         "metadata.google.internal",
@@ -211,6 +214,15 @@ def _clamp_inflight(value: Any, *, default: int = DEFAULT_ENDPOINT_INFLIGHT) -> 
     except (TypeError, ValueError):
         n = default
     return max(1, n)
+
+
+def clamp_subagent_max_turns(value: Any, *, default: int = DEFAULT_SUBAGENT_MAX_TURNS) -> int:
+    """Keep unconstrained sub-agent turns inside a short harness budget."""
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        n = default
+    return max(MIN_SUBAGENT_MAX_TURNS, min(MAX_SUBAGENT_MAX_TURNS, n))
 
 
 def clamp_endpoint_weight(value: Any, *, default: float = DEFAULT_ENDPOINT_WEIGHT) -> float:
@@ -649,6 +661,11 @@ def settings_out_from_row(row: AppSettings) -> SettingsOut:
         or (getattr(settings, "jar_analyzer_path", None) or "").strip(),
         access_token_set=is_access_token_configured(row),
         llm_model_prices=_model_prices_for_settings(row),
+        subagent_model=(getattr(row, "subagent_model", None) or "").strip(),
+        subagent_max_turns=clamp_subagent_max_turns(
+            getattr(row, "subagent_max_turns", None),
+            default=DEFAULT_SUBAGENT_MAX_TURNS,
+        ),
     )
 
 
