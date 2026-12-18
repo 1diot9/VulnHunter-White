@@ -165,8 +165,76 @@ function phaseLabel(ev: LogEvent): string {
   return phaseLabelMap()[p] || p
 }
 
-function LogLine({ ev }: { ev: LogEvent }) {
-  const [expanded, setExpanded] = useState(false)
+type IndexedLogEvent = {
+  ev: LogEvent
+  key: string
+}
+
+type LogListItem =
+  | { type: 'event'; key: string; ev: LogEvent }
+  | { type: 'tool-group'; key: string; events: IndexedLogEvent[] }
+
+function isToolLogEvent(ev: LogEvent): boolean {
+  return ev.kind === 'cmd' || ev.kind === 'tool_exec_error'
+}
+
+function logEventKey(ev: LogEvent, index: number): string {
+  return ev.seq != null ? `s${ev.seq}` : `${ev.ts || index}-${ev.kind}-${index}`
+}
+
+function groupLogEvents(events: LogEvent[]): LogListItem[] {
+  const items: LogListItem[] = []
+  let run: IndexedLogEvent[] = []
+  let runStart = 0
+
+  const flush = () => {
+    if (!run.length) return
+    const firstKey = run[0].key
+    if (run.length === 1) {
+      items.push({ type: 'event', key: firstKey, ev: run[0].ev })
+    } else {
+      items.push({ type: 'tool-group', key: `tool-group:${firstKey}`, events: run })
+    }
+    run = []
+  }
+
+  events.forEach((ev, index) => {
+    if (isToolLogEvent(ev)) {
+      if (!run.length) runStart = index
+      run.push({ ev, key: logEventKey(ev, index) })
+    } else {
+      flush()
+      items.push({ type: 'event', key: logEventKey(ev, index), ev })
+    }
+  })
+  flush()
+  return items
+}
+
+function toolCallSummary(events: IndexedLogEvent[]): string {
+  const counts = new Map<string, number>()
+  for (const { ev } of events) {
+    const raw = ev.tool || ev.command || 'cmd'
+    const name = raw.length > 48 ? `${raw.slice(0, 47)}…` : raw
+    counts.set(name, (counts.get(name) || 0) + 1)
+  }
+  return Array.from(counts.entries())
+    .map(([name, count]) => (count > 1 ? `${name} ×${count}` : name))
+    .join(', ')
+}
+
+function LogLine({
+  ev,
+  expanded: expandedProp,
+  onToggle,
+}: {
+  ev: LogEvent
+  expanded?: boolean
+  onToggle?: () => void
+}) {
+  const [localExpanded, setLocalExpanded] = useState(false)
+  const expanded = expandedProp ?? localExpanded
+  const toggleExpanded = () => (onToggle ? onToggle() : setLocalExpanded((x) => !x))
   const k = ev.kind
   let body = ''
   let collapsible = false
@@ -223,7 +291,7 @@ function LogLine({ ev }: { ev: LogEvent }) {
   return (
     <div className={'vh-log-line' + (collapsible ? ' collapsible' + (expanded ? ' expanded' : '') : '')}>
       {ev.ts ? <span className="vh-log-ts">{ev.ts}</span> : null}
-      <span className={tagClass} onClick={collapsible ? () => setExpanded((x) => !x) : undefined}>
+      <span className={tagClass} onClick={collapsible ? toggleExpanded : undefined}>
         {tag}
       </span>
       {label ? <span className="vh-log-phase">{label}</span> : null}
@@ -246,7 +314,7 @@ function LogLine({ ev }: { ev: LogEvent }) {
             (k === 'cmd' || k === 'tool_exec_error' ? ' cmd-text' : '') +
             (k === 'error' || k === 'tool_exec_error' ? ' error-text' : '')
           }
-          onClick={collapsible && !expanded ? () => setExpanded(true) : undefined}
+          onClick={collapsible && !expanded ? toggleExpanded : undefined}
         >
           {shown}
         </span>
@@ -254,12 +322,54 @@ function LogLine({ ev }: { ev: LogEvent }) {
       {collapsible ? (
         <>
           {!expanded && hidden > 0 ? <span className="vh-line-hint">{translate('flow.log.hiddenLines', { hidden })}</span> : null}
-          <span className="vh-caret" onClick={() => setExpanded((x) => !x)}>
+          <span className="vh-caret" onClick={toggleExpanded}>
             {expanded ? '▾' : '▸'}
           </span>
         </>
       ) : null}
     </div>
+  )
+}
+
+function ToolCallGroup({
+  events,
+  expanded,
+  onToggle,
+  expandedEvents,
+  onToggleEvent,
+}: {
+  events: IndexedLogEvent[]
+  expanded: boolean
+  onToggle: () => void
+  expandedEvents: Set<string>
+  onToggleEvent: (key: string) => void
+}) {
+  const summary = useMemo(() => toolCallSummary(events), [events])
+
+  return (
+    <>
+      <div className={'vh-log-line collapsible' + (expanded ? ' expanded' : '')}>
+        <span className="vh-tag cmd" onClick={onToggle}>
+          {translate('flow.log.toolCalls', { count: events.length })}
+        </span>
+        <span className="vh-log-body" onClick={onToggle}>
+          {summary}
+        </span>
+        <span className="vh-caret" onClick={onToggle}>
+          {expanded ? '▾' : '▸'}
+        </span>
+      </div>
+      {expanded
+        ? events.map(({ ev, key }) => (
+            <LogLine
+              key={key}
+              ev={ev}
+              expanded={expandedEvents.has(key)}
+              onToggle={() => onToggleEvent(key)}
+            />
+          ))
+        : null}
+    </>
   )
 }
 
@@ -300,6 +410,8 @@ export default function LiveLogPanel({
   const [showJump, setShowJump] = useState(false)
   const [draft, setDraft] = useState(String(session))
   const [editing, setEditing] = useState(false)
+  const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(() => new Set())
+  const [expandedToolEvents, setExpandedToolEvents] = useState<Set<string>>(() => new Set())
   const skipBlurCommit = useRef(false)
 
   const filtered = useMemo(
@@ -310,6 +422,7 @@ export default function LiveLogPanel({
     () => windowSlice(filtered, revealLimit, following, headSeq),
     [filtered, revealLimit, following, headSeq],
   )
+  const groupedVisible = useMemo(() => groupLogEvents(visible), [visible])
   const moreHidden = filtered.length > visible.length || hasOlder
 
   useLayoutEffect(() => {
@@ -320,6 +433,8 @@ export default function LiveLogPanel({
     if (atTopRef) atTopRef.current = false
     setFollowing(true)
     setHeadSeq(undefined)
+    setExpandedToolGroups(new Set())
+    setExpandedToolEvents(new Set())
   }, [phaseFilter, session, atTopRef])
 
   useLayoutEffect(() => {
@@ -350,7 +465,7 @@ export default function LiveLogPanel({
       ignoreScrollRef.current = false
     }, 80)
     return () => window.clearTimeout(t)
-  }, [visible, autoScroll, following])
+  }, [visible, autoScroll, following, expandedToolGroups, expandedToolEvents])
 
   useEffect(() => {
     if (!editing) setDraft(String(session))
@@ -428,6 +543,24 @@ export default function LiveLogPanel({
     const clamped = Math.min(sessionCount, Math.max(1, Math.trunc(n)))
     setDraft(String(clamped))
     if (clamped !== session) goSession(clamped)
+  }
+
+  const toggleToolGroup = (key: string) => {
+    setExpandedToolGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
+  const toggleToolEvent = (key: string) => {
+    setExpandedToolEvents((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
   }
 
   return (
@@ -514,9 +647,25 @@ export default function LiveLogPanel({
           {visible.length === 0 ? (
             <div className="vh-log-empty">{t('flow.log.empty')}</div>
           ) : (
-            visible.map((ev, i) => (
-              <LogLine key={ev.seq != null ? `s${ev.seq}` : `${ev.ts || i}-${ev.kind}-${i}`} ev={ev} />
-            ))
+            groupedVisible.map((item) =>
+              item.type === 'tool-group' ? (
+                <ToolCallGroup
+                  key={item.key}
+                  events={item.events}
+                  expanded={expandedToolGroups.has(item.key)}
+                  onToggle={() => toggleToolGroup(item.key)}
+                  expandedEvents={expandedToolEvents}
+                  onToggleEvent={toggleToolEvent}
+                />
+              ) : (
+                <LogLine
+                  key={item.key}
+                  ev={item.ev}
+                  expanded={isToolLogEvent(item.ev) ? expandedToolEvents.has(item.key) : undefined}
+                  onToggle={isToolLogEvent(item.ev) ? () => toggleToolEvent(item.key) : undefined}
+                />
+              ),
+            )
           )}
         </div>
         {showJump ? (
