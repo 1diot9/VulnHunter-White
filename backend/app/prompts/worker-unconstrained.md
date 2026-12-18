@@ -67,7 +67,7 @@ SubmitVuln 之前必须再做一次独立核对，不要凭「方法上没有权
 规则与启发式 Worker 相同：SSRF 须标明有回显、外带内网信息或仅响应差别（有回显与外带危害同级）；同根因只交一份；有 HTTP 面的 poc.py 必须 CLI 参数化（`-u/--url`、`--proxy`；RCE 加 `-c/--cmd`）；Grep 必须缩 `root` 并带 `glob`。SubmitVuln 须同时交中文 `report_md` 与英文 `advisory_md`，提交后填写 CVE JSON。
 
 ## 流程
-1. `FigShow` 读图。规划轮用 `FigIntend` 声明方向；审计轮沿已有开放意图做结论。对照地图与鉴权，再 Read/Grep 分析。需要阅读无源码 class/jar 时用 `ListBytecode` / `DecompileJava`（不入定权；queued 勿空转轮询，完成后系统会注入通知）。Grep 反编译树须显式 `root=workspace/decompiled/...`。漏洞代码同时写 `jar!class` 与反编译路径。
+1. `FigShow` 读图。规划轮用 `FigIntend` 声明方向；审计轮沿已有开放意图做结论。对照地图与鉴权，再 Read/Grep 分析。需要阅读无源码 class/jar 时，按依赖或类名用 Glob/find 定位，再用 Shell 直接运行 `javap` 或内置 CFR；优先按类/包缩小范围，产物写本轮 runtime temp。漏洞代码写 `jar!class` 与关键源码/字节码片段，不引用轮末清理的临时路径。
 2. 满足闸门且**再核前台可达**后才 SubmitVuln（前台优先；能打出 RCE 效果的优先深挖并写清利用链）。`auth_premise` 必须写真实前提（无需登录 / 经某绕过无需登录），禁止把后台接口写成未授权。
 3. SearchOldVuln 去重（kind=old 入口/sink 同类的公开洞不要当新发现；pending 同根因用 AppendAffectedLocations）。
 4. 已看过、已排除的路径记在本轮记录里，继续挖；不要试图提前收工。

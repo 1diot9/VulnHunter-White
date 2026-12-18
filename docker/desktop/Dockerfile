@@ -25,7 +25,7 @@ RUN apt-get update \
         ca-certificates \
         curl \
         git \
-        openjdk-17-jre-headless \
+        openjdk-17-jdk-headless \
         unzip \
     && rm -rf /var/lib/apt/lists/*
 
@@ -43,16 +43,6 @@ RUN arch="${TARGETARCH:-amd64}" \
     && rm -rf /tmp/docker \
     && docker --version
 
-# jadx (Java decompile). Pin a known release.
-ARG JADX_VERSION=1.5.1
-RUN curl -fsSL -o /tmp/jadx.zip \
-      "https://github.com/skylot/jadx/releases/download/v${JADX_VERSION}/jadx-${JADX_VERSION}.zip" \
-    && mkdir -p /opt/jadx \
-    && unzip -q /tmp/jadx.zip -d /opt/jadx \
-    && ln -sf /opt/jadx/bin/jadx /usr/local/bin/jadx \
-    && rm -f /tmp/jadx.zip \
-    && jadx --version
-
 WORKDIR /app
 
 COPY backend/requirements.txt /app/backend/requirements.txt
@@ -66,6 +56,7 @@ RUN pip install --no-cache-dir \
     || pip install --no-cache-dir semgrep
 
 COPY backend/app /app/backend/app
+COPY tools/cfr /app/tools/cfr
 COPY templates /app/templates
 COPY docker/sandbox /app/docker/sandbox
 COPY docker/integration-sandbox /app/docker/integration-sandbox
@@ -76,6 +67,9 @@ COPY --from=frontend /src/frontend/dist /app/frontend/dist
 COPY data/projects/11 /app/data-seed/projects/11
 
 RUN chmod +x /app/docker/desktop/entrypoint.sh \
+    && test "$(sha1sum /app/tools/cfr/cfr-0.152.jar | cut -d' ' -f1)" = "$(cat /app/tools/cfr/cfr-0.152.jar.sha1)" \
+    && jar tf /app/tools/cfr/cfr-0.152.jar >/dev/null \
+    && javap -version \
     && rm -rf /app/data \
     && mkdir -p /data \
     && ln -sfn /data /app/data

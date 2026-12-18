@@ -56,17 +56,16 @@ def _mark_code_intel(ctx, args: dict[str, Any]) -> dict[str, Any]:
     return mark_code_intel(
         ctx.project_id,
         codegraph=_truthy(args.get("codegraph")),
-        jar_analyzer=_truthy(args.get("jar_analyzer")),
     )
 
 
 def register_code_intel_tools() -> None:
+    registry.set_group("代码库")
     registry.register(
         ToolSpec(
             name="FindSymbol",
             description=(
-                "在代码数据库中按名称查找符号（类/方法/函数）。返回路径与行号的短列表。"
-                "底层可能来自 CodeGraph（源码）或 Jar Analyzer（业务 jar 字节码），结果带 backend 字段；不要自己选库。"
+                "在 CodeGraph 源码数据库中按名称查找符号（类/方法/函数）。返回路径与行号的短列表。"
                 "索引不可用时请改用 Grep。不要用它判定漏洞。"
             ),
             parameters={
@@ -86,8 +85,7 @@ def register_code_intel_tools() -> None:
             name="FindCallers",
             description=(
                 "查谁调用了该符号。适合从 sink 回推 source。"
-                "返回调用方名称、文件、行号；可能来自源码图或业务 jar 字节码图（backend 字段）。"
-                "索引不可用时请 Grep。"
+                "返回调用方名称、文件、行号；索引不可用时请 Grep。"
             ),
             parameters={
                 "type": "object",
@@ -125,7 +123,6 @@ def register_code_intel_tools() -> None:
             name="TraceCalls",
             description=(
                 "查找 source 到 sink 的调用路径（最多 8 跳）。"
-                "只在同一后端（源码图或字节码图）内搜索，不做跨 jar/源码拼接。"
                 "只返回路径上的符号与位置，不含大段源码。确认路径后再 Read 关键方法。"
                 "索引不可用时请沿 FindCallers / Grep 手工回推。"
             ),
@@ -146,10 +143,9 @@ def register_code_intel_tools() -> None:
         ToolSpec(
             name="MarkCodeIntel",
             description=(
-                "仅 recon（地图）：项目开启了代码库时，点名要构建的后端。"
-                "codegraph=true 索引 src/ 源码；jar_analyzer=true 仅对 MarkBusinessJar 点名的业务 jar 建字节码调用图；"
-                "可两者都 true。至少一个为 true。未开启代码库时不要调用。"
-                "点名后系统开始构建；挖掘侧仍用 FindSymbol/FindCallers 等，由平台路由，不要自己选库。"
+                "仅 recon（地图）：项目开启了代码库时，点名构建 CodeGraph 源码调用图。"
+                "codegraph=true 索引 src/ 源码；未开启代码库时不要调用。"
+                "点名后系统开始构建；挖掘侧仍用 FindSymbol/FindCallers 等查询源码图。"
             ),
             parameters={
                 "type": "object",
@@ -158,10 +154,6 @@ def register_code_intel_tools() -> None:
                         "type": "boolean",
                         "description": "是否用 CodeGraph 索引 src/ 源码调用图",
                     },
-                    "jar_analyzer": {
-                        "type": "boolean",
-                        "description": "是否对点名业务 jar 跑 Jar Analyzer 建字节码调用图",
-                    },
                 },
                 "required": [],
             },
@@ -169,6 +161,7 @@ def register_code_intel_tools() -> None:
             parallel_safe=True,
         )
     )
+    registry.set_group("")
 
 
 register_code_intel_tools()

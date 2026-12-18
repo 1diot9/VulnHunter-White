@@ -739,15 +739,11 @@ def test_projects_list_run_status_skips_phase_states(tmp_env, monkeypatch):
         assert {p["name"] for p in paused_again.json()["items"]} == {"run-live", "paused-db"}
 
 
-def test_projects_list_skips_bytecode_walk(tmp_env, monkeypatch):
+def test_projects_list_map_gate_ignores_bytecode(tmp_env, monkeypatch):
     from app.main import app
     from app.models import Project, SessionLocal
     from app.services.paths import docs_dir
 
-    def boom(*_a, **_k):
-        raise AssertionError("list_projects should not walk src/ for bytecode")
-
-    monkeypatch.setattr("app.services.decompile_java.list_bytecode", boom)
     monkeypatch.setattr("app.api.projects.start_ingest_and_audit", lambda *a, **k: None)
 
     with SessionLocal() as db:

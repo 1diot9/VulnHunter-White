@@ -178,20 +178,6 @@ def test_recon_gates_requires_docs_and_weights(tmp_env, project, monkeypatch):
     none = registry.dispatch(_ctx(project, "recon_source_ext"), "AddSourceExt", {"none": True})
     assert none["ok"] is True
     assert recon_gates_met(project) is True
-    monkeypatch.setattr(
-        "app.services.decompile_java.business_jar_coverage_pending",
-        lambda pid: True,
-    )
-    pending_status = recon_gates_status(project)
-    assert pending_status["ok"] is False
-    assert any("仍在反编译" in e for e in pending_status["errors"])
-    assert {s["id"]: s["done"] for s in pending_status["subphases"]}["mark"] is False
-    assert recon_gates_met(project) is False
-    assert apply_recon_done(project) is False
-    monkeypatch.setattr(
-        "app.services.decompile_java.business_jar_coverage_pending",
-        lambda pid: False,
-    )
     assert recon_gates_met(project) is True
     assert apply_recon_done(project) is True
     with Session() as db:
@@ -1919,8 +1905,9 @@ def test_openai_tools_for_role_contains_expected(tmp_env, project):
     assert "WebSearch" not in recon_names
     assert "MarkSource" in recon_names
     assert "FinishReconMap" in recon_names
-    assert "ListBytecode" in recon_names
-    assert "DecompileJava" in recon_names
+    assert "ListBytecode" not in recon_names
+    assert "MarkBusinessJar" not in recon_names
+    assert "DecompileJava" not in recon_names
     assert "AddSourceExt" not in recon_names
     assert "SubmitVuln" not in recon_names
     assert "MarkWeight" not in recon_names
@@ -1975,8 +1962,9 @@ def test_openai_tools_for_role_contains_expected(tmp_env, project):
     reviewer_names = {t["function"]["name"] for t in registry.openai_tools_for_role("reviewer")}
     assert "MergeIntoVuln" in reviewer_names
     assert "SearchTools" in reviewer_names
-    assert "ListBytecode" in reviewer_names
-    assert "DecompileJava" in reviewer_names
+    assert "ListBytecode" not in reviewer_names
+    assert "MarkBusinessJar" not in reviewer_names
+    assert "DecompileJava" not in reviewer_names
     assert "ConfirmVuln" in reviewer_names
     assert "MarkFalsePositive" in reviewer_names
     assert "ReturnToWorker" in reviewer_names

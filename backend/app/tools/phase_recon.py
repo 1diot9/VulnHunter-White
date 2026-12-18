@@ -30,10 +30,6 @@ def recon_map_ready(project_id: int, *, scan: bool = True) -> bool:
     docs = docs_dir(project_id)
     if not (_doc_nonempty(docs / "code-map.md") and _doc_nonempty(docs / "auth.md")):
         return False
-    from ..services.decompile_java import business_jar_map_ready
-
-    if not business_jar_map_ready(project_id, scan=scan):
-        return False
     from ..code_intelligence.service import code_intel_choice_ready
 
     return code_intel_choice_ready(project_id)
@@ -247,25 +243,11 @@ def recon_gates_status(project_id: int, flags: dict[str, bool] | None = None) ->
             .count()
         )
         total = db.query(FileWeight).filter(FileWeight.project_id == project_id).count()
-    coverage_pending = False
-    try:
-        from ..services.decompile_java import business_jar_coverage_pending
-
-        coverage_pending = business_jar_coverage_pending(project_id)
-    except Exception:  # noqa: BLE001
-        coverage_pending = False
-    mark_done = (not mark_on) or (unmarked == 0 and not coverage_pending)
+    mark_done = (not mark_on) or unmarked == 0
     errors: list[str] = []
     if map_missing:
         errors.append(f"缺少代码地图/鉴权文档: {', '.join(map_missing)}")
     elif map_docs_ok and not map_done:
-        from ..services.decompile_java import bytecode_present
-
-        if bytecode_present(project_id):
-            errors.append(
-                "存在字节码但尚未结束业务 jar 点名；请 MarkBusinessJar(paths=[...])，"
-                "全部点完后 MarkBusinessJar(done=true)，无业务覆盖则 none=true"
-            )
         from ..code_intelligence.service import code_intel_choice_ready, is_code_intel_enabled
         from ..models import Project, SessionLocal as _SL
 
@@ -1219,7 +1201,7 @@ def _finish_recon_map(ctx, args: dict[str, Any]) -> dict[str, Any]:
             "ok": False,
             "error": (
                 "请先用 Write 更新并保留非空的 docs/code-map.md 与 docs/auth.md；"
-                "若存在字节码还须 MarkBusinessJar(done=true) 或 none=true"
+                "若已开启代码库，还须 MarkCodeIntel(codegraph=true)"
             ),
         }
     clear_map_refresh(ctx.project_id)

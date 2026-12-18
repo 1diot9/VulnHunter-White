@@ -28,9 +28,6 @@ PARALLEL_SAFE = frozenset(
         "SearchOldVuln",
         "SearchTools",
         "WebSearch",
-        "ListBytecode",
-        "DecompileJava",
-        "MarkBusinessJar",
         "MarkCodeIntel",
         "FindSymbol",
         "FindCallers",
@@ -153,9 +150,7 @@ ROLE_ACL: dict[str, frozenset[str]] = {
             "FinishFile",
             "FinishRound",
             "FinishFix",
-            "ListBytecode",
-            "DecompileJava",
-            "FindSymbol",
+                "FindSymbol",
             "FindCallers",
             "FindCallees",
             "TraceCalls",
@@ -210,9 +205,7 @@ ROLE_ACL: dict[str, frozenset[str]] = {
             "SetCveRecordField",
             "AppendAffectedLocations",
             "FinishRound",
-            "ListBytecode",
-            "DecompileJava",
-            "FindSymbol",
+                "FindSymbol",
             "FindCallers",
             "FindCallees",
             "TraceCalls",
@@ -229,9 +222,7 @@ ROLE_ACL: dict[str, frozenset[str]] = {
             "Read",
             "Grep",
             "Glob",
-            "ListBytecode",
-            "DecompileJava",
-            "FindSymbol",
+                "FindSymbol",
             "FindCallers",
             "FindCallees",
             "TraceCalls",
@@ -260,9 +251,7 @@ ROLE_ACL: dict[str, frozenset[str]] = {
             "RunCode",
             "ReadCveRecord",
             "SetCveRecordField",
-            "ListBytecode",
-            "DecompileJava",
-            "FindSymbol",
+                "FindSymbol",
             "FindCallers",
             "FindCallees",
             "TraceCalls",
@@ -290,9 +279,7 @@ ROLE_ACL: dict[str, frozenset[str]] = {
             "PowerShell",
             "TodoWrite",
             "SearchOldVuln",
-            "ListBytecode",
-            "DecompileJava",
-            "FinishFix",
+                "FinishFix",
             "SubmitVuln",
             "ReadCveRecord",
             "SetCveRecordField",
@@ -719,7 +706,6 @@ def register_all_tools() -> None:
     from . import phase_vuln_dedup  # noqa: F401
     from . import run_code  # noqa: F401
     from . import phase_cve_record  # noqa: F401
-    from . import phase_decompile  # noqa: F401
     from . import phase_code_intel  # noqa: F401
     from . import phase_fact_intent  # noqa: F401
     from . import phase_subagent  # noqa: F401

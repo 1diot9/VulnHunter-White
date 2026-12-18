@@ -448,37 +448,43 @@ def test_create_code_intel_defaults_off(tmp_env, monkeypatch):
         assert on.json()["code_intel_status"] == "pending"
 
 
-def test_patch_code_intel_only_when_paused(tmp_env, project, monkeypatch):
+def test_patch_code_intel_while_running_defers_build(tmp_env, project, monkeypatch):
     from app.main import app
     from fastapi.testclient import TestClient
 
     monkeypatch.setattr(pipeline, "_start_code_intel_thread", lambda *a, **k: None)
     models = tmp_env["models"]
     Session = tmp_env["Session"]
+    pipeline.reset_runtime_state()
+    with Session() as db:
+        proj = db.get(models.Project, project)
+        proj.status = "auditing"
+        proj.phase = "worker"
+        proj.recon_done = True
+        db.commit()
     with TestClient(app) as client:
-        denied = client.patch(f"/api/projects/{project}", json={"code_intel_enabled": True})
-        assert denied.status_code == 400
-        with Session() as db:
-            proj = db.get(models.Project, project)
-            proj.status = "paused"
-            db.commit()
         enabled = client.patch(f"/api/projects/{project}", json={"code_intel_enabled": True})
         assert enabled.status_code == 200
-        assert enabled.json()["code_intel_enabled"] is True
-        assert enabled.json()["code_intel_status"] == "pending"
+        body = enabled.json()
+        assert body["code_intel_enabled"] is True
+        assert body["code_intel_status"] == "pending"
+        assert body["status"] == "auditing"
+        assert body["recon_done"] is False
+        assert body["phase"] == "recon"
+    assert pipeline._phase_generation.get((project, "worker"), 0) == 0
 
 
 def test_disable_code_intel_purges_index(tmp_env, project):
     from app.main import app
     from fastapi.testclient import TestClient
-    from app.code_intelligence.service import jars_index_dir
+    from app.services.paths import code_intel_dir
 
     models = tmp_env["models"]
     Session = tmp_env["Session"]
     db_dir = src_dir(project) / ".codegraph"
     db_dir.mkdir(parents=True, exist_ok=True)
     (db_dir / "codegraph.db").write_bytes(b"stub")
-    jars = jars_index_dir(project) / "abc123"
+    jars = code_intel_dir(project) / "jars" / "abc123"
     jars.mkdir(parents=True, exist_ok=True)
     (jars / "jar-analyzer.db").write_bytes(b"stub")
     write_metadata(project, {"requested_backends": ["codegraph", "jar_analyzer"]})
@@ -512,98 +518,13 @@ def test_mark_code_intel_tool_recon_only(tmp_env, project, monkeypatch):
     ok = registry.dispatch(
         _ctx(project, "recon"),
         "MarkCodeIntel",
-        {"codegraph": True, "jar_analyzer": False},
+        {"codegraph": True},
     )
     assert ok["ok"] is True
     assert "codegraph" in ok["backends"]
     from app.code_intelligence.service import requested_backends
 
     assert requested_backends(project) == ["codegraph"]
-
-
-def test_jar_analyzer_none_degrades_but_codegraph_ready(tmp_env, project, monkeypatch):
-    from app.services.decompile_java import _write_business_jars_doc
-
-    write_metadata(
-        project,
-        {
-            "requested_backends": ["codegraph", "jar_analyzer"],
-            "backends": {
-                "codegraph": {"status": "pending"},
-                "jar_analyzer": {"status": "pending"},
-            },
-        },
-    )
-    _write_business_jars_doc(project, paths=[], complete=True, none=True, note="none")
-    src = src_dir(project)
-    captured: list[list[str]] = []
-    _stub_codegraph_cli(monkeypatch, src, captured)
-    status = run_build(project)
-    assert status == "ready"
-    from app.code_intelligence.service import read_metadata
-
-    meta = read_metadata(project)
-    backends = meta.get("backends") or {}
-    assert backends.get("codegraph", {}).get("status") == "ready"
-    assert backends.get("jar_analyzer", {}).get("status") == "degraded"
-    payload = status_payload(project)
-    assert payload["done"] is True
-
-
-def test_jar_analyzer_callers_sql(tmp_env, project):
-    import sqlite3
-
-    from app.code_intelligence.backends import jar_analyzer as ja
-
-    write_metadata(project, {"requested_backends": ["jar_analyzer"]})
-    with tmp_env["Session"]() as db:
-        proj = db.get(tmp_env["models"].Project, project)
-        proj.code_intel_enabled = True
-        proj.code_intel_status = "ready"
-        proj.code_intel_done = True
-        db.commit()
-    digest = "a" * 64
-    out_dir = ja.artifact_dir(project, digest)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    (out_dir / "meta.json").write_text(
-        json.dumps({"source": "src/app.jar"}),
-        encoding="utf-8",
-    )
-    db_path = out_dir / "jar-analyzer.db"
-    conn = sqlite3.connect(db_path)
-    conn.executescript(
-        """
-        CREATE TABLE class_table (class_name TEXT);
-        CREATE TABLE method_table (class_name TEXT, method_name TEXT, line_number INTEGER);
-        CREATE TABLE method_call_table (
-            caller_class_name TEXT, caller_method_name TEXT,
-            callee_class_name TEXT, callee_method_name TEXT
-        );
-        INSERT INTO class_table VALUES ('com/example/AdminController');
-        INSERT INTO method_table VALUES ('com/example/AdminController', 'run', 10);
-        INSERT INTO method_call_table VALUES (
-            'com/example/AdminController', 'run',
-            'java/lang/Runtime', 'exec'
-        );
-        """
-    )
-    conn.commit()
-    conn.close()
-    out = callers(project, "Runtime.exec")
-    assert out["ok"] is True
-    assert out["count"] >= 1
-    assert any("AdminController" in (x.get("name") or "") for x in out["callers"])
-    assert out.get("backend") == "jar_analyzer" or any(
-        x.get("backend") == "jar_analyzer" for x in out["callers"]
-    )
-
-
-def test_shell_blocks_jar_analyzer(tmp_env, project):
-    try:
-        block_dangerous_shell("java -jar jar-analyzer-engine.jar --jar app.jar", project)
-        raise AssertionError("expected SandboxError")
-    except SandboxError as exc:
-        assert "FindSymbol" in str(exc)
 
 
 def test_recon_map_ready_needs_mark_code_intel(tmp_env, project, monkeypatch):
@@ -620,9 +541,18 @@ def test_recon_map_ready_needs_mark_code_intel(tmp_env, project, monkeypatch):
         proj.code_intel_enabled = True
         db.commit()
     assert recon_map_ready(project) is False
-    out = mark_code_intel(project, codegraph=True, jar_analyzer=False)
+    out = mark_code_intel(project, codegraph=True)
     assert out["ok"] is True
     from app.code_intelligence.service import code_intel_choice_ready
 
     assert code_intel_choice_ready(project) is True
     assert recon_map_ready(project) is True
+
+
+def test_legacy_jar_analyzer_choice_falls_back_to_codegraph(tmp_env, project):
+    from app.code_intelligence.service import requested_backends
+
+    write_metadata(project, {"requested_backends": ["jar_analyzer"]})
+    assert requested_backends(project) == ["codegraph"]
+    write_metadata(project, {"requested_backends": ["codegraph", "jar_analyzer"]})
+    assert requested_backends(project) == ["codegraph"]

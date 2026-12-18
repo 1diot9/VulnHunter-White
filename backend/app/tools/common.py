@@ -319,7 +319,7 @@ def _write_handler(ctx, args: dict[str, Any]) -> dict[str, Any]:
         return call_fail("缺少 content")
     rel = str(path).replace("\\", "/").lstrip("/")
     if rel == "workspace/decompiled/index.jsonl" or rel.startswith("workspace/decompiled/"):
-        return call_fail("禁止 Write 反编译索引或产物目录；请使用 DecompileJava")
+        return call_fail("旧反编译持久目录已停用；请用 Shell 反编译到本轮 runtime temp")
     try:
         target = _writable(ctx, path)
         target.parent.mkdir(parents=True, exist_ok=True)

@@ -1,4 +1,4 @@
-"""Project-level Code Intelligence index lifecycle (CodeGraph + Jar Analyzer)."""
+"""Project-level Code Intelligence index lifecycle (CodeGraph)."""
 
 from __future__ import annotations
 
@@ -20,8 +20,7 @@ from .cli import cli_version, ensure_codegraph, find_codegraph, popen_ui, stream
 CODE_INTEL_PHASE = "code_intel"
 STATUSES = ("pending", "building", "ready", "degraded", "stale", "skipped")
 BACKEND_CODEGRAPH = "codegraph"
-BACKEND_JAR = "jar_analyzer"
-VALID_BACKENDS = frozenset({BACKEND_CODEGRAPH, BACKEND_JAR})
+VALID_BACKENDS = frozenset({BACKEND_CODEGRAPH})
 _STALE_CHECK_SEC = 30.0
 _last_stale_check: dict[int, float] = {}
 _ui_lock = threading.Lock()
@@ -39,12 +38,6 @@ def _meta_path(project_id: int) -> Path:
 
 def _index_dir(project_id: int) -> Path:
     return src_dir(project_id) / ".codegraph"
-
-
-def jars_index_dir(project_id: int) -> Path:
-    path = code_intel_dir(project_id) / "jars"
-    path.mkdir(parents=True, exist_ok=True)
-    return path
 
 
 def read_metadata(project_id: int) -> dict[str, Any]:
@@ -74,10 +67,19 @@ def requested_backends(project_id: int) -> list[str]:
     if not isinstance(raw, list):
         return []
     out: list[str] = []
+    legacy_jar_only = False
     for item in raw:
         name = str(item or "").strip()
+        if name == "jar_analyzer":
+            legacy_jar_only = True
+            continue
         if name in VALID_BACKENDS and name not in out:
             out.append(name)
+    # Old projects could select only Jar Analyzer. CodeGraph is now the sole
+    # backend, so treat that legacy choice as CodeGraph instead of leaving the
+    # project permanently unselectable.
+    if not out and legacy_jar_only:
+        return [BACKEND_CODEGRAPH]
     return out
 
 
@@ -161,9 +163,9 @@ def mark_skipped(project_id: int) -> None:
 
 
 def purge_index(project_id: int) -> None:
-    """Delete src/.codegraph and jar analyzer DBs when Code Intelligence is off."""
+    """Delete src/.codegraph and legacy bytecode-index DBs when Code Intelligence is off."""
     force_rmtree(_index_dir(project_id))
-    force_rmtree(jars_index_dir(project_id))
+    force_rmtree(code_intel_dir(project_id) / "jars")
     write_metadata(
         project_id,
         {
@@ -234,7 +236,12 @@ def metadata_payload(project_id: int) -> dict[str, Any]:
         payload["backend"] = str(meta.get("backend") or "")
     payload["index_dir"] = str(meta.get("index_dir") or "src/.codegraph")
     payload["created_at"] = str(meta.get("created_at") or "")
-    payload["backend_status"] = meta.get("backends") if isinstance(meta.get("backends"), dict) else {}
+    raw_backends = meta.get("backends") if isinstance(meta.get("backends"), dict) else {}
+    payload["backend_status"] = (
+        {BACKEND_CODEGRAPH: raw_backends[BACKEND_CODEGRAPH]}
+        if isinstance(raw_backends.get(BACKEND_CODEGRAPH), dict)
+        else {}
+    )
     return payload
 
 
@@ -260,30 +267,20 @@ def mark_code_intel(
     project_id: int,
     *,
     codegraph: bool = False,
-    jar_analyzer: bool = False,
 ) -> dict[str, Any]:
-    """Recon Agent names which backends to build. At least one must be true."""
+    """Recon Agent names CodeGraph as the code-intelligence backend."""
     with SessionLocal() as db:
         proj = db.get(Project, project_id)
         if not proj:
             return {"ok": False, "error": "项目不存在"}
         if not bool(getattr(proj, "code_intel_enabled", False)):
             return {"ok": False, "error": "本项目未开启代码库；不要调用 MarkCodeIntel"}
-    want_cg = bool(codegraph)
-    want_ja = bool(jar_analyzer)
-    if not want_cg and not want_ja:
-        return {
-            "ok": False,
-            "error": "至少选择一个后端：codegraph=true 和/或 jar_analyzer=true",
-        }
-    backends: list[str] = []
-    if want_cg:
-        backends.append(BACKEND_CODEGRAPH)
-    if want_ja:
-        backends.append(BACKEND_JAR)
-    status_map: dict[str, Any] = {}
-    for name in backends:
-        status_map[name] = {"status": "pending", "error": ""}
+    if not bool(codegraph):
+        return {"ok": False, "error": "请选择 CodeGraph：codegraph=true"}
+    backends = [BACKEND_CODEGRAPH]
+    status_map: dict[str, Any] = {
+        BACKEND_CODEGRAPH: {"status": "pending", "error": ""},
+    }
     write_metadata(
         project_id,
         {
@@ -300,7 +297,7 @@ def mark_code_intel(
         code_intel_done=False,
         code_intel_error=None,
     )
-    _log(project_id, f"侦察已点名代码库后端: {', '.join(backends)}")
+    _log(project_id, "侦察已点名代码库后端: codegraph")
     from ..services.pipeline import request_code_intel_after_choice
 
     try:
@@ -314,11 +311,7 @@ def mark_code_intel(
     return {
         "ok": True,
         "backends": backends,
-        "hint": (
-            "已开始构建所选后端。"
-            + (" jar_analyzer 会等 MarkBusinessJar(done/none) 后再对点名业务 jar 建图。" if want_ja else "")
-            + " 地图门闩已满足代码库点名条件；业务 jar 门闩仍按 MarkBusinessJar。"
-        ),
+        "hint": "已开始构建 CodeGraph；地图门闩已满足代码库点名条件。",
     }
 
 
@@ -356,31 +349,6 @@ def mark_stale_if_source_changed(project_id: int, *, force: bool = False) -> boo
         _set_backend_status(project_id, BACKEND_CODEGRAPH, status="stale")
         _log(project_id, "检测到 src/ 文件变化，CodeGraph 索引已过期。不会自动重建，请点击重建。")
     return True
-
-
-def _wait_business_jars_closed(project_id: int, cancel: threading.Event | None, log) -> dict[str, Any]:
-    """Block until MarkBusinessJar done/none, then return business jar state."""
-    from ..services.decompile_java import load_business_jar_state
-
-    while True:
-        if cancel is not None and cancel.is_set():
-            return {"cancelled": True}
-        state = load_business_jar_state(project_id)
-        if state.get("complete") or state.get("none"):
-            return state
-        log("Jar Analyzer 等待 MarkBusinessJar(done/none) 闭合业务 jar 名单…")
-        time.sleep(3.0)
-
-
-def _sha256_file(path: Path) -> str:
-    h = hashlib.sha256()
-    with path.open("rb") as fh:
-        while True:
-            chunk = fh.read(1024 * 1024)
-            if not chunk:
-                break
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def _build_codegraph(project_id: int, *, force: bool, cancel: threading.Event | None, log) -> str:
@@ -442,152 +410,6 @@ def _build_codegraph(project_id: int, *, force: bool, cancel: threading.Event | 
     return "ready"
 
 
-def _resolve_jar_input(project_id: int, source_rel: str) -> Path | None:
-    from ..services.paths import project_root
-
-    rel = source_rel.replace("\\", "/").lstrip("/")
-    abs_path = (src_dir(project_id) / rel).resolve()
-    try:
-        abs_path.relative_to(src_dir(project_id).resolve())
-    except ValueError:
-        return None
-    if not abs_path.exists():
-        # also try project-relative
-        alt = (project_root(project_id) / rel).resolve()
-        if alt.is_file() or alt.is_dir():
-            abs_path = alt
-        else:
-            return None
-    if abs_path.is_file() and abs_path.suffix.lower() in {".jar", ".war", ".ear"}:
-        return abs_path
-    if abs_path.is_file() and abs_path.suffix.lower() == ".class":
-        return abs_path.parent
-    if abs_path.is_dir():
-        return abs_path
-    return None
-
-
-def _build_jar_analyzer(project_id: int, *, force: bool, cancel: threading.Event | None, log) -> str:
-    from ..services.decompile_java import load_business_jar_state
-    from .jar_cli import ensure_jar_analyzer, engine_version, run_jar_analyzer
-
-    _set_backend_status(project_id, BACKEND_JAR, status="building", error="")
-    log("开始构建 Jar Analyzer（仅 MarkBusinessJar 点名的业务 jar）")
-    state = _wait_business_jars_closed(project_id, cancel, log)
-    if state.get("cancelled"):
-        return "cancelled"
-    if state.get("none") and not (state.get("paths") or []):
-        msg = "未点名业务 jar（MarkBusinessJar none=true），Jar Analyzer 已降级"
-        _set_backend_status(project_id, BACKEND_JAR, status="degraded", error=msg)
-        log(msg)
-        return "degraded"
-    paths = [str(p) for p in (state.get("paths") or []) if str(p).strip()]
-    if not paths:
-        msg = "业务 jar 名单为空，Jar Analyzer 已降级"
-        _set_backend_status(project_id, BACKEND_JAR, status="degraded", error=msg)
-        log(msg)
-        return "degraded"
-
-    try:
-        engine = ensure_jar_analyzer(log=log)
-    except Exception as exc:  # noqa: BLE001
-        _set_backend_status(project_id, BACKEND_JAR, status="degraded", error=str(exc)[:2000])
-        return "degraded"
-    if engine is None:
-        msg = "未找到 jar-analyzer-engine，自动安装失败"
-        _set_backend_status(project_id, BACKEND_JAR, status="degraded", error=msg)
-        return "degraded"
-
-    max_bytes = int(getattr(settings, "decompile_max_jar_bytes", 80 * 1024 * 1024) or (80 * 1024 * 1024))
-    timeout = int(getattr(settings, "timeout_jar_analyzer_index", 1800) or 1800)
-    version = engine_version(engine)
-    ready_artifacts: list[dict[str, Any]] = []
-    errors: list[str] = []
-
-    for source_rel in paths:
-        if cancel is not None and cancel.is_set():
-            return "cancelled"
-        jar_path = _resolve_jar_input(project_id, source_rel)
-        if jar_path is None:
-            errors.append(f"{source_rel}: 路径不存在")
-            continue
-        try:
-            size = jar_path.stat().st_size if jar_path.is_file() else 0
-        except OSError:
-            size = 0
-        if jar_path.is_file() and size > max_bytes:
-            errors.append(f"{source_rel}: 超过体积上限 {max_bytes} 字节")
-            continue
-        digest = _sha256_file(jar_path) if jar_path.is_file() else hashlib.sha256(source_rel.encode()).hexdigest()
-        out_dir = jars_index_dir(project_id) / digest
-        db_file = out_dir / "jar-analyzer.db"
-        if db_file.is_file() and not force:
-            ready_artifacts.append({"source": source_rel, "digest": digest, "db": str(db_file)})
-            log(f"复用已有 Jar Analyzer 图: {source_rel}")
-            continue
-        out_dir.mkdir(parents=True, exist_ok=True)
-        # Clean previous db for rebuild
-        if force and db_file.is_file():
-            try:
-                db_file.unlink()
-            except OSError:
-                pass
-        log(f"Jar Analyzer 分析 {source_rel} → jars/{digest[:12]}…")
-        try:
-            code = run_jar_analyzer(
-                jar_path,
-                cwd=out_dir,
-                timeout=timeout,
-                log=log,
-                engine=engine,
-                cancel=cancel,
-            )
-        except Exception as exc:  # noqa: BLE001
-            errors.append(f"{source_rel}: {exc}")
-            continue
-        if cancel is not None and cancel.is_set():
-            return "cancelled"
-        if code != 0 or not db_file.is_file():
-            # Engine may write jar-analyzer.db in cwd; also check alternate names
-            alt = list(out_dir.glob("*.db"))
-            if alt and not db_file.is_file():
-                try:
-                    alt[0].replace(db_file)
-                except OSError:
-                    pass
-        if not db_file.is_file():
-            errors.append(f"{source_rel}: 未生成 jar-analyzer.db（exit={code}）")
-            continue
-        meta = {
-            "source": source_rel,
-            "digest": digest,
-            "version": version,
-            "built_at": _now_iso(),
-        }
-        (out_dir / "meta.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-        ready_artifacts.append({"source": source_rel, "digest": digest, "db": "jar-analyzer.db"})
-
-    if not ready_artifacts:
-        msg = "；".join(errors) if errors else "没有成功的 Jar Analyzer 图"
-        _set_backend_status(project_id, BACKEND_JAR, status="degraded", error=msg[:2000])
-        log(f"Jar Analyzer 降级: {msg}")
-        return "degraded"
-
-    note = ""
-    if errors:
-        note = "；部分失败: " + "；".join(errors)[:800]
-    _set_backend_status(
-        project_id,
-        BACKEND_JAR,
-        status="ready",
-        error=note,
-        version=version,
-        artifacts=ready_artifacts,
-    )
-    log(f"Jar Analyzer 就绪（{len(ready_artifacts)} 个产物，engine {version or 'unknown'}）{note}")
-    return "ready"
-
-
 def run_build(
     project_id: int,
     *,
@@ -630,10 +452,6 @@ def run_build(
     if BACKEND_CODEGRAPH in backends:
         results[BACKEND_CODEGRAPH] = _build_codegraph(project_id, force=force, cancel=cancel, log=log_line)
         if results[BACKEND_CODEGRAPH] == "cancelled":
-            return "cancelled"
-    if BACKEND_JAR in backends:
-        results[BACKEND_JAR] = _build_jar_analyzer(project_id, force=force, cancel=cancel, log=log_line)
-        if results[BACKEND_JAR] == "cancelled":
             return "cancelled"
 
     # Aggregate: done when every requested backend finished (ready or degraded)
@@ -729,7 +547,7 @@ def request_ui(project_id: int) -> dict[str, Any]:
     if payload["status"] not in ("ready", "stale"):
         return {"ok": False, "error": "代码库尚未就绪，无法打开图浏览器"}
     if BACKEND_CODEGRAPH not in requested_backends(project_id) and not (_index_dir(project_id) / "codegraph.db").is_file():
-        return {"ok": False, "error": "未构建 CodeGraph；Jar Analyzer 图请用查询工具或 SQLite 查看"}
+        return {"ok": False, "error": "未构建 CodeGraph 源码图"}
     if is_docker_runtime():
         _log(project_id, "Docker 版改用内置调用图浏览（容器内 127.0.0.1 浏览器不可达）")
         return {"ok": True, "builtin": True, "url": ""}

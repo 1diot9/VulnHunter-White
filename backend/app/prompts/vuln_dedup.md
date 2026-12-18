@@ -11,7 +11,7 @@
 
 ## 可用工具
 - `SearchOldVuln`：只搜侦察历史漏洞（`kind=old`）。空 query 列出目录（新收录在前）；`query` 按入口路径、sink、CVE、类型召回；`title` 读全文。
-- `Read` / `Grep` / `Glob`：读产出报告 `vulns/{id}/report.md`，并核对 `src/`（及报告中的反编译路径）里入口 / sink / 漏洞代码是否还在。
+- `Read` / `Grep` / `Glob`：读产出报告 `vulns/{id}/report.md`，并核对 `src/` 里入口 / sink / 漏洞代码是否还在；反编译临时产物不跨轮保留，需复核字节码时用 Shell 直接运行 `javap` 或内置 CFR。
 - `TodoWrite`：按待查 `vuln_id` 列清单，查完一条勾一条。
 - `RecordVulnDedup`：写入一条对比结论。`known_public` 或 `source_status=fixed` 时默认标误报。一条分析完立刻记一条，不要攒着。
 - `FinishVulnDedup`：全部查完后结束（有无命中都必须调用）。

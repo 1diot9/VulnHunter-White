@@ -268,16 +268,6 @@ class AgentWatchdog:
             return self.persist_nudge_interval
         return 0
 
-    def _recon_needs_business_jar_nudge(self) -> bool:
-        if self.phase != "recon" or not self.project_id:
-            return False
-        try:
-            from ..services.decompile_java import business_jar_map_ready, bytecode_present
-
-            return bytecode_present(self.project_id) and not business_jar_map_ready(self.project_id)
-        except Exception:  # noqa: BLE001
-            return False
-
     def _recon_needs_code_intel_nudge(self) -> bool:
         if self.phase != "recon" or not self.project_id:
             return False

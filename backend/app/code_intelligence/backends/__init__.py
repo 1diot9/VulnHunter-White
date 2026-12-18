@@ -1,1 +1,1 @@
-"""Code Intelligence backends (CodeGraph source graph, Jar Analyzer bytecode graph)."""
+"""Code Intelligence backend (CodeGraph source graph)."""

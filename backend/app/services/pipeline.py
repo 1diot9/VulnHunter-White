@@ -482,12 +482,6 @@ def is_project_paused(project_id: int) -> bool:
 
 def request_cancel(project_id: int) -> None:
     _cancel_event(project_id).set()
-    try:
-        from .decompile_java import cancel_project_jobs
-
-        cancel_project_jobs(project_id)
-    except Exception:  # noqa: BLE001
-        pass
     with SessionLocal() as db:
         proj = db.get(Project, project_id)
         if proj and proj.status not in ("completed",):
@@ -585,12 +579,11 @@ def note_attack_chain_enabled(project_id: int) -> None:
 
 
 def note_code_intel_enabled(project_id: int) -> None:
-    """User turned Code Intelligence on; wait for Recon MarkCodeIntel before building."""
+    """User turned Code Intelligence on; the current round keeps going."""
     _phase_pause_event(project_id, "code_intel").clear()
     live_log.system(
         project_id,
-        "已开启代码库；等待侦察地图 Agent 调用 MarkCodeIntel 点名 CodeGraph / Jar Analyzer 后再构建。"
-        "挖掘会等构建结束后再继续",
+        "已开启代码库，当前轮次继续。若尚未 MarkCodeIntel，下一轮侦察点名后再构建，挖掘等构建结束后继续",
         phase="code_intel",
     )
 
@@ -3441,17 +3434,8 @@ def start_audit(project_id: int) -> None:
             )
             _threads.setdefault(project_id, []).append(t)
     if already:
-        _resume_orphaned_decompile(project_id)
         return
     t.start()
-    _resume_orphaned_decompile(project_id)
-
-
-def _resume_orphaned_decompile(project_id: int) -> None:
-    """Ask the decompile sidecar to re-queue leftover jadx jobs."""
-    from .decompile_java import schedule_decompile_resume
-
-    schedule_decompile_resume(project_id)
 
 
 def recover_inflight_projects() -> None:
@@ -3766,9 +3750,9 @@ def request_code_intel_rebuild(project_id: int) -> dict[str, Any]:
         if proj.status in ("cancelled", "ingesting", "error"):
             raise ValueError("当前项目状态不可重建代码库")
         if not bool(getattr(proj, "code_intel_enabled", False)):
-            raise ValueError("未开启代码库。请先在项目配置中开启（需暂停或完成）")
+            raise ValueError("未开启代码库。请先在项目配置中开启")
     if not requested_backends(project_id):
-        raise ValueError("尚未点名后端。请先在侦察地图用 MarkCodeIntel 选择 CodeGraph / Jar Analyzer")
+        raise ValueError("尚未点名后端。请先在侦察地图用 MarkCodeIntel(codegraph=true)")
     _bump_phase_generation(project_id, "code_intel")
     _phase_pause_event(project_id, "code_intel").clear()
     live_log.system(project_id, "用户请求重建代码库", phase="code_intel")
@@ -3785,7 +3769,7 @@ def request_code_intel_rebuild(project_id: int) -> dict[str, Any]:
 
 
 def _ensure_recon_marking(project_id: int) -> None:
-    """Stamp newly ingested files (e.g. late decompiled classes) even after recon_done."""
+    """Stamp newly indexed files even after recon_done."""
     with SessionLocal() as db:
         proj = db.get(Project, project_id)
         if not proj or proj.status in ("completed", "cancelled", "error"):
@@ -4590,8 +4574,6 @@ def _run_recon(project_id: int) -> None:
         if _maybe_mark_recon_done(project_id):
             live_log.system(project_id, "Recon 完成")
             return
-        if not _wait_business_jar_ingest_gate(project_id, cancel):
-            return
         _run_recon_marking(project_id, cancel)
         if _maybe_mark_recon_done(project_id):
             live_log.system(project_id, "Recon 完成")
@@ -4605,19 +4587,6 @@ def _finish_resumable_phase(project_id: int, phase: str) -> None:
 
 
 def _run_recon_map(project_id: int, cancel: threading.Event) -> bool:
-    try:
-        from .decompile_java import enqueue_heuristic_candidates
-
-        queued = enqueue_heuristic_candidates(project_id)
-        if queued:
-            live_log.system(
-                project_id,
-                f"已启发式入队 {len(queued)} 个 Java 反编译任务",
-                phase="recon",
-                role="recon",
-            )
-    except Exception as e:  # noqa: BLE001
-        live_log.system(project_id, f"反编译启发式入队跳过: {e}", phase="recon", role="recon")
     return _run_recon_gated_session(
         project_id,
         cancel,
@@ -4928,9 +4897,6 @@ def _run_recon_marking(project_id: int, cancel: threading.Event) -> None:
                 phase="recon-mark",
                 role="recon_mark",
             )
-        from .decompile_java import business_jar_coverage_pending, schedule_jar_ingest
-
-        schedule_jar_ingest(project_id)
         if recon_gates_met(project_id):
             return
         cp = _adopt_resumable(project_id, "recon-mark")
@@ -4973,10 +4939,6 @@ def _run_recon_marking(project_id: int, cancel: threading.Event) -> None:
             continue
         batch = pick_unmarked_batch(project_id, batch_size)
         if not batch:
-            if business_jar_coverage_pending(project_id):
-                schedule_jar_ingest(project_id)
-                cancel.wait(timeout=2.0)
-                continue
             return
         status = recon_gates_status(project_id)
         unmarked = int(status.get("unmarked") or 0)

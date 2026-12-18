@@ -650,9 +650,11 @@ def test_recon_mark_weights_non_http_entries():
     assert "WebSocket" in recon
     assert "WebSocket" in recon_initial
     assert "不要只标 HTTP" in recon_initial
-    assert "com.landgrey" in recon
-    assert "同目录" in recon
-    assert "com.landgrey" in recon_initial
+    assert "META-INF/maven" in recon
+    assert "不要全量扫描" in recon
+    assert "MarkBusinessJar" not in recon
+    assert "META-INF/maven" in recon_initial
+    assert "不要全量扫描" in recon_initial
 
 
 def test_fast_worker_and_sink_triage_prompts():

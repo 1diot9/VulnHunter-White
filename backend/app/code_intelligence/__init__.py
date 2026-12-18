@@ -1,7 +1,6 @@
-"""Code Intelligence: source + bytecode graph queries for Worker / Reviewer.
+"""Code Intelligence: CodeGraph source-call-graph queries for Worker / Reviewer.
 
-Backends: CodeGraph (src/) and Jar Analyzer (MarkBusinessJar business jars).
-Agent tools never talk to SQLite; Recon only chooses backends via MarkCodeIntel.
+Recon chooses CodeGraph via MarkCodeIntel; Agent tools never talk to SQLite.
 """
 
 from .service import (
