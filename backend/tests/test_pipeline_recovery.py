@@ -1201,6 +1201,10 @@ def test_unconstrained_worker_starts_first_round_when_old_vuln_recon_disabled(
     assert captured["phase"] == "unconstrained-worker"
     assert captured["worker_id"] == "unconstrained-test"
     assert captured["loop"].state["round_id"] == 1
+    assert captured["loop"].state["unconstrained_round_kind"] == "plan"
+    assert "本轮类型：规划轮" in captured["system_prompt"]
+    assert "第 1–5 轮优先审计匿名前台 RCE 意图" not in captured["system_prompt"]
+    assert "轮次类型=规划轮" in captured["user_prompt"]
     with SessionLocal() as db:
         runs = (
             db.query(PhaseRun)

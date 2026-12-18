@@ -716,19 +716,33 @@ def test_bypass_worker_prompts():
 
 def test_unconstrained_worker_prompts():
     worker = load_prompt("worker-unconstrained.md")
-    initial = load_prompt("initial/unconstrained-worker.md")
+    initial = render_prompt(
+        "initial/unconstrained-worker.md",
+        audit_mode_label="赏金模式",
+        target_kind_label="Web 应用",
+        target_kind_hint="",
+        worker_id="u1",
+        round_id=1,
+        round_kind="plan",
+        round_kind_label="规划轮",
+        round_duty=pipeline._unconstrained_round_duty("plan"),
+    )
+    plan = load_prompt("unconstrained-plan.md")
+    audit = load_prompt("unconstrained-audit.md")
     assert "无约束扫描" in worker
     assert "不注入" in worker
-    assert "FinishRound" in worker
-    assert "压缩满 2 次" in worker
+    assert "`FinishRound` 本轮始终可用" in worker
+    assert "压缩满 2 次" not in worker
+    assert "未形成漏洞是正常结论" in worker
+    assert "不要刚 SubmitVuln" not in worker
     assert "没有 `FinishFile`" in worker
-    assert "不要为了结束路径而硬写成" in worker
+    assert "不要为了结束路径或凑 RCE 硬写" in worker
     assert "赏金闸门" in worker
     assert "即使项目挖掘模式是全量或自定义" in worker
     assert "rce_effect=true" in worker
     assert "不由 `vuln_type`" in worker
     assert "没有 FinishFile" in initial
-    assert "压缩满 2 次" in initial
+    assert "压缩满 2 次" not in initial
     assert "FinishRound" in initial
     assert "侦察文档" in initial
     assert "docs/code-map.md" in worker
@@ -750,7 +764,7 @@ def test_unconstrained_worker_prompts():
     assert "unix-agent" in worker
     assert "再核一次是否真的前台可达" in initial
     assert "auth_premise" in initial
-    assert "SNMP 源" in initial
+    assert "SNMP / unix-agent 源" in initial
     assert "unix-agent" in initial
     assert "FigShow" in worker
     assert "Agent" in worker
@@ -772,6 +786,29 @@ def test_unconstrained_worker_prompts():
     assert "审计轮" in initial
     assert "## 本轮结论" in initial
     assert "templates/round-report.md" not in initial
+    assert "本轮只规划，不执行挖掘" in plan
+    assert "优先声明 RCE 相关意图" in plan
+    assert "这里只排优先级，不执行审计" in plan
+    assert "不深挖 RCE sink" in plan
+    assert "声明完成后立即 `FinishRound`" in plan
+    assert "本轮从图中已有开放意图出发审计，不新开意图" in audit
+    assert "未形成漏洞是正常结论" in audit
+    assert "不要求清空全部开放意图" in audit
+
+    rendered = render_prompt(
+        "initial/unconstrained-worker.md",
+        audit_mode_label="赏金模式",
+        target_kind_label="Web 应用",
+        target_kind_hint="",
+        worker_id="u1",
+        round_id=1,
+        round_kind="plan",
+        round_kind_label="规划轮",
+        round_duty="本轮是规划轮。",
+    )
+    assert "轮次类型=规划轮" in rendered
+    assert "本轮是规划轮。" in rendered
+    assert "${" not in rendered
 
 
 def test_unconstrained_round_focus_switches_after_five(tmp_env, project):
@@ -780,18 +817,29 @@ def test_unconstrained_round_focus_switches_after_five(tmp_env, project):
     later = pipeline._unconstrained_round_focus(6)
 
     assert early == fifth
-    assert "第 1–5 轮只追匿名前台 RCE" in early
-    assert "非 RCE 结果不要 SubmitVuln" in early
+    assert "第 1–5 轮优先审计匿名前台 RCE 意图" in early
+    assert "未形成漏洞是正常审计结论" in early
     assert "最终类型由 Reviewer 审核确定" in early
     assert "第 6 轮起 RCE 优先" in later
     assert "其他能造成实际危害的高危前台漏洞" in later
 
-    early_system = pipeline._phase_system_prompt(project, "worker-unconstrained.md", round_id=5)
-    later_system = pipeline._phase_system_prompt(project, "worker-unconstrained.md", round_id=6)
+    early_system = pipeline._phase_system_prompt(
+        project, "worker-unconstrained.md", round_id=5, round_kind="audit"
+    )
+    later_system = pipeline._phase_system_prompt(
+        project, "worker-unconstrained.md", round_id=6, round_kind="audit"
+    )
+    plan_system = pipeline._phase_system_prompt(
+        project, "worker-unconstrained.md", round_id=5, round_kind="plan"
+    )
     assert early in early_system
     assert later not in early_system
     assert later in later_system
     assert early not in later_system
+    assert early not in plan_system
+    assert "本轮只规划，不执行挖掘" in plan_system
+    assert "意图优先级沿用轮次策略" in plan_system
+    assert "优先声明 RCE 相关意图" in plan_system
 
 
 def test_recon_source_ext_prompt_and_map_does_not_add_ext():

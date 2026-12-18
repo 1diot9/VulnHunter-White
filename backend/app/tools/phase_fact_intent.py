@@ -59,7 +59,13 @@ def _fact(ctx, args: dict[str, Any]) -> dict[str, Any]:
         )
     except FigError as exc:
         return _fail(exc)
-    return {**result, "message": f"已写入 {result['id']}。猜测和下一步方向另开意图，不要写进事实。"}
+    return {
+        **result,
+        "message": (
+            f"已写入 {result['id']}。猜测和下一步方向另开意图，不要写进事实。"
+            "未形成漏洞是正常结论，不要为了凑漏洞继续扩查。"
+        ),
+    }
 
 
 def _merge(ctx, args: dict[str, Any]) -> dict[str, Any]:
@@ -95,7 +101,8 @@ def register_fact_intent_tools() -> None:
             description=(
                 "通读当前项目的事实-意图图：目标、开放意图，以及从 G0 长出的事实/意图树。"
                 "无约束扫描每轮开始先读图，再决定续做、合并、剪除或新开意图。"
-                "图不是漏洞清单。达到赏金闸门的洞仍要 SubmitVuln。"
+                "图不是漏洞清单，也不要求每轮都有漏洞。审计轮若形成且满足赏金闸门的漏洞，"
+                "可以 SubmitVuln；未形成漏洞则正常写事实/排除并 FinishRound。"
             ),
             parameters={"type": "object", "properties": {}},
             handler=_show,
@@ -141,7 +148,8 @@ def register_fact_intent_tools() -> None:
                 "see 可选，不含空格。证据文件用 workspace/fact-intent/evidence/ 下的相对路径；"
                 "要让后续轮次读总结时，改为已存在的 workspace/rounds/unconstrained-round-N.md，"
                 "或 docs/summaries 下的无约束总结。未写入见=的历史总结不会注入。"
-                "只写已确认的增量。猜测放到新意图。"
+                "只写已确认的增量。猜测放到新意图。未形成漏洞时正常写静/负事实，"
+                "不要为了凑漏洞继续扩查。"
             ),
             parameters={
                 "type": "object",

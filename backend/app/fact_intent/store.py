@@ -102,13 +102,18 @@ def round_kind(graph: Graph) -> str:
     return match.group(1) if match else ""
 
 
-def intend_enabled(project_id: int) -> bool:
-    """FigIntend is listed only while the current round was opened as a planning round."""
+def current_round_kind(project_id: int) -> str:
+    """Return the recorded kind for the current round, or an empty string."""
     try:
         graph = read_graph(project_id)
     except OSError:
-        return False
-    return round_kind(graph) == ROUND_PLAN
+        return ""
+    return round_kind(graph)
+
+
+def intend_enabled(project_id: int) -> bool:
+    """FigIntend is listed only while the current round was opened as a planning round."""
+    return current_round_kind(project_id) == ROUND_PLAN
 
 
 def round_kind_label(kind: str) -> str:

@@ -5,7 +5,6 @@ from __future__ import annotations
 from fastapi.testclient import TestClient
 
 from app.tools import ROLE_ACL, ToolContext, registry
-from app.tools.phase_worker import UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS
 
 
 def _round_report() -> str:
@@ -122,8 +121,25 @@ def test_plan_round_when_no_open_intent_audit_round_hides_intend(tmp_env, projec
 
     first = open_round(project, 1)
     assert first["kind"] == ROUND_PLAN
+    plan_names = {
+        t["function"]["name"]
+        for t in registry.openai_tools_for_role("unconstrained_worker", project_id=project)
+    }
+    assert "FigIntend" in plan_names
+    assert "FinishRound" in plan_names
+    assert "SubmitVuln" not in plan_names
+    assert "Agent" not in plan_names
     root = add_fact(project, "G0", "起点；证据=src/app/Main.java:1", "静")
     intent = add_intent(project, [root["id"]], "确认入口是否匿名可达")
+    plan_ctx = ToolContext(
+        project_id=project,
+        role="unconstrained_worker",
+        phase="unconstrained-worker",
+        state={"unconstrained_round_kind": ROUND_PLAN},
+    )
+    denied = registry.dispatch(plan_ctx, "SubmitVuln", {})
+    assert denied["ok"] is False
+    assert "规划轮" in denied["error"]
     close_round(project, "规划结束")
 
     second = open_round(project, 2)
@@ -140,6 +156,8 @@ def test_plan_round_when_no_open_intent_audit_round_hides_intend(tmp_env, projec
     }
     assert "FigIntend" not in names
     assert "FigFact" in names
+    assert "FinishRound" in names
+    assert "SubmitVuln" in names
     blocked = registry.dispatch(
         ToolContext(project_id=project, role="unconstrained_worker", phase="unconstrained-worker"),
         "FigIntend",
@@ -157,6 +175,38 @@ def test_plan_round_when_no_open_intent_audit_round_hides_intend(tmp_env, projec
         for t in registry.openai_tools_for_role("unconstrained_worker", project_id=project)
     }
     assert "FigIntend" in shown
+
+
+def test_old_checkpoint_refreshes_plan_rules(tmp_env, project):
+    from app.agent.loop import AgentLoop
+    from app.fact_intent.store import open_round
+    from app.services import pipeline
+
+    open_round(project, 1)
+    loop = AgentLoop(
+        project_id=project,
+        role="unconstrained_worker",
+        phase="unconstrained-worker",
+        system_prompt="旧规则：FinishRound 须压缩满 2 次。",
+        user_prompt="旧任务",
+        worker_id="u1",
+        messages=[
+            {"role": "system", "content": "旧规则：FinishRound 须压缩满 2 次。"},
+            {"role": "user", "content": "旧任务"},
+        ],
+    )
+    loop.state["round_id"] = 1
+    pipeline._refresh_unconstrained_checkpoint(loop)
+    assert loop.state["unconstrained_round_kind"] == "plan"
+    assert "本轮类型：规划轮" in loop.system_prompt
+    assert "第 1–5 轮优先审计匿名前台 RCE 意图" not in loop.system_prompt
+    assert "意图优先级沿用轮次策略" in loop.system_prompt
+    assert "优先声明 RCE 相关意图" in loop.system_prompt
+    assert loop._initial_messages[0]["content"] == loop.system_prompt
+    assert sum("无约束轮次规则已更新" in (m.get("content") or "") for m in loop._initial_messages) == 1
+
+    pipeline._refresh_unconstrained_checkpoint(loop)
+    assert sum("无约束轮次规则已更新" in (m.get("content") or "") for m in loop._initial_messages) == 1
 
 
 def test_unconstrained_acl_and_round_summary(tmp_env, project):
@@ -177,7 +227,7 @@ def test_unconstrained_acl_and_round_summary(tmp_env, project):
     assert "无权" in denied["error"]
 
     ctx = ToolContext(project_id=project, role="unconstrained_worker", phase="unconstrained-worker")
-    ctx.state["compress_count"] = UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS
+    ctx.state["unconstrained_round_kind"] = "audit"
     ctx.state["round_id"] = 3
     bad = registry.dispatch(ctx, "FinishRound", {"report": "## 本轮结论\n只有一节"})
     assert bad["ok"] is False
@@ -208,7 +258,7 @@ def test_unconstrained_reads_summary_only_when_graph_cites_it(tmp_env, project):
 
     bare = inject_unconstrained_prior_block(project)
     assert "AS-REFERENCE-ONLY" in bare
-    assert "也不限制你继续探索" in bare
+    assert "不限制你继续探索" in bare
     assert "ROUND-ONE-SECRET" not in bare
     assert "COMPRESS-SECRET" not in bare
     assert "WORKER-SUMMARY-CITED" not in bare

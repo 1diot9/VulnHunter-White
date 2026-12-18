@@ -38,7 +38,6 @@ from ..services.report import (
     write_report_md,
 )
 from ..target_kind import normalize_target_kind
-from ..vuln_categories import selected_vuln_categories, unconstrained_goal_category
 from ..vuln_types import (
     PENDING_SEVERITY,
     config_premise_label,
@@ -98,30 +97,6 @@ FINISH_ROUND_NEED_ENTRY = (
     "中途 FinishFile 的是其它文件，请继续分析注入焦点；"
     "仅当该焦点已按角色分析完并 FinishFile 后再 FinishRound。"
 )
-UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS = 2
-def _finish_round_locked_message(goal: str) -> str:
-    return (
-        f"FinishRound 须等本轮上下文压缩满 {UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS} 次后"
-        f"才会出现在工具列表中，当前不可用。请继续挖掘{goal}洞，不要尝试收工。"
-    )
-
-
-UNCONSTRAINED_FINISH_ROUND_LOCKED = _finish_round_locked_message("前台")
-
-
-def unconstrained_finish_round_locked_error(project_id: int) -> str:
-    """Locked message naming the category this project's unconstrained path hunts."""
-    goal = "前台" if (
-        unconstrained_goal_category(_project_vuln_categories(project_id)) == "frontend"
-    ) else "后台"
-    return _finish_round_locked_message(goal)
-
-
-def unconstrained_finish_round_ready(state: dict[str, Any] | None) -> bool:
-    n = int((state or {}).get("compress_count") or 0)
-    return n >= UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS
-
-
 UNCONSTRAINED_ROUND_HEADINGS = (
     "## 本轮结论",
     "## 静态发现",
@@ -134,10 +109,12 @@ UNCONSTRAINED_ROUND_HEADINGS = (
 
 def unconstrained_finish_round_description() -> str:
     return (
-        "本趟探索收束后结束本轮。须附 report，标题对齐事实-意图轮次总结："
+        "结束本轮。须附 report，标题对齐事实-意图轮次总结："
         + "、".join(UNCONSTRAINED_ROUND_HEADINGS)
         + "。下一步只列图上已有的开放意图编号，不要另写一套建议后续方向。"
-        "静态候选写在图上，达到赏金闸门的洞仍要 SubmitVuln。不要刚 SubmitVuln 就收工。本路径没有 FinishFile。"
+        "规划轮声明完事实/意图后即可调用；审计轮从开放意图完成审计并产出事实后即可调用。"
+        "未形成漏洞是正常结论；审计轮若已形成且满足赏金闸门的漏洞，可以 SubmitVuln，"
+        "但不要为了凑漏洞继续扩查。本路径没有 FinishFile。"
     )
 
 
@@ -371,11 +348,6 @@ def _project_target_kind(project_id: int) -> str:
     with SessionLocal() as db:
         proj = db.get(Project, project_id)
         return normalize_target_kind(getattr(proj, "target_kind", None) if proj else None)
-
-
-def _project_vuln_categories(project_id: int) -> list[str]:
-    with SessionLocal() as db:
-        return selected_vuln_categories(db.get(Project, project_id))
 
 
 def _submit_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
@@ -751,8 +723,6 @@ def _finish_round(ctx, args: dict[str, Any]) -> dict[str, Any]:
         "unconstrained_worker",
         "unconstrained-worker",
     )
-    if unconstrained and not unconstrained_finish_round_ready(ctx.state):
-        return {"ok": False, "error": unconstrained_finish_round_locked_error(ctx.project_id)}
     finished = ctx.state.get("finished_files_this_round") or []
     if not unconstrained and not finished:
         return {"ok": False, "error": FINISH_ROUND_NEED_FILE}

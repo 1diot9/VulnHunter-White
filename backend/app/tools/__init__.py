@@ -37,6 +37,9 @@ PARALLEL_SAFE = frozenset(
 )
 
 SHELL_TOOLS = frozenset({"Bash", "PowerShell"})
+UNCONSTRAINED_PLAN_TOOLS = frozenset(
+    {"FigShow", "FigFact", "FigIntend", "FinishRound", "Read", "Grep", "Glob"}
+)
 # Hidden and rejected when a pending vuln has hit consecutive reviewer timeouts.
 _STATIC_FORCED_BLOCKED_TOOLS = frozenset(
     {"Bash", "PowerShell", "CollectLabFingerprints", "RunCode"}
@@ -69,6 +72,23 @@ def tools_allowed_for_role(role: str) -> frozenset[str]:
     allowed = ROLE_ACL.get(role, frozenset())
     native = native_shell_tool()
     return frozenset(name for name in allowed if name not in SHELL_TOOLS or name == native)
+
+
+def _unconstrained_round_kind(
+    role: str,
+    project_id: int | None,
+    round_kind: str | None = None,
+) -> str:
+    if role not in ("unconstrained_worker", "unconstrained-worker"):
+        return ""
+    kind = str(round_kind or "").strip().lower()
+    if kind in ("plan", "audit"):
+        return kind
+    if project_id is not None:
+        from ..fact_intent.store import current_round_kind
+
+        return current_round_kind(project_id) or "audit"
+    return "audit"
 
 
 ROLE_ACL: dict[str, frozenset[str]] = {
@@ -462,23 +482,18 @@ class ToolRegistry:
         *,
         project_id: int | None = None,
         vuln_id: int | None = None,
-        compress_count: int | None = None,
+        round_kind: str | None = None,
     ) -> list[dict[str, Any]]:
-        from .phase_worker import (
-            UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS,
-            unconstrained_finish_round_description,
-        )
+        from .phase_worker import unconstrained_finish_round_description
 
         allowed = tools_allowed_for_role(role)
         hide_run_code = role == "reviewer"
         hide_dynamic_tools = False
         unconstrained = role in ("unconstrained_worker", "unconstrained-worker")
-        hide_finish_round = unconstrained and int(compress_count or 0) < UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS
-        hide_intend = False
-        if unconstrained and project_id is not None:
-            from ..fact_intent.store import intend_enabled
-
-            hide_intend = not intend_enabled(project_id)
+        resolved_kind = _unconstrained_round_kind(role, project_id, round_kind)
+        if unconstrained and resolved_kind == "plan":
+            allowed = allowed & UNCONSTRAINED_PLAN_TOOLS
+        hide_intend = unconstrained and resolved_kind != "plan"
         if role == "reviewer" and project_id is not None:
             from ..dynamic_verify import project_is_harness, vuln_forces_static_review
 
@@ -491,8 +506,6 @@ class ToolRegistry:
             if name == "RunCode" and hide_run_code:
                 continue
             if hide_dynamic_tools and name in _STATIC_FORCED_BLOCKED_TOOLS:
-                continue
-            if hide_finish_round and name == "FinishRound":
                 continue
             if hide_intend and name == "FigIntend":
                 continue
@@ -539,6 +552,23 @@ class ToolRegistry:
                     "error": f"角色 {ctx.role} 无权调用工具 {name}",
                     "error_class": "call",
                 }
+            events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role)
+            return result
+        state = getattr(ctx, "state", {}) or {}
+        if (
+            _unconstrained_round_kind(
+                ctx.role,
+                ctx.project_id,
+                str(state.get("unconstrained_round_kind") or ""),
+            )
+            == "plan"
+            and name not in UNCONSTRAINED_PLAN_TOOLS
+        ):
+            result = {
+                "ok": False,
+                "error": "当前是规划轮，只能确认事实、声明意图和结束本轮；请下一轮审计意图。",
+                "error_class": "call",
+            }
             events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role)
             return result
         if ctx.role == "reviewer" and name in _STATIC_FORCED_BLOCKED_TOOLS:

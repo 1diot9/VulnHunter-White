@@ -342,11 +342,10 @@ def test_both_selected_needs_no_registration_flag(tmp_env, project):
 
 def test_unconstrained_backend_only_ends_on_backend_rce(tmp_env, project):
     from app.models import Project, SessionLocal, Vuln
-    from app.tools.phase_worker import mining_complete, unconstrained_finish_round_locked_error
+    from app.tools.phase_worker import mining_complete
 
     _set_categories(project, [CATEGORY_BACKEND], unconstrained_enabled=True)
     vuln_id = _submit(project, role="unconstrained_worker")
-    assert "挖掘后台洞" in unconstrained_finish_round_locked_error(project)
 
     frontend = _confirm(
         project, vuln_id, evidence_level="static_only", attack_surface="frontend",
@@ -370,7 +369,6 @@ def test_unconstrained_backend_only_ends_on_backend_rce(tmp_env, project):
     assert mining_complete(project) is False  # recon is not done yet
 
     _set_categories(project, [CATEGORY_FRONTEND], unconstrained_enabled=True, unconstrained_done=False)
-    assert "挖掘前台洞" in unconstrained_finish_round_locked_error(project)
     # Same vuln, now in scope as an open-registration login bug, but only a frontend RCE ends the path.
     wrong_goal = _confirm(
         project, vuln_id, evidence_level="static_only", attack_surface="backend",

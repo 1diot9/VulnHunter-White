@@ -336,7 +336,8 @@ def test_unconstrained_watchdog_has_no_persist_nudge():
     w = AgentWatchdog(phase="unconstrained-worker")
     assert w.note_no_tools() == UNCONSTRAINED_NO_TOOL_NUDGE
     assert "FinishFile" not in UNCONSTRAINED_NO_TOOL_NUDGE
-    assert "压缩满 2 次" in UNCONSTRAINED_NO_TOOL_NUDGE
+    assert "FinishRound 本轮已可用" in UNCONSTRAINED_NO_TOOL_NUDGE
+    assert "未形成漏洞" in UNCONSTRAINED_NO_TOOL_NUDGE
     for _ in range(100):
         assert w.note_turn(["Read"]) is None
     assert w.idle_turns == 0

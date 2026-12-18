@@ -2402,6 +2402,7 @@ def _phase_system_prompt(
     *,
     verify_mode: str | None = None,
     round_id: int | None = None,
+    round_kind: str | None = None,
 ) -> str:
     base = load_prompt(name).rstrip()
     categories = _vuln_categories_overlay(project_id, name)
@@ -2410,8 +2411,12 @@ def _phase_system_prompt(
         return "\n\n".join(p for p in parts if p) + "\n"
     if name == "worker-unconstrained.md":
         overlay = load_prompt("modes/bounty.md").strip()
-        parts = [base]
-        if round_id is not None:
+        kind = str(round_kind or "audit").strip().lower()
+        if kind not in ("plan", "audit"):
+            kind = "audit"
+        round_overlay = load_prompt(f"unconstrained-{kind}.md").strip()
+        parts = [round_overlay, base]
+        if kind == "audit" and round_id is not None:
             parts.append(_unconstrained_round_focus(round_id))
         parts.extend([overlay, _target_kind_overlay(project_id), categories])
         if name in _POC_PROMPT_PHASES:
@@ -5390,6 +5395,18 @@ def _run_worker_loop_inner(
             pass
 
 
+def _unconstrained_round_duty(round_kind: str) -> str:
+    if str(round_kind or "").strip().lower() == "plan":
+        return (
+            "本轮是规划轮：只用 FigFact/FigIntend 确认必要事实并声明要审计的问题，"
+            "不执行刚声明的意图，不深挖 RCE sink，不 SubmitVuln；声明完成后立即 FinishRound。"
+        )
+    return (
+        "本轮是审计轮：从已有开放意图出发审计入口→sink→防护，并用 FigFact 写出静/负事实；"
+        "未形成漏洞是正常结论，不要为了凑漏洞持续扩查。完成本轮所选意图的事实产出后即可 FinishRound。"
+    )
+
+
 def _unconstrained_round_focus(round_id: int) -> str:
     name = "unconstrained-rce-only.md" if int(round_id) <= 5 else "unconstrained-rce-priority.md"
     return load_prompt(name).strip()
@@ -5435,6 +5452,46 @@ def _finish_unconstrained_round(project_id: int, worker_id: str, run_id: int, re
     if result.cancelled and _cancel_event(project_id).is_set():
         return "cancel"
     return "next"
+
+
+def _refresh_unconstrained_checkpoint(loop) -> None:
+    """Apply current round rules to checkpoints created before the plan/audit split."""
+    from ..fact_intent.store import current_round_kind
+
+    kind = str(
+        loop.state.get("unconstrained_round_kind")
+        or current_round_kind(loop.project_id)
+        or "audit"
+    ).strip().lower()
+    if kind not in ("plan", "audit"):
+        kind = "audit"
+    loop.state["unconstrained_round_kind"] = kind
+    round_id = int(loop.state.get("round_id") or 0)
+    system = _phase_system_prompt(
+        loop.project_id,
+        "worker-unconstrained.md",
+        round_id=round_id,
+        round_kind=kind,
+    )
+    loop.system_prompt = system
+    messages = list(loop._initial_messages or [])
+    if messages and messages[0].get("role") == "system":
+        messages[0] = {**messages[0], "content": system}
+    else:
+        messages.insert(0, {"role": "system", "content": system})
+    if not loop.state.get("unconstrained_round_rules_refreshed"):
+        messages.append(
+            {
+                "role": "user",
+                "content": (
+                    "无约束轮次规则已更新：FinishRound 本轮始终可用；规划轮只声明事实/意图；"
+                    "审计轮从开放意图出发产出事实，未形成漏洞也可结束。以最新系统提示为准，"
+                    "忽略旧提示中“压缩两次”或“持续挖到洞”的要求。"
+                ),
+            }
+        )
+        loop.state["unconstrained_round_rules_refreshed"] = True
+    loop._initial_messages = messages
 
 
 def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
@@ -5488,6 +5545,7 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
                         timeout_sec=settings.timeout_worker_round,
                     )
                     loop.worker_id = worker_id
+                    _refresh_unconstrained_checkpoint(loop)
                     try:
                         result = loop.run()
                     except OperationalError as e:
@@ -5516,10 +5574,10 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
                 return
 
             round_id = _next_unconstrained_round_id(project_id)
-            system = _phase_system_prompt(project_id, "worker-unconstrained.md", round_id=round_id)
             run_id = _new_phase_run(
                 project_id, "unconstrained-worker", "unconstrained_worker", worker_id=worker_id
             )
+
             current_run_id = run_id
             _consume_force_new(project_id, "worker")
             _start_log_session(project_id, "unconstrained-worker", extra="自主巡航")
@@ -5528,11 +5586,15 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
                 f"无约束扫描第 {round_id} 轮开始（自主巡航）",
                 phase="unconstrained-worker",
             )
+            round_kind = "audit"
             try:
                 from ..fact_intent.store import open_round
 
                 opened = open_round(project_id, round_id)
-                kind_label = {"plan": "规划轮", "audit": "审计轮"}.get(str(opened.get("kind") or ""), "未标记")
+                round_kind = str(opened.get("kind") or "audit").strip().lower()
+                if round_kind not in ("plan", "audit"):
+                    round_kind = "audit"
+                kind_label = {"plan": "规划轮", "audit": "审计轮"}[round_kind]
                 live_log.system(
                     project_id,
                     f"事实意图图{'续接' if opened.get('reused') else '开轮'}：{kind_label}",
@@ -5544,15 +5606,21 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
                     f"事实意图图开轮失败: {exc}",
                     phase="unconstrained-worker",
                 )
+            system = _phase_system_prompt(
+                project_id,
+                "worker-unconstrained.md",
+                round_id=round_id,
+                round_kind=round_kind,
+            )
             body = _initial_prompt(
                 "unconstrained-worker.md",
                 worker_id=worker_id,
                 round_id=round_id,
+                round_kind=round_kind,
+                round_kind_label={"plan": "规划轮", "audit": "审计轮"}[round_kind],
+                round_duty=_unconstrained_round_duty(round_kind),
                 **_agent_prompt_vars(project_id),
             )
-            focus = _unconstrained_round_focus(round_id)
-            if focus:
-                body = f"{body.rstrip()}\n\n{focus}"
             user = _prompt_with_summary("unconstrained-worker", project_id, body)
             loop = AgentLoop(
                 project_id=project_id,
@@ -5569,6 +5637,7 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
                 stop_when=lambda st: bool(st.get("round_finished")),
             )
             loop.state["round_id"] = round_id
+            loop.state["unconstrained_round_kind"] = round_kind
             try:
                 result = loop.run()
             except OperationalError as e:

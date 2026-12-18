@@ -519,8 +519,7 @@ def test_bypass_worker_acl_has_finish_bypass_not_finish_file():
 
 
 def test_unconstrained_worker_acl_has_finish_round_not_finish_file():
-    from app.tools import native_shell_tool
-    from app.tools.phase_worker import UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS
+    from app.tools import UNCONSTRAINED_PLAN_TOOLS, native_shell_tool
 
     assert "FinishFile" not in ROLE_ACL["unconstrained_worker"]
     assert "FinishRound" in ROLE_ACL["unconstrained_worker"]
@@ -532,30 +531,29 @@ def test_unconstrained_worker_acl_has_finish_round_not_finish_file():
     expected = {
         n for n in ROLE_ACL["unconstrained_worker"] if n not in {"Bash", "PowerShell"} or n == native
     }
-    hidden = {t["function"]["name"] for t in registry.openai_tools_for_role("unconstrained_worker")}
-    assert hidden == expected - {"FinishRound"}
-    assert "FinishRound" not in hidden
-    assert native in hidden
-    shown = {
+    audit = {
         t["function"]["name"]
-        for t in registry.openai_tools_for_role(
-            "unconstrained_worker",
-            compress_count=UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS,
-        )
+        for t in registry.openai_tools_for_role("unconstrained_worker", round_kind="audit")
     }
-    assert shown == expected
-    assert "FinishRound" in shown
+    assert audit == expected - {"FigIntend"}
+    assert "FinishRound" in audit
+    assert native in audit
+    plan = {
+        t["function"]["name"]
+        for t in registry.openai_tools_for_role("unconstrained_worker", round_kind="plan")
+    }
+    assert plan == set(UNCONSTRAINED_PLAN_TOOLS)
+    assert "SubmitVuln" not in plan
+    assert "Agent" not in plan
     worker_always = {t["function"]["name"] for t in registry.openai_tools_for_role("worker")}
     assert "FinishRound" in worker_always
     desc = next(
         t["function"]["description"]
-        for t in registry.openai_tools_for_role(
-            "unconstrained_worker",
-            compress_count=UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS,
-        )
+        for t in registry.openai_tools_for_role("unconstrained_worker", round_kind="audit")
         if t["function"]["name"] == "FinishRound"
     )
     assert "没有 FinishFile" in desc
+    assert "未形成漏洞是正常结论" in desc
 
 
 def test_heuristic_lite_complete_and_pick_entry(tmp_env, project):
@@ -833,11 +831,10 @@ _CONFIRM_SEVERITY = {
 }
 
 
-def test_unconstrained_finish_file_rejected_finish_round_after_compress(tmp_env, project):
+def test_unconstrained_finish_file_rejected_finish_round_without_compress(tmp_env, project):
     from app.models import FileWeight, SessionLocal
     from app.services.ingest import build_file_index
     from app.services.paths import workspace_dir
-    from app.tools.phase_worker import UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS
 
     build_file_index(project)
     with SessionLocal() as db:
@@ -861,21 +858,14 @@ def test_unconstrained_finish_file_rejected_finish_round_after_compress(tmp_env,
         )
         assert fw.audited is False
 
-    locked = registry.dispatch(
+    bad = registry.dispatch(
         ctx,
         "FinishRound",
-        {
-            "report": (
-                "## 本轮入口\n自主选择登录\n\n## 本轮挖掘方向\n\n"
-                "## 已尝试\n\n## 已排除（后续轮不要再走）\n"
-            )
-        },
+        {"report": "## 本轮结论\n只有一节"},
     )
-    assert locked["ok"] is False
-    assert "压缩" in locked["error"]
+    assert bad["ok"] is False
+    assert "缺少标题" in bad["error"]
 
-    ctx.state["compress_count"] = UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS
-    ctx.state["round_id"] = 2
     done = registry.dispatch(
         ctx,
         "FinishRound",
@@ -887,7 +877,7 @@ def test_unconstrained_finish_file_rejected_finish_round_after_compress(tmp_env,
         },
     )
     assert done["ok"] is True
-    round_path = workspace_dir(project) / "rounds" / "unconstrained-round-2.md"
+    round_path = workspace_dir(project) / "rounds" / "unconstrained-round-1.md"
     assert round_path.is_file()
 
 
