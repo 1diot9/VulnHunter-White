@@ -13,6 +13,32 @@ def test_bounty_focus_column_added_to_legacy_database(tmp_env, project):
         db.commit()
 
 
+def test_vuln_category_columns_added_to_legacy_database(tmp_env, project):
+    """DBs from before vuln categories keep NULL rows; both categories stay in scope."""
+    from app.vuln_categories import CATEGORY_BACKEND, CATEGORY_FRONTEND, selected_vuln_categories
+
+    models, engine, Session = tmp_env["models"], tmp_env["engine"], tmp_env["Session"]
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE projects DROP COLUMN vuln_categories"))
+        conn.execute(text("ALTER TABLE vulns DROP COLUMN account_self_registerable"))
+    models.ensure_schema()
+    assert "vuln_categories" in {c["name"] for c in inspect(engine).get_columns("projects")}
+    assert "account_self_registerable" in {c["name"] for c in inspect(engine).get_columns("vulns")}
+    with Session() as db:
+        legacy = db.get(models.Project, project)
+        assert legacy.vuln_categories is None
+        assert selected_vuln_categories(legacy) == [CATEGORY_FRONTEND, CATEGORY_BACKEND]
+        vuln = models.Vuln(
+            project_id=project, title="t", vuln_type="sqli", severity="pending", cwe="CWE-89",
+            source_sink="a -> b", auth_premise="x", http_request="GET /", status="pending_review",
+        )
+        db.add(vuln)
+        fresh = models.Project(name="scoped", source_type="zip", vuln_categories='["backend"]')
+        db.add(fresh)
+        db.commit()
+        assert selected_vuln_categories(fresh) == [CATEGORY_BACKEND]
+
+
 def test_legacy_source_baseline_status_is_dropped_and_insert_works(tmp_env):
     """DBs created while source_baseline_status was mapped keep a NOT NULL
     column with no SQLite DEFAULT. Current INSERT omits it unless we drop it."""

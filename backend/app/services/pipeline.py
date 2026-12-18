@@ -82,6 +82,12 @@ from ..target_kind import (
     normalize_target_kind,
     target_kind_label,
 )
+from ..vuln_categories import (
+    prompt_section as vuln_categories_section,
+    round_note as vuln_categories_round_note,
+    selected_vuln_categories,
+    unconstrained_goal_category,
+)
 from ..services.custom_audit_modes import project_custom_overlay
 from ..services.ingest import (
     backfill_missing_source_exts,
@@ -1937,6 +1943,11 @@ def _read_target_kind(project_id: int) -> str:
         return normalize_target_kind(getattr(proj, "target_kind", None) if proj else None)
 
 
+def _read_vuln_categories(project_id: int) -> list[str]:
+    with SessionLocal() as db:
+        return selected_vuln_categories(db.get(Project, project_id))
+
+
 def _read_manual_lab(project_id: int) -> tuple[bool, str]:
     with SessionLocal() as db:
         proj = db.get(Project, project_id)
@@ -2261,6 +2272,26 @@ def _target_kind_overlay(project_id: int) -> str:
     return load_prompt(f"target_kinds/{kind}.md").strip()
 
 
+# Mining Workers and the Reviewer get the chosen vuln categories; empty when both are in scope.
+_VULN_CATEGORY_PHASES = {
+    "worker.md": "worker",
+    "fast_worker.md": "worker",
+    "bypass_worker.md": "worker",
+    "worker-unconstrained.md": "unconstrained",
+    "reviewer.md": "reviewer",
+}
+_VULN_CATEGORY_PROMPT_PHASES = frozenset(
+    {"worker", "fast-worker", "bypass-worker", "unconstrained-worker", "reviewer"}
+)
+
+
+def _vuln_categories_overlay(project_id: int, name: str) -> str:
+    role = _VULN_CATEGORY_PHASES.get(name)
+    if not role:
+        return ""
+    return vuln_categories_section(_read_vuln_categories(project_id), role=role).strip()
+
+
 _POC_PROMPT_PHASES = frozenset(
     {"worker.md", "fast_worker.md", "bypass_worker.md", "worker-unconstrained.md", "reviewer.md", "verifier.md"}
 )
@@ -2281,12 +2312,13 @@ def _phase_system_prompt(
     verify_mode: str | None = None,
 ) -> str:
     base = load_prompt(name).rstrip()
+    categories = _vuln_categories_overlay(project_id, name)
     if name == "vuln_dedup.md":
         parts = [base, _target_kind_overlay(project_id)]
         return "\n\n".join(p for p in parts if p) + "\n"
     if name == "worker-unconstrained.md":
         overlay = load_prompt("modes/bounty.md").strip()
-        parts = [base, overlay, _target_kind_overlay(project_id)]
+        parts = [base, overlay, _target_kind_overlay(project_id), categories]
         if name in _POC_PROMPT_PHASES:
             parts.append(load_prompt("poc.md").strip())
         if name in _REPORT_FORMAT_PHASES:
@@ -2304,7 +2336,7 @@ def _phase_system_prompt(
             )
     else:
         overlay = load_prompt(f"modes/{mode}.md").strip()
-    parts = [base, overlay, _target_kind_overlay(project_id)]
+    parts = [base, overlay, _target_kind_overlay(project_id), categories]
     if name in _POC_PROMPT_PHASES:
         parts.append(load_prompt("poc.md").strip())
     if name in _REPORT_FORMAT_PHASES:
@@ -3037,6 +3069,10 @@ def _worker_hint_block(project_id: int) -> str:
     )
 
 
+def _vuln_categories_block(project_id: int, role: str) -> str:
+    return vuln_categories_round_note(_read_vuln_categories(project_id), role=role).rstrip()
+
+
 def _recon_hint_block(project_id: int) -> str:
     with SessionLocal() as db:
         proj = db.get(Project, project_id)
@@ -3153,6 +3189,12 @@ def _prompt_with_summary(
         hint = _worker_hint_block(project_id)
         if hint:
             text = f"{text.rstrip()}\n\n{hint}"
+    if phase in _VULN_CATEGORY_PROMPT_PHASES:
+        scope = _vuln_categories_block(
+            project_id, "reviewer" if phase == "reviewer" else "worker"
+        )
+        if scope:
+            text = f"{text.rstrip()}\n\n{scope}"
     if phase in _RECON_HINT_PHASES:
         hint = _recon_hint_block(project_id)
         if hint:
@@ -6325,10 +6367,13 @@ def _run_reviewer_once(project_id: int) -> None:
             }
             unconstrained_note = ""
             if (vuln.mining_path or "").strip().lower() == "unconstrained":
+                goal = "前台" if (
+                    unconstrained_goal_category(_read_vuln_categories(project_id)) == "frontend"
+                ) else "后台"
                 unconstrained_note = (
                     "本条来自无约束扫描。ConfirmVuln 必须传 rce_effect=true|false："
-                    "由你判定是否达成前台 RCE 效果，不要只看 vuln_type。"
-                    "true 且前台确认后该路径结束（当前 Worker 轮仍会跑完）。"
+                    f"由你判定是否达成{goal} RCE 效果，不要只看 vuln_type。"
+                    f"true 且{goal}确认后该路径结束（当前 Worker 轮仍会跑完）。"
                     "本条始终走赏金闸门，即使项目是全量/自定义模式。"
                     "Worker 若声称前台，须独立核验无认证可达，不要照抄；核完其实要登录则标后台，不要为结束路径硬标 frontend。"
                     "须管理员先加入攻击者设备/邮箱/Webhook/SNMP/unix-agent 源的不是前台，"

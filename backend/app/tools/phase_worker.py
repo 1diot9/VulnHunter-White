@@ -38,6 +38,7 @@ from ..services.report import (
     write_report_md,
 )
 from ..target_kind import normalize_target_kind
+from ..vuln_categories import selected_vuln_categories, unconstrained_goal_category
 from ..vuln_types import (
     PENDING_SEVERITY,
     config_premise_label,
@@ -98,10 +99,22 @@ FINISH_ROUND_NEED_ENTRY = (
     "仅当该焦点已按角色分析完并 FinishFile 后再 FinishRound。"
 )
 UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS = 2
-UNCONSTRAINED_FINISH_ROUND_LOCKED = (
-    f"FinishRound 须等本轮上下文压缩满 {UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS} 次后"
-    "才会出现在工具列表中，当前不可用。请继续挖掘前台洞，不要尝试收工。"
-)
+def _finish_round_locked_message(goal: str) -> str:
+    return (
+        f"FinishRound 须等本轮上下文压缩满 {UNCONSTRAINED_FINISH_ROUND_AFTER_COMPRESS} 次后"
+        f"才会出现在工具列表中，当前不可用。请继续挖掘{goal}洞，不要尝试收工。"
+    )
+
+
+UNCONSTRAINED_FINISH_ROUND_LOCKED = _finish_round_locked_message("前台")
+
+
+def unconstrained_finish_round_locked_error(project_id: int) -> str:
+    """Locked message naming the category this project's unconstrained path hunts."""
+    goal = "前台" if (
+        unconstrained_goal_category(_project_vuln_categories(project_id)) == "frontend"
+    ) else "后台"
+    return _finish_round_locked_message(goal)
 
 
 def unconstrained_finish_round_ready(state: dict[str, Any] | None) -> bool:
@@ -340,6 +353,11 @@ def _project_target_kind(project_id: int) -> str:
     with SessionLocal() as db:
         proj = db.get(Project, project_id)
         return normalize_target_kind(getattr(proj, "target_kind", None) if proj else None)
+
+
+def _project_vuln_categories(project_id: int) -> list[str]:
+    with SessionLocal() as db:
+        return selected_vuln_categories(db.get(Project, project_id))
 
 
 def _submit_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
@@ -716,7 +734,7 @@ def _finish_round(ctx, args: dict[str, Any]) -> dict[str, Any]:
         "unconstrained-worker",
     )
     if unconstrained and not unconstrained_finish_round_ready(ctx.state):
-        return {"ok": False, "error": UNCONSTRAINED_FINISH_ROUND_LOCKED}
+        return {"ok": False, "error": unconstrained_finish_round_locked_error(ctx.project_id)}
     finished = ctx.state.get("finished_files_this_round") or []
     if not unconstrained and not finished:
         return {"ok": False, "error": FINISH_ROUND_NEED_FILE}

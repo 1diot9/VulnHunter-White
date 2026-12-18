@@ -16,6 +16,7 @@ from sqlalchemy.orm import joinedload, load_only
 from sqlalchemy.types import String
 
 from ..target_kind import normalize_target_kind
+from ..vuln_categories import vuln_category_of
 from ..models import Project, SessionLocal, Vuln
 from ..schemas import (
     HarnessConsentItem,
@@ -229,6 +230,7 @@ _VULN_LIST_COLUMNS = (
     Vuln.evidence_level,
     Vuln.attack_surface,
     Vuln.required_account,
+    Vuln.account_self_registerable,
     Vuln.submission_tier,
     Vuln.submission_reason,
     Vuln.mining_path,
@@ -275,6 +277,9 @@ def _vuln_out(v: Vuln, *, read_report: bool = True) -> VulnOut:
         update={
             "project_name": name,
             "project_target_kind": kind,
+            "vuln_category": vuln_category_of(
+                v.attack_surface, v.required_account, v.account_self_registerable
+            ),
             "severity_score": _report_score(v, read_report=read_report),
             "tracking_status": _tracking_status_out(v.tracking_status),
         }

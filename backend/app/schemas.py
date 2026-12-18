@@ -438,6 +438,8 @@ class ProjectCreate(BaseModel):
     source_url: str | None = None
     audit_mode: Literal["bounty", "full", "custom"] = "bounty"
     target_kind: Literal["web", "library", "mixed"] = "web"
+    # 前台漏洞 / 后台漏洞；None = 两类都选
+    vuln_categories: list[str] | None = None
     custom_audit_mode_id: int | None = None
     manual_lab: bool = False
     manual_lab_prompt: str = Field(default="", max_length=MANUAL_LAB_PROMPT_MAX)
@@ -464,6 +466,7 @@ class ProjectUpdate(BaseModel):
     bounty_focus: list[str] | None = None
     audit_mode: Literal["bounty", "full", "custom"] | None = None
     target_kind: Literal["web", "library", "mixed"] | None = None
+    vuln_categories: list[str] | None = None
     custom_audit_mode_id: int | None = None
     manual_lab: bool | None = None
     manual_lab_prompt: str | None = Field(default=None, max_length=MANUAL_LAB_PROMPT_MAX)
@@ -510,6 +513,7 @@ class ProjectOut(BaseModel):
     code_intel_backends: list[str] = Field(default_factory=list)
     audit_mode: str = "bounty"
     target_kind: str = "web"
+    vuln_categories: list[str] = Field(default_factory=list)
     custom_audit_mode_id: int | None = None
     custom_audit_mode_name: str = ""
     custom_audit_prompt: str = ""
@@ -600,6 +604,7 @@ class ProjectListItemOut(BaseModel):
     code_intel_done: bool = False
     audit_mode: str = "bounty"
     target_kind: str = "web"
+    vuln_categories: list[str] = Field(default_factory=list)
     custom_audit_mode_id: int | None = None
     custom_audit_mode_name: str = ""
     manual_lab: bool = False
@@ -698,6 +703,10 @@ class VulnOut(BaseModel):
     integration_runtime: str | None = None
     attack_surface: str | None = None
     required_account: str | None = None
+    # 后台普通权限账号是否开放自助注册；None = 未判定
+    account_self_registerable: bool | None = None
+    # frontend | backend — 由攻击面 / 所需账号 / 是否开放注册推出，见 vuln_categories
+    vuln_category: str | None = None
     exposure_mode: str | None = None
     upstream_chain_proven: bool = False
     submission_tier: str | None = None

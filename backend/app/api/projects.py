@@ -51,6 +51,12 @@ from ..target_kind import (
     parse_target_kind,
     target_kind_label,
 )
+from ..vuln_categories import (
+    VULN_CATEGORY_EDITABLE_STATUSES,
+    load_vuln_categories,
+    parse_vuln_categories,
+    vuln_categories_label,
+)
 from ..models import (
     AppSettings,
     BypassTarget,
@@ -401,6 +407,7 @@ def _project_out(
         code_intel_backends=_ci_backends(p.id) if bool(getattr(p, "code_intel_enabled", False)) else [],
         audit_mode=normalize_audit_mode(p.audit_mode),
         target_kind=normalize_target_kind(getattr(p, "target_kind", None)),
+        vuln_categories=load_vuln_categories(getattr(p, "vuln_categories", None)),
         custom_audit_mode_id=getattr(p, "custom_audit_mode_id", None),
         custom_audit_mode_name=(getattr(p, "custom_audit_mode_name", None) or "").strip(),
         custom_audit_prompt=(getattr(p, "custom_audit_prompt", None) or "").strip(),
@@ -493,6 +500,7 @@ def _project_list_out(
         code_intel_done=bool(getattr(p, "code_intel_done", False)),
         audit_mode=normalize_audit_mode(p.audit_mode),
         target_kind=normalize_target_kind(getattr(p, "target_kind", None)),
+        vuln_categories=load_vuln_categories(getattr(p, "vuln_categories", None)),
         custom_audit_mode_id=getattr(p, "custom_audit_mode_id", None),
         custom_audit_mode_name=(getattr(p, "custom_audit_mode_name", None) or "").strip(),
         manual_lab=bool(p.manual_lab),
@@ -845,6 +853,7 @@ def create_project_github(body: ProjectCreate) -> ProjectOut:
     try:
         audit_mode = parse_audit_mode(body.audit_mode)
         target_kind = parse_target_kind(body.target_kind)
+        vuln_categories = parse_vuln_categories(body.vuln_categories)
         manual_lab_prompt = normalize_manual_lab_prompt(body.manual_lab_prompt)
         worker_hint = normalize_worker_hint(body.worker_hint)
         focus = parse_bounty_focus(body.bounty_focus)
@@ -902,6 +911,7 @@ def create_project_github(body: ProjectCreate) -> ProjectOut:
             audit_mode=audit_mode,
             bounty_focus=json.dumps(focus) if focus is not None else None,
             target_kind=target_kind,
+            vuln_categories=json.dumps(vuln_categories),
             manual_lab=bool(body.manual_lab) if verify_mode == VERIFY_MODE_LAB else False,
             manual_lab_prompt=manual_lab_prompt or None if verify_mode == VERIFY_MODE_LAB else None,
             verifier_enabled=bool(body.verifier_enabled),
@@ -952,6 +962,7 @@ async def create_project_zip(
     audit_mode: str = Form("bounty"),
     bounty_focus: str = Form(""),
     target_kind: str = Form("web"),
+    vuln_categories: str = Form(""),
     custom_audit_mode_id: str = Form(""),
     manual_lab: bool = Form(False),
     manual_lab_prompt: str = Form(""),
@@ -978,6 +989,7 @@ async def create_project_zip(
         mode = parse_audit_mode(audit_mode)
         focus = parse_bounty_focus(json.loads(bounty_focus) if bounty_focus else None)
         kind = parse_target_kind(target_kind)
+        categories = parse_vuln_categories(vuln_categories)
         prompt = normalize_manual_lab_prompt(manual_lab_prompt)
         hint = normalize_worker_hint(worker_hint)
         recon = normalize_recon_hint(recon_hint)
@@ -1038,6 +1050,7 @@ async def create_project_zip(
             audit_mode=mode,
             bounty_focus=json.dumps(focus) if focus is not None else None,
             target_kind=kind,
+            vuln_categories=json.dumps(categories),
             manual_lab=bool(manual_lab) if verify_mode == VERIFY_MODE_LAB else False,
             manual_lab_prompt=prompt or None if verify_mode == VERIFY_MODE_LAB else None,
             verifier_enabled=bool(verifier_enabled),
@@ -1086,6 +1099,7 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
     if (
         body.audit_mode is None
         and body.target_kind is None
+        and body.vuln_categories is None
         and body.custom_audit_mode_id is None
         and body.manual_lab is None
         and body.manual_lab_prompt is None
@@ -1111,6 +1125,7 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
         raise HTTPException(400, "没有需要更新的字段")
     mode = None
     kind = None
+    categories = None
     prompt = None
     hint = None
     recon = None
@@ -1120,6 +1135,8 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
             mode = parse_audit_mode(body.audit_mode)
         if body.target_kind is not None:
             kind = parse_target_kind(body.target_kind)
+        if body.vuln_categories is not None:
+            categories = parse_vuln_categories(body.vuln_categories)
         if body.manual_lab_prompt is not None:
             prompt = normalize_manual_lab_prompt(body.manual_lab_prompt)
         if body.worker_hint is not None:
@@ -1142,6 +1159,7 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
             raise HTTPException(404, "项目不存在")
         old_mode = normalize_audit_mode(p.audit_mode)
         old_kind = normalize_target_kind(getattr(p, "target_kind", None))
+        old_categories = load_vuln_categories(getattr(p, "vuln_categories", None))
         old_custom_id = getattr(p, "custom_audit_mode_id", None)
         old_verifier = bool(p.verifier_enabled)
         old_attack_chain = bool(getattr(p, "attack_chain_enabled", False))
@@ -1164,6 +1182,10 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
             if p.status not in TARGET_KIND_EDITABLE_STATUSES:
                 raise HTTPException(400, "审计对象仅在项目暂停或完成后可更改")
             p.target_kind = kind
+        if categories is not None:
+            if p.status not in VULN_CATEGORY_EDITABLE_STATUSES:
+                raise HTTPException(400, "漏洞类别仅在项目暂停或完成后可更改")
+            p.vuln_categories = json.dumps(categories)
         mining_or_recon = (
             body.heuristic_enabled is not None
             or body.fast_enabled is not None
@@ -1421,6 +1443,11 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
             live_log.system(
                 project_id,
                 f"审计对象已改为{target_kind_label(out.target_kind)}，下一轮 Agent 生效",
+            )
+        if categories is not None and categories != old_categories:
+            live_log.system(
+                project_id,
+                f"漏洞类别已改为{vuln_categories_label(categories)}，下一轮 Agent 生效",
             )
         if hint is not None and (hint or "") != old_worker_hint:
             if hint:

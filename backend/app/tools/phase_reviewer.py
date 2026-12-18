@@ -78,6 +78,16 @@ from ..services.root_cause import (
     stamp_root_cause_on_parent,
 )
 from ..target_kind import normalize_target_kind
+from ..vuln_categories import (
+    CATEGORY_FRONTEND,
+    VULN_CATEGORY_LABELS,
+    self_registerable_decides_category,
+    self_registerable_missing_reason,
+    selected_vuln_categories,
+    unconstrained_goal_category,
+    vuln_category_block_reason,
+    vuln_category_of,
+)
 from ..cvss31 import (
     Cvss31Error,
     Cvss31Result,
@@ -473,7 +483,7 @@ def _merge_into_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
         }
 
 
-def _parse_rce_effect(raw: Any) -> bool | None:
+def _parse_bool_arg(name: str, raw: Any) -> bool | None:
     if raw is None or (isinstance(raw, str) and not str(raw).strip()):
         return None
     if isinstance(raw, bool):
@@ -483,7 +493,11 @@ def _parse_rce_effect(raw: Any) -> bool | None:
         return True
     if s in {"0", "false", "no", "off"}:
         return False
-    raise ValueError("rce_effect 须为 true 或 false")
+    raise ValueError(f"{name} 须为 true 或 false")
+
+
+def _parse_rce_effect(raw: Any) -> bool | None:
+    return _parse_bool_arg("rce_effect", raw)
 
 
 def _confirm_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
@@ -520,6 +534,10 @@ def _confirm_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
             return {"ok": False, "error": "后台漏洞必须标注 required_account=user|admin（普通权限/管理员）"}
     else:
         account = None
+    try:
+        self_registerable = _parse_bool_arg("self_registerable", args.get("self_registerable"))
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
     try:
         cvss = parse_cvss31(args.get("cvss_vector"))
         cvss40 = parse_cvss40(args.get("cvss4_vector"))
@@ -589,6 +607,7 @@ def _confirm_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
     prior_confirmed_harness = False
     integration_verified = False
     integration_runtime: str | None = None
+    goal = CATEGORY_FRONTEND
     if poc_code:
         kind = normalize_target_kind(None)
         with SessionLocal() as db:
@@ -622,6 +641,21 @@ def _confirm_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
         )
         audit_mode = normalize_audit_mode(None if not proj else proj.audit_mode)
         mining_path = normalize_mining_path(None if not vuln else vuln.mining_path)
+        categories = selected_vuln_categories(proj)
+        goal = unconstrained_goal_category(categories)
+        # 追加验证时沿用上次的注册开放判定，免得重复标注
+        if self_registerable is None and vuln.account_self_registerable is not None:
+            self_registerable = vuln.account_self_registerable
+        if (
+            self_registerable_decides_category(categories, surface, account)
+            and self_registerable is None
+        ):
+            return {"ok": False, "error": self_registerable_missing_reason()}
+        blocked_category = vuln_category_block_reason(
+            categories, surface, account, self_registerable=self_registerable
+        )
+        if blocked_category:
+            return {"ok": False, "error": blocked_category}
         try:
             rce_effect = _parse_rce_effect(args.get("rce_effect"))
         except ValueError as exc:
@@ -636,12 +670,12 @@ def _confirm_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
                         "true 且前台确认后路径结束，当前挖掘轮仍会跑完。"
                     ),
                 }
-            if rce_effect and surface != "frontend":
+            if rce_effect and surface != goal:
                 return {
                     "ok": False,
                     "error": (
-                        "无约束扫描结束条件只计前台可利用且达成 RCE 效果的漏洞。"
-                        "后台请标 rce_effect=false。"
+                        f"无约束扫描结束条件只计{_SURFACE_LABELS[goal]}可利用且达成 RCE 效果的漏洞。"
+                        f"{'后台' if goal == CATEGORY_FRONTEND else '前台'}请标 rce_effect=false。"
                     ),
                 }
         if uses_bounty_gates(audit_mode=audit_mode, mining_path=mining_path):
@@ -829,6 +863,9 @@ def _confirm_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
             vuln.integration_runtime = integration_runtime
         vuln.attack_surface = surface
         vuln.required_account = account
+        vuln.account_self_registerable = (
+            self_registerable if surface == "backend" and account == "user" else None
+        )
         vuln.exposure_mode = exposure_mode
         vuln.upstream_chain_proven = upstream_chain_proven
         vuln.severity = cvss.severity
@@ -891,7 +928,7 @@ def _confirm_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
     if (
         mining_path == MINING_PATH_UNCONSTRAINED
         and rce_effect
-        and surface_saved == "frontend"
+        and surface_saved == goal
         and status in ("confirmed", "static_only")
     ):
         from .phase_worker import mark_unconstrained_done
@@ -901,10 +938,11 @@ def _confirm_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
         if unconstrained_ended:
             live_log.system(
                 ctx.project_id,
-                f"无约束扫描：漏洞 #{int(vuln_id)} 经 Reviewer 判定达成前台 RCE 效果，"
+                f"无约束扫描：漏洞 #{int(vuln_id)} 经 Reviewer 判定达成{_SURFACE_LABELS[goal]} RCE 效果，"
                 "当前挖掘轮结束后不再新开本路径",
                 phase="unconstrained-worker",
             )
+    category = vuln_category_of(surface, account, self_registerable)
     out: dict[str, Any] = {
         "ok": True,
         "vuln_id": int(vuln_id),
@@ -912,6 +950,8 @@ def _confirm_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
         "evidence_level": evidence,
         "attack_surface": surface,
         "attack_surface_label": _SURFACE_LABELS[surface],
+        "vuln_category": category,
+        "vuln_category_label": VULN_CATEGORY_LABELS.get(category or ""),
         "exposure_mode": exposure_mode,
         "exposure_mode_label": exposure_mode_label(exposure_mode),
         "upstream_chain_proven": upstream_chain_proven,
@@ -1200,8 +1240,10 @@ def register_reviewer_tools() -> None:
                 "若与侦察历史漏洞（kind=old）同一入口/sink，首次 Confirm 会提醒这是已公开同类洞；"
                 "应 MarkFalsePositive，不要当成新 CVE。仅当公开文未覆盖的新链时，"
                 "再次 Confirm 并传 confirm_not_known_public=true（仅本会话提醒过一次后才接受）。"
-                "无约束扫描产出必须传 rce_effect=true|false：由你判定本条前台漏洞是否达成 RCE 效果"
-                "（不必看 vuln_type 是否为 rce）；true 且前台确认后该路径结束，当前挖掘轮仍会跑完。"
+                "无约束扫描产出必须传 rce_effect=true|false：由你判定本条是否达成 RCE 效果"
+                "（不必看 vuln_type 是否为 rce）；true 且属于项目目标类别"
+                "（同时选了前台漏洞时须 attack_surface=frontend，只选后台漏洞时须 backend）确认后该路径结束，"
+                "当前挖掘轮仍会跑完。"
                 "无约束扫描产出始终走赏金闸门。"
                 "严重度按 CVSS 3.1 向量由系统计分，不要手填分数，也不要按漏洞类型映射。"
                 "Advisory / CVE JSON 同时回写 CVSS 4.0（cvss4_vector，分数同样由系统计算）。"
@@ -1246,6 +1288,14 @@ def register_reviewer_tools() -> None:
                         "description": (
                             "后台必填。user=普通权限账号，admin=管理员账号。也可写中文：普通权限 / 管理员。"
                             "须管理员先加入攻击者设备/源才能注入的，必须 admin，不要标 user。"
+                        ),
+                    },
+                    "self_registerable": {
+                        "type": "boolean",
+                        "description": (
+                            "后台普通权限（required_account=user）且项目未同时选择前台/后台漏洞时必填："
+                            "所需普通账号能否由任何人自助注册。true=开放注册（视同前台漏洞）；"
+                            "false=邀请制 / 仅管理员创建（后台漏洞）。管理员洞与前台洞不用传。"
                         ),
                     },
                     "exposure_mode": {
@@ -1344,8 +1394,9 @@ def register_reviewer_tools() -> None:
                     "rce_effect": {
                         "type": "boolean",
                         "description": (
-                            "无约束扫描产出必填。本条前台漏洞是否达成 RCE 效果，由 Reviewer 判定，"
-                            "不由 vuln_type 是否为 rce 决定。true 且 attack_surface=frontend 时结束该路径。"
+                            "无约束扫描产出必填。本条是否达成 RCE 效果，由 Reviewer 判定，"
+                            "不由 vuln_type 是否为 rce 决定。true 且属于项目目标类别"
+                            "（同时选了前台漏洞时 attack_surface=frontend，只选后台漏洞时 backend）时结束该路径。"
                         ),
                     },
                     "fofa_fingerprint": {

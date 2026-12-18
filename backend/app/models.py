@@ -108,6 +108,8 @@ class Project(Base):
     bounty_focus: Mapped[str | None] = mapped_column(Text, nullable=True)
     # web | library | mixed — audit object profile; orthogonal to audit_mode / mining paths
     target_kind: Mapped[str] = mapped_column(String(32), default="web")
+    # 漏洞类别 JSON 列表（frontend | backend）；NULL（旧项目）表示两类都挖
+    vuln_categories: Mapped[str | None] = mapped_column(Text, nullable=True)
     # custom 模式：绑定全局预设 id（删库校验）+ 切换时快照名称/正文
     custom_audit_mode_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     custom_audit_mode_name: Mapped[str | None] = mapped_column(String(128), nullable=True)
@@ -307,6 +309,8 @@ class Vuln(Base):
     attack_surface: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # frontend | backend — Reviewer 确认时标注
     required_account: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Reviewer：后台普通权限账号是否开放自助注册（决定漏洞类别）；NULL = 未判定
+    account_self_registerable: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     exposure_mode: Mapped[str | None] = mapped_column(String(32), nullable=True)
     # direct | indirect_consumer — 组件无直接攻击面、依赖上游应用传入输入
     upstream_chain_proven: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -539,6 +543,7 @@ def _ensure_columns() -> None:
             "audit_mode": "VARCHAR(32) DEFAULT 'bounty'",
             "bounty_focus": "TEXT",
             "target_kind": "VARCHAR(32) DEFAULT 'web'",
+            "vuln_categories": "TEXT",
             "custom_audit_mode_id": "INTEGER",
             "custom_audit_mode_name": "VARCHAR(128)",
             "custom_audit_prompt": "TEXT",
@@ -582,6 +587,7 @@ def _ensure_columns() -> None:
         "vulns": {
             "attack_surface": "VARCHAR(32)",
             "required_account": "VARCHAR(32)",
+            "account_self_registerable": "BOOLEAN",
             "exposure_mode": "VARCHAR(32)",
             "upstream_chain_proven": "BOOLEAN DEFAULT 0",
             "severity_score": "INTEGER",
