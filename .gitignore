@@ -18,3 +18,9 @@ tools/mcp/**/dist/
 *.log
 .idea/
 .vscode/
+
+# Local agent configuration, plans, and incremental build metadata
+.cursor/
+.cursorrules
+.zcode/
+*.tsbuildinfo

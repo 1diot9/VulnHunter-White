@@ -20,6 +20,9 @@ VulnHunter-White 的特点：
 
 - 支持**赏金 / 全量 / 自定义**三种挖掘模式
 - 支持**Web 应用 / 组件库 / 混合**三种审计对象（`target_kind`，与挖掘模式正交）
+- 独立且始终启用的**攻击面梳理**：在地图/鉴权后、扩展名前产出 `docs/attack-surface.md`，须写齐 12 节并调用 `FinishAttackSurface` 校验文档结构。文档是可复用的枚举基线，不是完整性约束，下游 Worker 与 Reviewer 可核验、扩展或重新探索
+- 设置页提供 **Agent / 工具目录**：查看模型槽、工具 ACL、参数与提示词共享关系，并覆盖或恢复基础系统提示词
+- 模型商端点可覆盖全局上下文窗口（K 单位，默认 300K），统一压缩触发百分比默认 75%；故障换路后按新端点重新估算
 - 支持**靶场动态**、**局部 harness**、**纯静态**三种审核验证方式
 - 可选 **FOFA 互联网验证**与 **Human-in-the-loop** 确认
 - 挖掘与审核结束后可选**攻击链串联**
@@ -35,7 +38,7 @@ VulnHunter-White 的特点：
 
 ![创建任务（续）](../assets/1787305131954-fd22d7db-8af2-4dff-9113-636109d3a476.png)
 
-任务详情页面：SSE 实时日志、阶段报告、运行中动态配置。允许实时注入用户指令，或对任意阶段新开。
+任务详情页面：SSE 实时日志、阶段报告、运行中动态配置。阶段日志、阶段报告与本项目漏洞统一为左侧目录、右侧内容区；漏洞通过列表点击打开模态详情，批量去重和下载默认作用于全部，勾选后仅作用于勾选范围。允许实时注入用户指令，或对任意阶段新开。
 
 ![image-20260824113529865](../assets/image-20260824113529865.png)
 
@@ -61,7 +64,7 @@ VulnHunter-White 的特点：
 
 ![容器管理](../assets/1787235734952-1d7d6474-e228-4a30-857c-4d83e64b4b9d.png)
 
-设置页面：Chat Completions / OpenAI Responses / Anthropic Messages、自定义挖掘提示词、日志清理等，支持设置多个服务商作为 LLM 池（当前模型商主要测试过 GLM、DeepSeek、百炼）。
+设置页面：Chat Completions / OpenAI Responses / Anthropic Messages、模型商池、自定义挖掘提示词、日志清理、Agent / 工具目录等，支持设置多个服务商作为 LLM 池（当前模型商主要测试过 GLM、DeepSeek、百炼）。上下文窗口以 K 为单位，默认 300K，可配置统一压缩触发百分比（默认 75%）；子 Agent 最大轮次默认 0 表示不限制。
 
 ![image-20260827160330224](../assets/image-20260827160330224.png)
 
@@ -104,7 +107,7 @@ VulnHunter-White 的特点：
 
 ## 4. VulnHunter-White 设计分析
 
-以下按「创建 GitHub 项目 → 审计完成」的顺序说明设计考量。默认流程：**Recon → 挖掘（启发式 / 快速扫描 / 历史漏洞绕过 / 无约束扫描，至少一条）→ Reviewer → 可选 Verifier / 攻击链**。创建时可勾选代码库，开启后与 Recon 并列，都完成后才挖掘。
+以下按「创建 GitHub 项目 → 审计完成」的顺序说明设计考量。默认流程：**Recon（地图/鉴权 → 攻击面梳理 → 扩展名 → 历史漏洞 → 文件定权）→ 挖掘（启发式 / 快速扫描 / 历史漏洞绕过 / 无约束扫描，至少一条）→ Reviewer → 可选 Verifier / 攻击链**。创建时可勾选代码库，开启后与 Recon 并列，都完成后才挖掘。
 
 ### 4.1 工具集
 
@@ -128,10 +131,9 @@ VulnHunter-White 的特点：
 | RunCode | 局部验证沙箱执行 harness（Python/PHP/JS/Ruby/Go/Java/Bash/C；仅 harness 审核轮注入） |
 | SearchTools | 检索 `tools/cli` 已索引的用户 CLI（审核轮） |
 | FinishIndex | CLI 静默索引轮写入口与描述后结束 |
-| ListBytecode | 枚举 `src/` 下 `.class` / `.jar` / `.war`（不受普通 Glob 后缀忽略限制；默认仍跳过 `target` 等） |
-| DecompileJava | 内置 jadx 反编译：索引命中立即返回，否则异步入队；详见 [java-decompile.md](./java-decompile.md) |
+| Shell | Agent 直接运行 `javap` 与内置 CFR，按类/包反编译；详见 [java-decompile.md](./java-decompile.md) |
 
-运行时 Bash 与 PowerShell **只注入本机原生的那一个**。`Read` / `Grep` / `Glob` / `SearchOldVuln` / `SearchTools` / `WebSearch` / `ListBytecode` / `DecompileJava` 允许同一助手回合并行（后两者为立刻返回的异步提交/查询，不阻塞本轮）。
+运行时 Bash 与 PowerShell **只注入本机原生的那一个**。`Read` / `Grep` / `Glob` / `SearchOldVuln` / `SearchTools` / `WebSearch` 允许同一助手回合并行。
 
 ### 4.2 编排策略与状态管理
 
@@ -140,6 +142,7 @@ VulnHunter-White 的特点：
 | 机制 | 由谁决定 |
 | --- | --- |
 | 侦察鉴权文档是否完成 | 检测文档落盘 |
+| 攻击面梳理阶段是否完成 | `docs/attack-surface.md` 写齐 12 节，且 Agent 调用 `FinishAttackSurface` 校验文档结构；不代表攻击面已穷尽 |
 | 启发式单轮结束 | Agent 调用 `FinishRound` |
 | 启发式全部结束 | 代码：所有定权文件已 `FinishFile`（或跳过） |
 | 项目 completed | 代码：各开启挖掘路径结束 + 审核队列清空 + 可选 Verifier/攻击链闸门 |
@@ -151,8 +154,10 @@ VulnHunter-White 的特点：
 #### 检查点与续跑
 
 1. 检查点落在 `workspace/checkpoints/`，保存消息、看门狗和限流计数；暂停或进程中断后按原上下文续跑。改挖掘模式或验证方式会丢弃对应检查点，续跑后按新规则新开。GitHub 项目从暂停转为运行时，先比对上游 HEAD：有更新则浅拉取到最新 `src/`、刷新文件索引后再续跑；检查失败不阻塞。zip 项目不检查。
-2. 超时、429 用尽或死循环退出前先 **Conclude 抢救**（默认 1800s），摘要落到 `docs/summaries/{phase}-rescue`，下一轮注入后续跑。普通阶段最多再开 2 次，侦察最多 8 次（对应四个小阶段）。Conclude 选取最近 100 轮消息，截断后注入 TodoList 再摘要，并额外写入完整 TodoList。
-3. 请求超过上下文窗口 85% 时主动压缩，新开上下文并注入 Conclude；启发式再注入最近最多 10 轮 `worker-round-N.md` 摘要。Worker 认领超过约 7200s 视为过期，可被回收另派。
+2. 超时、429 用尽或死循环退出前先 **Conclude 抢救**（默认 1800s），摘要落到 `docs/summaries/{phase}-rescue`，下一轮注入后续跑。普通阶段最多再开 2 次，侦察按小阶段分别重试。Conclude 选取最近 100 轮消息，截断后注入 TodoList 再摘要，并额外写入完整 TodoList。
+3. 请求超过上下文窗口的压缩触发比例时主动压缩（默认 75%，可在设置页调整），新开上下文并注入 Conclude；启发式再注入最近最多 10 轮 `worker-round-N.md` 摘要。Worker 认领超过约 7200s 视为过期，可被回收另派。
+
+Agent 每轮使用角色私有的 `workspace/runtime/<role>/temp/<round>/` 临时目录，正常结束、异常、LLM 名额获取失败时清理当前轮；进程重启清理全部残留 temp，但保留角色持久 `workdir`。运行时目录通过系统提示注入，Shell 的 cwd 不被强制切换。
 
 #### 超时与限流
 
@@ -181,21 +186,50 @@ VulnHunter-White 的特点：
 
 #### 4.4.1 代码地图与鉴权（recon）
 
-Java 字节码反编译：Recon 用 `ListBytecode` 发现、`MarkBusinessJar` 点名要纳入定权的业务 jar/class（系统可启发式自动入队预读）；挖掘与审核用 `DecompileJava` 补录，**允许整包 jar**，默认输入 ≤80MiB。任务挂项目级队列，不阻塞地图门闩。产物在 `workspace/decompiled/`。**仅 `MarkBusinessJar` 点名的包**在 jadx `ready` 后滴注入 `FileWeight`；`DecompileJava` 只供临时阅读。盖章可与反编译并行，已入库的反编译类混入未标记队列。点名列表仍有 queued/running 或 sidecar 仍有待入库路径时，不置 `recon_done`。jadx 默认 2 槽，预留 1 槽给 Worker/Reviewer 的 `DecompileJava`。完整决策见 [java-decompile.md](./java-decompile.md)。
+Java 字节码查看：Agent 按当前审计线索，用 Glob/find 定位 jar，用 `jar tf` / `unzip -l` 查看类清单，再通过 Shell 直接运行 `javap` 和内置 CFR，按类/包缩小范围，不默认整包反编译，也不做全量字节码扫描。业务/第三方结合 Manifest、`META-INF/maven` 元数据、包名和源码引用判断。产物只放在当前角色 `workspace/runtime/<role>/temp/<round>/`，轮末清理。反编译源码不写入 `FileWeight`，也不阻塞地图门闩或盖章。完整决策见 [java-decompile.md](./java-decompile.md)。
 
 | 工具 | 用途 |
 | --- | --- |
 | MarkSource | 标记用户可控入口，自动权重 100 |
 | FinishReconMap | 仅地图重跑：写回代码地图与鉴权文档后结束会话 |
 
-每项目可配置 `recon_hint`，注入侦察各小阶段（地图/鉴权、扩展名、历史漏洞、盖章）每轮用户消息。
+每项目可配置 `recon_hint`，注入侦察各小阶段（地图/鉴权、攻击面梳理、扩展名、历史漏洞、盖章）每轮用户消息。
 
 至少需要两份落盘文档：
 
 - **代码地图**：项目概述、技术栈、模块划分、HTTP 入口、非 HTTP 入口（WebSocket / RPC / MQ / 回调等）、关键依赖。
 - **鉴权分析**：角色与资源、鉴权链路，决定后台洞能否升级为前台洞，并辅助越权挖掘。
 
-#### 4.4.2 扩展名（recon_source_ext）
+#### 4.4.2 攻击面梳理
+
+独立、始终启用，固定在地图/鉴权之后、扩展名之前；不随扩展名 / 历史漏洞 / 文件定权开关关闭，无数据库列或项目选项。产出 `docs/attack-surface.md`，在项目详情拥有独立阶段日志、接续对话与阶段报告。
+
+| 工具 | 用途 |
+| --- | --- |
+| FinishAttackSurface | 校验 `docs/attack-surface.md` 的 12 节结构并标记本阶段完成 |
+
+文档固定包含 12 节：
+
+1. 审计对象与基线
+2. 部署组件清单
+3. 端口与监听器清单
+4. 服务与协议清单
+5. HTTP/Web 接口目录
+6. 非 HTTP 远程调用清单
+7. 管理面与运行时控制面
+8. 内部通信、回调和集群面
+9. 动态注册与条件入口
+10. 攻击面总表
+11. 待确认项
+12. 后续审计方向建议
+
+Agent 须交叉核对后调用 `FinishAttackSurface`；工具校验 12 节结构并写完成标记，只有文档与标记齐全才算本阶段完成。文档注入启发式 / 快速扫描 / 历史漏洞绕过 / 无约束扫描 Worker，Reviewer 审核时读取，用于核对非 HTTP 入口、管理面、内部通信与动态入口，避免只关注 HTTP。
+
+`docs/attack-surface.md` 只是可复用的枚举基线，不是攻击面完整性清单或下游探索的限制。`FinishAttackSurface` 校验的是必需章节是否齐全，不表示攻击面已穷尽；Worker 与 Reviewer 可核验、扩展或重新探索，不因文档未列出而排除新攻击面。
+
+旧项目读取或服务启动时不修改项目状态、不补造完成状态；正常续跑 / 重启审计时，若攻击面梳理尚未完成，先在扩展名之前补跑，完成后再继续。
+
+#### 4.4.3 扩展名（recon_source_ext）
 
 | 工具 | 用途 |
 | --- | --- |
@@ -203,7 +237,7 @@ Java 字节码反编译：Recon 用 `ListBytecode` 发现、`MarkBusinessJar` �
 
 根据代码地图补充需审计的扩展名。
 
-#### 4.4.3 历史漏洞收集
+#### 4.4.4 历史漏洞收集
 
 **爬虫落盘（recon_old_vuln）** — 禁止 WebSearch，不读源码：
 
@@ -223,7 +257,7 @@ Java 字节码反编译：Recon 用 `ListBytecode` 发现、`MarkBusinessJar` �
 
 已修复洞（`patched`）用于绕过尝试；未修复洞（`unpatched`，主要来自 Issues）用于挖掘去重。
 
-#### 4.4.4 文件定权（recon_mark）
+#### 4.4.5 文件定权（recon_mark）
 
 | 工具 | 用途 |
 | --- | --- |
@@ -247,7 +281,9 @@ Recon **不读**代码库产物。代码库与侦察并列，见 4.5 节开头�
 
 ### 4.5 挖掘阶段
 
-挖掘须等 **Recon 完成**。若项目开启了代码库，还须等其首次构建结束（`ready` 或 `degraded` 都算完成）。代码库默认关闭，创建时勾选；开启后由地图 Agent `MarkCodeIntel` 点名 CodeGraph（`src/`）与/或 Jar Analyzer（业务 jar）再构建，供 Worker / Reviewer 的 `FindSymbol` / `FindCallers` / `FindCallees` / `TraceCalls` 查调用关系（Resolver 路由，不让 Agent 选库）。失败则降级继续用 Read/Grep。源码变化只标过期，由用户点重建，不自动重建。关闭会删除该项目索引以释放磁盘。jadx 仍只负责反编译。
+挖掘须等 **Recon 完成**（含攻击面梳理）。若项目开启了代码库，还须等其首次构建结束（`ready` 或 `degraded` 都算完成）。代码库默认关闭，创建时勾选；开启后由地图 Agent `MarkCodeIntel(codegraph=true)` 点名 CodeGraph（`src/`）再构建，供 Worker / Reviewer 的 `FindSymbol` / `FindCallers` / `FindCallees` / `TraceCalls` 查调用关系。失败则降级继续用 Read/Grep。源码变化只标过期，由用户点重建，不自动重建。关闭会删除该项目索引以释放磁盘。Java 字节码由 Agent 按需通过 Shell 使用 javap 与内置 CFR 查看。
+
+攻击面梳理文档 `docs/attack-surface.md` 注入启发式 / 快速扫描 / 历史漏洞绕过 / 无约束扫描 Worker；Reviewer 审核时读取。它是可核验、扩展或重新探索的枚举基线，不是完整性约束，下游不因文档未列出而排除新攻击面。
 
 
 #### 4.5.0 漏洞挖掘模式
@@ -324,7 +360,9 @@ Recon **不读**代码库产物。代码库与侦察并列，见 4.5 节开头�
 | AppendAffectedLocations | 追加同根因受影响点 |
 | FinishRound | 本轮上下文压缩满 2 次后才注入；结束本轮 |
 
-与启发式隔离：只注入 `docs/code-map.md` 与 `docs/auth.md`，不派发定权焦点。固定并发 1。历史漏洞收集完毕后启动。Submit/Confirm 始终走赏金闸门。路径结束由 Reviewer 对前台产出标 `rce_effect=true` 决定，不看 `vuln_type` 是否为 rce；当前轮仍跑完。用户可在无约束日志输入框停止或再启动；停止会打断当前轮，若其他阶段已结束则项目完成。无 `FinishFile`。
+与启发式隔离：只注入 `docs/code-map.md`、`docs/auth.md` 与 `docs/attack-surface.md`，不派发定权焦点。固定并发 1。历史漏洞收集完毕后启动。Submit/Confirm 始终走赏金闸门。路径结束由 Reviewer 对前台产出标 `rce_effect=true` 决定，不看 `vuln_type` 是否为 rce；当前轮仍跑完。用户可在无约束日志输入框停止或再启动；停止会打断当前轮，若其他阶段已结束则项目完成。无 `FinishFile`。
+
+轮次策略：第 1–5 轮只追匿名前台 RCE，非 RCE 结果不提交；第 6 轮起 RCE 优先，在没有 RCE 候选或当前路径已排除时，再审计其他能造成实际危害的高危前台漏洞。不得为了结束路径硬写 `vuln_type=rce`，最终类型由 Reviewer 审核确定。
 
 #### 4.5.5 报告修复（fix）
 
@@ -332,7 +370,7 @@ Reviewer 仅在入口 / sink / 根因分析错误时 `ReturnToWorker`；PoC 与�
 
 ### 4.6 审核阶段
 
-创建项目时三选一：**纯静态（默认）**、**靶场动态**、**局部验证（harness）**。
+Reviewer 审核时读取 `docs/attack-surface.md`，结合代码地图与鉴权文档核对入口和攻击面前提，并可按需扩展或重新探索。创建项目时三选一：**纯静态（默认）**、**靶场动态**、**局部验证（harness）**。
 
 #### 4.6.1 靶场搭建（reviewer_lab）
 
@@ -361,7 +399,7 @@ Reviewer 仅在入口 / sink / 根因分析错误时 `ReturnToWorker`；PoC 与�
 - 靶场可用时 **ConfirmVuln 会系统再执行落盘 `poc.py`**（`python poc.py -u <target_url>`，默认英语输出），退出码非 0 则拒绝确认。`poc.py` / `harness.py` 的标签、状态、告警、判定须中英双语：默认英语，`--zh` 切中文。
 - PoC 由 Reviewer 收口；缺失或跑不通且需改写时才用 **Java / Node / Python debug MCP**。
 - `SearchTools` 检索 `tools/cli` 下用户放置的 CLI（如 JNDI、恶意 JDBC 服务），按绝对路径 Shell 执行。后台静默索引轮（`cli_indexer`）用 `FinishIndex` 写入入口与描述；内容变了才重索引。
-- 需要看无源码的 class/jar 时用 `DecompileJava`（禁止 Shell 直调 jadx/cfr）；强制仅静态轮仍可用。路径约定见 [java-decompile.md](./java-decompile.md)。
+- 需要看无源码的 class/jar 时用 Shell 直接运行 `javap` 或内置 CFR，按类/包处理并写入本轮 runtime temp；强制仅静态轮按规则不提供 Shell。路径约定见 [java-decompile.md](./java-decompile.md)。
 
 #### 4.6.3 局部验证（harness）
 
@@ -421,8 +459,12 @@ Reviewer 复核数据流是否用户可控、防护是否有效、权限标注�
 | 能力 | 说明 |
 | --- | --- |
 | 模型商池 | 见 4.3；设置页多 Base URL，同一轮对话优先同模型、会话粘滞、端点故障换路 |
+| 上下文窗口与压缩 | 全局默认 300K，端点可覆盖；窗口以 K 为单位，支持三位小数。统一压缩触发百分比默认 75%，故障换路后保留该比例 |
+| Agent / 工具目录 | 查看各阶段 Agent 的模型槽、工具 ACL、参数和提示词共享关系；基础系统提示词可覆盖或恢复，覆盖文件位于 `data/prompt-overrides`，新开轮次生效 |
+| 项目范围配置 | 审计对象、挖掘模式、漏洞类别、代码库、侦察选项和挖掘路径可在运行中修改，当前轮继续，下一轮生效。新建项目默认仅前台漏洞且必须包含前台，可追加后台；NULL 旧项目按两类处理 |
+| Agent 运行时目录 | 角色私有 temp / workdir；轮末和启动时清理 temp，Java 字节码等临时产物不进入持久报告或 FileWeight |
 | 项目费用上限 | `max_llm_spend_usd`（默认 0 不限制）按各模型输入/输出/缓存单价把本项目全部 Agent 用量折成美元，到达后自动暂停；提高上限或改为 0 后再续跑。单价在设置页维护，并写入 `data/model_prices.json` |
-| 接续对话 | 阶段日志 SSE 下方按当前小阶段：**引导**（进行中下一轮注入）、**接续**（用最新一轮完整消息继续）、**新开**（放弃检查点再跑一轮）。无约束扫描改为 **停止 / 启动**（无新开）；停止后若其他阶段已结束则项目完成。轮结束后检查点归档到 `workspace/last-conversation/` |
+| 接续对话 | 阶段日志 SSE 下方按当前小阶段（含攻击面梳理）：**引导**（进行中下一轮注入）、**接续**（用最新一轮完整消息继续）、**新开**（放弃检查点再跑一轮）。无约束扫描改为 **停止 / 启动**（无新开）；停止后若其他阶段已结束则项目完成。轮结束后检查点归档到 `workspace/last-conversation/` |
 | 重置启发式进度 | 暂停或终态可用；清 `audited`/认领/启发式轮次摘要与 Worker 检查点。快速扫描 Sink 队列与绕过进度不重置；漏洞产出与侦察文档保留 |
 | GitHub 发现仓库 | 可填用户提示词，由模型优先按意图构造 GitHub 搜索并筛选候选；留空则从公开 GHSA 筛星标与活跃度达标的仓库。排除官方演示、示例工程和学习用项目。关键词粗分后再用模型单轮复核 `target_kind`。已创建与可创建分开列出，可单条或一键移除候选使其不再出现。搜索默认 600 秒，超过 5 个时每多 1 个加 60 秒；超时返回原因并保留已入库候选 |
 | 产出日历 | 漏洞产出页按日统计已确认与误报 |
@@ -437,7 +479,8 @@ Reviewer 复核数据流是否用户可控、防护是否有效、权限标注�
 ```mermaid
 flowchart LR
   subgraph Recon
-    A[代码地图/鉴权] --> B[扩展名]
+    A[代码地图/鉴权] --> AS[攻击面梳理]
+    AS --> B[扩展名]
     B --> C[历史漏洞]
     C --> D[文件定权]
   end
