@@ -915,7 +915,7 @@ def test_run_recon_subphases_are_serial(tmp_env, project, monkeypatch):
     )
     monkeypatch.setattr(pipeline, "_run_recon_marking", lambda pid, cancel: order.append("mark"))
     pipeline._run_recon(project)
-    assert order == ["map", "ext", "old", "mark"]
+    assert order == ["map", "attack", "ext", "old", "mark"]
 
 
 def test_run_recon_skips_disabled_subphases(tmp_env, project, monkeypatch):
@@ -944,7 +944,7 @@ def test_run_recon_skips_disabled_subphases(tmp_env, project, monkeypatch):
     )
     monkeypatch.setattr(pipeline, "_run_recon_marking", lambda pid, cancel: order.append("mark"))
     pipeline._run_recon(project)
-    assert order == ["map"]
+    assert order == ["map", "attack"]
 
 
 def test_run_recon_does_not_skip_ahead_when_map_fails(tmp_env, project, monkeypatch):

@@ -5121,6 +5121,15 @@ def _bind_worker_round_id(loop: AgentLoop, project_id: int, *, new_round: bool) 
     return n
 
 
+def _mining_flag_enabled(project_id: int, attr: str, *, default: bool) -> bool:
+    """Read a mining-path flag. False when the project is gone or terminal."""
+    with SessionLocal() as db:
+        proj = db.get(Project, project_id)
+        if not proj or proj.status in ("completed", "cancelled", "error"):
+            return False
+        return bool(getattr(proj, attr, default))
+
+
 def _run_worker_loop(project_id: int, worker_id: str) -> None:
     cancel = _cancel_event(project_id)
     while not cancel.is_set():
@@ -5164,6 +5173,8 @@ def _run_worker_loop(project_id: int, worker_id: str) -> None:
             return
         if path_is_user_stopped(project_id, "heuristic"):
             return
+        if not _mining_flag_enabled(project_id, "heuristic_enabled", default=True):
+            return
         if _phase_is_paused(project_id, "worker"):
             if not _wait_if_paused(project_id, cancel, "worker"):
                 return
@@ -5193,6 +5204,8 @@ def _run_worker_loop_inner(
                     proj = db.get(Project, project_id)
                     if not proj or proj.status in ("completed", "cancelled", "error"):
                         return
+                    heuristic_on = bool(getattr(proj, "heuristic_enabled", True))
+                    recon_ready = bool(proj.recon_done)
                 old_ready = recon_old_vulns_ready(project_id)
                 heur_done = heuristic_complete(project_id)
             except OperationalError as e:
@@ -5200,6 +5213,11 @@ def _run_worker_loop_inner(
                     cancel.wait(timeout=_DB_LOCK_RETRY_SECONDS)
                     continue
                 raise
+            if not heuristic_on:
+                return
+            if not recon_ready:
+                cancel.wait(timeout=5.0)
+                continue
             if not old_ready:
                 cancel.wait(timeout=5.0)
                 continue
@@ -5398,6 +5416,7 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
                     if not proj or proj.status in ("completed", "cancelled", "error"):
                         return
                     unconstrained_on = bool(getattr(proj, "unconstrained_enabled", False))
+                    recon_ready = bool(proj.recon_done)
                 old_ready = recon_old_vulns_ready(project_id)
                 path_done = unconstrained_complete(project_id)
             except OperationalError as e:
@@ -5407,6 +5426,9 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
                 raise
             if not unconstrained_on:
                 return
+            if not recon_ready:
+                loop_cancel.wait(timeout=5.0)
+                continue
             if not old_ready:
                 loop_cancel.wait(timeout=5.0)
                 continue
@@ -5750,6 +5772,13 @@ def _run_fast_worker_loop(project_id: int, worker_id: str) -> None:
                 proj = db.get(Project, project_id)
                 if not proj or proj.status in ("completed", "cancelled", "error"):
                     return
+                fast_on = bool(getattr(proj, "fast_enabled", False))
+                recon_ready = bool(proj.recon_done)
+            if not fast_on:
+                return
+            if not recon_ready:
+                cancel.wait(timeout=5.0)
+                continue
             if fast_path_complete(project_id):
                 cancel.wait(timeout=5.0)
                 continue
@@ -5899,6 +5928,13 @@ def _run_bypass_worker_loop(project_id: int, worker_id: str) -> None:
                 proj = db.get(Project, project_id)
                 if not proj or proj.status in ("completed", "cancelled", "error"):
                     return
+                bypass_on = bool(getattr(proj, "bypass_enabled", False))
+                recon_ready = bool(proj.recon_done)
+            if not bypass_on:
+                return
+            if not recon_ready:
+                cancel.wait(timeout=5.0)
+                continue
             if bypass_path_complete(project_id):
                 cancel.wait(timeout=5.0)
                 continue
