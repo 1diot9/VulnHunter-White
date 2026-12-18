@@ -6,12 +6,15 @@ import { cn, formatAttackSurface } from '@/lib/utils'
 type AttackSurfaceBadgeProps = {
   attackSurface: string | null | undefined
   requiredAccount?: string | null
+  /** 后台普通权限账号是否开放自助注册；true 时该洞按前台漏洞类别处理 */
+  selfRegisterable?: boolean | null
   nested?: boolean
 }
 
 function attackSurfaceTooltip(
   attackSurface: string | null | undefined,
   requiredAccount: string | null | undefined,
+  selfRegisterable: boolean | null | undefined,
 ): string | null {
   if (attackSurface === 'frontend') {
     return t('surface.tip.frontend')
@@ -21,7 +24,7 @@ function attackSurfaceTooltip(
       return t('surface.tip.backendAdmin')
     }
     if (requiredAccount === 'user') {
-      return t('surface.tip.backendUser')
+      return selfRegisterable ? t('surface.tip.backendUserOpen') : t('surface.tip.backendUser')
     }
     return t('surface.tip.backend')
   }
@@ -31,10 +34,11 @@ function attackSurfaceTooltip(
 export default function AttackSurfaceBadge({
   attackSurface,
   requiredAccount,
+  selfRegisterable,
   nested,
 }: AttackSurfaceBadgeProps) {
   const label = formatAttackSurface(attackSurface, requiredAccount)
-  const tip = attackSurfaceTooltip(attackSurface, requiredAccount)
+  const tip = attackSurfaceTooltip(attackSurface, requiredAccount, selfRegisterable)
   if (!label) return null
 
   const badge = (

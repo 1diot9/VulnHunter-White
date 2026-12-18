@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
 import {
   api,
   formatApiError,
@@ -214,6 +215,7 @@ type EndpointDraft = {
   api_key_set: boolean
   model: string
   wire_api: EndpointWire
+  context_window: string
   max_inflight: number
   weight: number
   disabled: boolean
@@ -250,6 +252,7 @@ function emptyEndpoint(id: string, model = ''): EndpointDraft {
     api_key_set: false,
     model,
     wire_api: '',
+    context_window: '',
     max_inflight: 6,
     weight: 1,
     disabled: false,
@@ -263,6 +266,7 @@ function draftFromApi(
     api_key_set?: boolean
     model?: string
     wire_api?: string
+    context_window?: number | null
     max_inflight?: number
     weight?: number
     disabled?: boolean
@@ -276,6 +280,7 @@ function draftFromApi(
     api_key_set: !!ep.api_key_set,
     model: ep.model || '',
     wire_api: parseEndpointWire(ep.wire_api),
+    context_window: ep.context_window?.toString() ?? '',
     max_inflight: Math.max(1, ep.max_inflight || 6),
     weight: clampWeight(ep.weight),
     disabled: !!ep.disabled,
@@ -293,51 +298,32 @@ const SETTINGS_NAV = [
   { id: 'settings-log', labelKey: 'settings.nav.log' },
 ] as const
 
-function SettingsNav() {
-  const { t } = useI18n()
-  const [active, setActive] = useState(SETTINGS_NAV[0].id)
+type SettingsSection = (typeof SETTINGS_NAV)[number]['id']
 
-  useEffect(() => {
-    const line = 112
-    function update() {
-      let current: (typeof SETTINGS_NAV)[number]['id'] = SETTINGS_NAV[0].id
-      for (const item of SETTINGS_NAV) {
-        const el = document.getElementById(item.id)
-        if (!el) continue
-        if (el.getBoundingClientRect().top <= line) current = item.id
-      }
-      setActive(current)
-    }
-    update()
-    window.addEventListener('scroll', update, { passive: true })
-    return () => window.removeEventListener('scroll', update)
-  }, [])
+function SettingsNav({ active }: { active: SettingsSection }) {
+  const { t } = useI18n()
+  const { search } = useLocation()
 
   return (
     <nav
       aria-label={t('settings.nav.label')}
-      className="mb-4 lg:sticky lg:top-20 lg:mb-0 lg:max-h-[calc(100vh-6.5rem)] lg:overflow-y-auto"
+      className="min-w-0 lg:sticky lg:top-20 lg:col-start-2 lg:row-start-2 lg:max-h-[calc(100vh-6.5rem)] lg:overflow-y-auto"
     >
       <div className="flex gap-1 overflow-x-auto lg:flex-col lg:gap-0.5">
         {SETTINGS_NAV.map((item) => {
           const on = active === item.id
           return (
-            <button
+            <Link
               key={item.id}
-              type="button"
-              aria-current={on ? 'location' : undefined}
+              to={{ search, hash: `#${item.id}` }}
+              aria-current={on ? 'page' : undefined}
               className={cn(
                 'shrink-0 rounded-md px-2.5 py-1.5 text-left text-sm whitespace-nowrap text-muted-foreground hover:bg-muted/60 hover:text-foreground lg:w-full lg:whitespace-normal',
                 on && 'bg-muted font-medium text-foreground',
               )}
-              onClick={() => {
-                document.getElementById(item.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                history.replaceState(null, '', `#${item.id}`)
-                setActive(item.id)
-              }}
             >
               {t(item.labelKey)}
-            </button>
+            </Link>
           )
         })}
       </div>
@@ -347,14 +333,18 @@ function SettingsNav() {
 
 export default function SettingsPage() {
   const { t } = useI18n()
+  const { hash } = useLocation()
+  const activeSection = SETTINGS_NAV.find((item) => `#${item.id}` === hash)?.id ?? SETTINGS_NAV[0].id
   const [s, setS] = useState<Settings | null>(null)
   const [defaultModel, setDefaultModel] = useState('')
+  const [subagentModel, setSubagentModel] = useState('')
+  const [subagentMaxTurns, setSubagentMaxTurns] = useState(16)
   const [endpoints, setEndpoints] = useState<EndpointDraft[]>([emptyEndpoint('ep-1')])
   const [wireApi, setWireApi] = useState<WireApi>('chat')
   const [githubPat, setGithubPat] = useState('')
   const [fofaKey, setFofaKey] = useState('')
   const [fofaBaseUrl, setFofaBaseUrl] = useState('https://fofa.info')
-  const [contextWindow, setContextWindow] = useState(128000)
+  const [contextWindow, setContextWindow] = useState('128000')
   const [minRequestInterval, setMinRequestInterval] = useState(2)
   const [httpProxy, setHttpProxy] = useState('')
   const [chatProxy, setChatProxy] = useState('')
@@ -421,6 +411,10 @@ export default function SettingsPage() {
     api.getSettings().then((x) => {
       setS(x)
       setDefaultModel(x.default_model || '')
+      setSubagentModel(x.subagent_model || '')
+      setSubagentMaxTurns(
+        Number.isFinite(x.subagent_max_turns) && x.subagent_max_turns > 0 ? x.subagent_max_turns : 16,
+      )
       const provider = x.llm_providers?.find((p) => p.id === 'default') || x.llm_providers?.[0]
       setWireApi(parseWireApi(provider?.wire_api))
       const eps =
@@ -440,7 +434,7 @@ export default function SettingsPage() {
       if (!x.default_model && eps[0]?.model) {
         setDefaultModel(eps[0].model)
       }
-      setContextWindow(x.context_window || 128000)
+      setContextWindow(String(x.context_window || 128000))
       setMinRequestInterval(
         Number.isFinite(x.llm_min_request_interval_sec) ? x.llm_min_request_interval_sec : 2,
       )
@@ -518,15 +512,7 @@ export default function SettingsPage() {
 
   function updateEndpoint(
     id: string,
-    patch: Partial<{
-      base_url: string
-      api_key: string
-      model: string
-      wire_api: EndpointWire
-      max_inflight: number
-      weight: number
-      disabled: boolean
-    }>,
+    patch: Partial<Omit<EndpointDraft, 'id' | 'api_key_set'>>,
   ) {
     setEndpoints((prev) => prev.map((ep) => (ep.id === id ? { ...ep, ...patch } : ep)))
   }
@@ -756,32 +742,42 @@ export default function SettingsPage() {
   async function save() {
     setMsg('')
     try {
+      const defaultWindow = Number(contextWindow)
+      const savedEndpoints = endpoints.map((ep) => ({
+        id: ep.id,
+        base_url: ep.base_url.trim(),
+        api_key: ep.api_key.trim() || null,
+        model: ep.model.trim(),
+        wire_api: ep.wire_api,
+        context_window: ep.context_window === '' ? null : Number(ep.context_window),
+        max_inflight: Math.max(1, ep.max_inflight || 1),
+        weight: clampWeight(ep.weight),
+        disabled: !!ep.disabled,
+      }))
+      const windows = [defaultWindow, ...savedEndpoints.flatMap((ep) => ep.context_window ?? [])]
+      if (windows.some((value) => !Number.isSafeInteger(value) || value < 1)) {
+        setMsg(t('settings.contextWindow.invalid'))
+        return
+      }
       const first = endpoints.find((ep) => !ep.disabled) || endpoints[0]
       const body: Record<string, unknown> = {
         default_model: defaultModel,
+        subagent_model: subagentModel.trim(),
+        subagent_max_turns: Math.max(4, Math.min(40, Math.round(Number(subagentMaxTurns) || 16))),
         default_base_url: first?.base_url?.trim() || '',
         llm_thread_limit: totalThreadLimit,
         llm_min_request_interval_sec: Math.max(
           0,
           Math.min(60, Number(minRequestInterval) || 0),
         ),
-        context_window: contextWindow,
+        context_window: defaultWindow,
         http_proxy: httpProxy.trim(),
         chat_proxy: chatProxy.trim(),
         cli_tools_dir: cliToolsDir.trim() || 'tools/cli',
         jadx_path: jadxPath.trim(),
         codegraph_path: codegraphPath.trim(),
         jar_analyzer_path: jarAnalyzerPath.trim(),
-        llm_endpoints: endpoints.map((ep) => ({
-          id: ep.id,
-          base_url: ep.base_url.trim(),
-          api_key: ep.api_key.trim() ? ep.api_key.trim() : null,
-          model: ep.model.trim(),
-          wire_api: ep.wire_api,
-          max_inflight: Math.max(1, ep.max_inflight || 1),
-          weight: clampWeight(ep.weight),
-          disabled: !!ep.disabled,
-        })),
+        llm_endpoints: savedEndpoints,
       }
       if (githubPat.trim()) body.github_pat = githubPat.trim()
       if (fofaKey.trim()) body.fofa_key = fofaKey.trim()
@@ -794,16 +790,7 @@ export default function SettingsPage() {
           wire_api: wireApi,
           env_key: wireApi === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY',
           api_key: first?.api_key?.trim() || null,
-          endpoints: endpoints.map((ep) => ({
-            id: ep.id,
-            base_url: ep.base_url.trim(),
-            api_key: ep.api_key.trim() ? ep.api_key.trim() : null,
-            model: ep.model.trim(),
-            wire_api: ep.wire_api,
-            max_inflight: Math.max(1, ep.max_inflight || 1),
-            weight: clampWeight(ep.weight),
-            disabled: !!ep.disabled,
-          })),
+          endpoints: savedEndpoints,
         },
       ]
       const roleModel = defaultModel.trim() || first?.model?.trim() || ''
@@ -837,9 +824,12 @@ export default function SettingsPage() {
               },
             ]
       setEndpoints(nextEps.map((ep, i) => draftFromApi(ep, i)))
+      setContextWindow(String(next.context_window))
       const nextProvider = next.llm_providers?.find((p) => p.id === 'default') || next.llm_providers?.[0]
       if (nextProvider?.wire_api) setWireApi(parseWireApi(nextProvider.wire_api))
       if (next.default_model) setDefaultModel(next.default_model)
+      setSubagentModel(next.subagent_model || '')
+      if (Number.isFinite(next.subagent_max_turns)) setSubagentMaxTurns(next.subagent_max_turns)
       setModelPrices((next.llm_model_prices || []).map(priceDraftFromApi))
       if (Number.isFinite(next.llm_min_request_interval_sec)) {
         setMinRequestInterval(next.llm_min_request_interval_sec)
@@ -923,14 +913,8 @@ export default function SettingsPage() {
   }
 
   useEffect(() => {
-    if (!s) return
-    const id = window.location.hash.replace(/^#/, '')
-    if (!id) return
-    const timer = window.setTimeout(() => {
-      document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    }, 0)
-    return () => window.clearTimeout(timer)
-  }, [s])
+    window.scrollTo(0, 0)
+  }, [activeSection])
 
   if (!s) return <div className="text-slate-400">{t('common.loading')}</div>
 
@@ -952,14 +936,22 @@ export default function SettingsPage() {
       : wireApi === 'responses'
         ? t('settings.help.desc.responses')
         : t('settings.help.desc.chat')
+  const showSharedSave =
+    activeSection === 'settings-llm' ||
+    activeSection === 'settings-pricing' ||
+    activeSection === 'settings-accounts' ||
+    activeSection === 'settings-tools'
 
   return (
-    <div className="lg:grid lg:grid-cols-[12.5rem_minmax(0,1fr)] lg:items-start lg:gap-8">
-      <SettingsNav />
-      <div className="min-w-0 space-y-4">
-      <h1 className="text-2xl font-semibold">{t('settings.title')}</h1>
-      <AppUpdateCard />
-      <Card id="settings-token" className="scroll-mt-28">
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_12.5rem] lg:items-start lg:gap-x-8">
+      <h1 className="text-2xl font-semibold lg:col-span-2">{t('settings.title')}</h1>
+      <SettingsNav active={activeSection} />
+      <div className="min-w-0 space-y-4 lg:col-start-1 lg:row-start-2">
+      <div hidden={activeSection !== 'app-update'}>
+        <AppUpdateCard />
+      </div>
+      {activeSection === 'settings-token' && (
+      <Card id="settings-token">
         <CardContent className="space-y-3 p-4">
           <div className="space-y-1.5">
             <Label>
@@ -1014,7 +1006,9 @@ export default function SettingsPage() {
           </div>
         </CardContent>
       </Card>
-      <Card id="settings-llm" className="scroll-mt-28">
+      )}
+      {activeSection === 'settings-llm' && (
+      <Card id="settings-llm">
         <CardContent className="space-y-3 p-4">
         <div className="space-y-1.5">
           <Label>{t('settings.wire.label')}</Label>
@@ -1041,6 +1035,21 @@ export default function SettingsPage() {
               : wireApi === 'responses'
                 ? t('settings.wire.hint.responses')
                 : t('settings.wire.hint.chat')}
+          </div>
+        </div>
+        <div className="max-w-xs space-y-1.5">
+          <Label htmlFor="default-context-window">{t('settings.contextWindow.default')}</Label>
+          <Input
+            id="default-context-window"
+            type="number"
+            min={1}
+            step={1}
+            value={contextWindow}
+            onChange={(e) => setContextWindow(e.target.value)}
+            aria-describedby="default-context-window-hint"
+          />
+          <div id="default-context-window-hint" className="text-xs text-muted-foreground">
+            {t('settings.contextWindow.defaultHint')}
           </div>
         </div>
         <div className="space-y-1.5">
@@ -1196,6 +1205,24 @@ export default function SettingsPage() {
                     />
                   </div>
                 </div>
+                <div className="max-w-xs space-y-1">
+                  <Label htmlFor={`endpoint-context-window-${ep.id}`} className="text-xs font-normal text-muted-foreground">
+                    {t('settings.contextWindow.override')}
+                  </Label>
+                  <Input
+                    id={`endpoint-context-window-${ep.id}`}
+                    type="number"
+                    min={1}
+                    step={1}
+                    value={ep.context_window}
+                    placeholder={contextWindow || '128000'}
+                    aria-describedby={`endpoint-context-window-hint-${ep.id}`}
+                    onChange={(e) => updateEndpoint(ep.id, { context_window: e.target.value })}
+                  />
+                  <div id={`endpoint-context-window-hint-${ep.id}`} className="text-xs text-muted-foreground">
+                    {t('settings.contextWindow.inherit')}
+                  </div>
+                </div>
                 {models.length > 0 && probeEndpointId === ep.id ? (
                   <>
                     {models.length > 20 ? (
@@ -1279,6 +1306,34 @@ export default function SettingsPage() {
           ) : null}
         </div>
         <div className="space-y-1.5">
+          <Label>{t('settings.subagent.label')}</Label>
+          <div className="grid gap-2 sm:grid-cols-[1fr_8rem]">
+            <Input
+              value={subagentModel}
+              onChange={(e) => setSubagentModel(e.target.value)}
+              placeholder={t('settings.subagent.modelPlaceholder')}
+              title={t('settings.subagent.modelTitle')}
+            />
+            <div className="space-y-1">
+              <Label className="text-xs font-normal text-muted-foreground">
+                {t('settings.subagent.turnsPlaceholder')}
+              </Label>
+              <Input
+                type="number"
+                min={4}
+                max={40}
+                value={subagentMaxTurns}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  setSubagentMaxTurns(Number.isFinite(n) ? n : 16)
+                }}
+                title={t('settings.subagent.turnsTitle')}
+              />
+            </div>
+          </div>
+          <div className="text-xs text-slate-500">{t('settings.subagent.hint')}</div>
+        </div>
+        <div className="space-y-1.5">
           <Label>{t('settings.fallbackModel')}</Label>
           <div className="space-y-2">
             <Input
@@ -1310,7 +1365,12 @@ export default function SettingsPage() {
             )}
           </div>
         </div>
-        <div id="settings-pricing" className="scroll-mt-28 space-y-4">
+        </CardContent>
+      </Card>
+      )}
+      {activeSection === 'settings-pricing' && (
+      <Card id="settings-pricing">
+        <CardContent className="space-y-4 p-4">
         <div className="space-y-2">
           <Label>{t('settings.pricing.label')}</Label>
           <p className="text-xs leading-relaxed text-muted-foreground">{t('settings.pricing.hint')}</p>
@@ -1381,16 +1441,12 @@ export default function SettingsPage() {
             </Button>
           </div>
         </div>
-        <div className="space-y-1.5">
-          <Label>{t('settings.contextWindow')}</Label>
-          <Input
-            type="number"
-            value={contextWindow}
-            onChange={(e) => setContextWindow(Number(e.target.value) || 128000)}
-          />
-        </div>
-        </div>
-        <div id="settings-accounts" className="scroll-mt-28 space-y-3">
+        </CardContent>
+      </Card>
+      )}
+      {activeSection === 'settings-accounts' && (
+      <Card id="settings-accounts">
+        <CardContent className="space-y-3 p-4">
         <div className="space-y-1.5">
           <Label>
             {s.github_pat_set ? t('settings.github.configured') : t('settings.github.private')}
@@ -1473,8 +1529,12 @@ export default function SettingsPage() {
           />
           <div className="text-xs text-slate-500">{t('settings.chatProxy.hint')}</div>
         </div>
-        </div>
-        <div id="settings-tools" className="scroll-mt-28 space-y-3">
+        </CardContent>
+      </Card>
+      )}
+      {activeSection === 'settings-tools' && (
+      <Card id="settings-tools">
+        <CardContent className="space-y-3 p-4">
         <div className="space-y-1.5">
           <Label>{t('settings.cliDir')}</Label>
           <Input
@@ -1559,15 +1619,20 @@ export default function SettingsPage() {
           ) : null}
           <div className="text-xs text-slate-500">{t('settings.jarAnalyzer.hint')}</div>
         </div>
-        </div>
-        <div className="flex items-center gap-3">
+        </CardContent>
+      </Card>
+      )}
+      {showSharedSave && (
+        <div className="flex flex-wrap items-center gap-3">
           <Button onClick={save}>{t('common.save')}</Button>
           {msg ? <span className="text-sm text-slate-300">{msg}</span> : null}
         </div>
-        </CardContent>
-      </Card>
-      <CustomAuditModesCard />
-      <Card id="settings-log" className="scroll-mt-28">
+      )}
+      <div hidden={activeSection !== 'settings-custom'}>
+        <CustomAuditModesCard />
+      </div>
+      {activeSection === 'settings-log' && (
+      <Card id="settings-log">
         <CardContent className="space-y-3 p-4">
           <div className="space-y-1.5">
             <Label>{t('settings.log.title')}</Label>
@@ -1608,8 +1673,10 @@ export default function SettingsPage() {
           </div>
         </CardContent>
       </Card>
+      )}
+      </div>
       <Dialog
-        open={logConfirmOpen}
+        open={activeSection === 'settings-log' && logConfirmOpen}
         onOpenChange={(next) => {
           if (logPurging) return
           setLogConfirmOpen(next)
@@ -1634,7 +1701,7 @@ export default function SettingsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      <Dialog open={endpointHelpOpen} onOpenChange={setEndpointHelpOpen}>
+      <Dialog open={activeSection === 'settings-llm' && endpointHelpOpen} onOpenChange={setEndpointHelpOpen}>
         <DialogContent className="max-w-3xl">
           <DialogHeader>
             <DialogTitle>{endpointHelpTitle}</DialogTitle>
@@ -1678,7 +1745,6 @@ export default function SettingsPage() {
           </div>
         </DialogContent>
       </Dialog>
-      </div>
     </div>
   )
 }

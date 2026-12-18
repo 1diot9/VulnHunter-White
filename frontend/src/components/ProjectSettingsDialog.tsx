@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
-import { api, formatApiError, type Project } from '../api'
+import { useEffect, useState, type ReactNode } from 'react'
+import { api, formatApiError, type CustomAuditMode, type Project } from '../api'
+import { AuditModeSelect } from './AuditModeSelect'
 import { DynamicVerifyToggle, normalizeDynamicVerifyMode, type DynamicVerifyMode } from './DynamicVerifyToggle'
 import { manualLabHint, manualLabPlaceholder } from './ManualLabFields'
 import { dockerManualLabHint } from './dockerLabCopy'
@@ -7,12 +8,13 @@ import { MiningPathSelect, ReconOptionSelect, applyReconToggle, type ReconOption
 import { ProjectModelSelect } from './ProjectModelSelect'
 import { MaxSpendField, formatMaxSpendInput, parseMaxSpendInput } from './MaxSpendField'
 import { TargetKindSelect } from './TargetKindSelect'
+import { VulnCategorySelect } from './VulnCategorySelect'
 import { VerifierToggle } from './VerifierToggle'
 import { AttackChainToggle } from './AttackChainToggle'
 import { CodeIntelToggle } from './CodeIntelToggle'
 import { ReconHintFields } from './ReconHintFields'
 import { WorkerHintFields } from './WorkerHintFields'
-import { BountyFocusDialog, BOUNTY_FOCUS_IDS } from './BountyFocusDialog'
+import { BOUNTY_FOCUS_IDS } from './BountyFocusDialog'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -24,9 +26,18 @@ import {
 } from '@/components/ui/dialog'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { normalizeTargetKind, type TargetKind } from '@/lib/utils'
+import { normalizeTargetKind, normalizeVulnCategories, type AuditMode, type TargetKind, type VulnCategory } from '@/lib/utils'
 import { useRuntime } from '@/lib/runtime'
 import { useI18n } from '@/i18n'
+
+function ProjectSettingsSection({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="space-y-4 rounded-lg border border-border bg-background/40 p-3 sm:p-4">
+      <h3 className="border-b pb-2.5 text-sm font-semibold">{title}</h3>
+      {children}
+    </section>
+  )
+}
 
 export function ProjectSettingsButton({
   project,
@@ -40,8 +51,14 @@ export function ProjectSettingsButton({
   const { dockerLabBuildEnabled } = useRuntime()
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
+  const [auditMode, setAuditMode] = useState<AuditMode>(project.audit_mode)
+  const [customModeId, setCustomModeId] = useState(project.custom_audit_mode_id)
+  const [customModes, setCustomModes] = useState<CustomAuditMode[]>([])
   const [prompt, setPrompt] = useState(project.manual_lab_prompt || '')
   const [targetKind, setTargetKind] = useState<TargetKind>(normalizeTargetKind(project.target_kind))
+  const [vulnCategories, setVulnCategories] = useState<VulnCategory[]>(
+    normalizeVulnCategories(project.vuln_categories),
+  )
   const [dynamicVerifyMode, setDynamicVerifyMode] = useState<DynamicVerifyMode>(
     normalizeDynamicVerifyMode(project.dynamic_verify_mode, project.dynamic_verify_enabled),
   )
@@ -63,12 +80,35 @@ export function ProjectSettingsButton({
   const [maxSpend, setMaxSpend] = useState(formatMaxSpendInput(project.max_llm_spend_usd))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const canEditKind = project.status === 'paused' || project.status === 'completed'
+  const [reconAttention, setReconAttention] = useState<{ id: ReconOptionId; count: number } | null>(null)
+  const canEditScope = project.status === 'paused' || project.status === 'completed'
+  const editable = canEditScope && !saving
+  const selectedCustomId = customModeId ?? (project.audit_mode === 'custom' ? null : customModes[0]?.id ?? null)
+  const customModeName = selectedCustomId != null && selectedCustomId === project.custom_audit_mode_id
+    ? project.custom_audit_mode_name
+    : customModes.find((preset) => preset.id === selectedCustomId)?.name
 
   useEffect(() => {
-    if (!open) return
+    if (!open || !canEditScope) return
+    let active = true
+    api.listCustomAuditModes()
+      .then((modes) => {
+        if (active) setCustomModes(modes)
+      })
+      .catch(() => {
+        if (active) setCustomModes([])
+      })
+    return () => {
+      active = false
+    }
+  }, [open, canEditScope])
+
+  function openSettings() {
+    setAuditMode(project.audit_mode)
+    setCustomModeId(project.custom_audit_mode_id)
     setPrompt(project.manual_lab_prompt || '')
     setTargetKind(normalizeTargetKind(project.target_kind))
+    setVulnCategories(normalizeVulnCategories(project.vuln_categories))
     setDynamicVerifyMode(normalizeDynamicVerifyMode(project.dynamic_verify_mode, project.dynamic_verify_enabled))
     setVerifier(Boolean(project.verifier_enabled))
     setAttackChain(Boolean(project.attack_chain_enabled))
@@ -87,29 +127,9 @@ export function ProjectSettingsButton({
     setReconHint(project.recon_hint || '')
     setMaxSpend(formatMaxSpendInput(project.max_llm_spend_usd))
     setError('')
-  }, [
-    open,
-    project.manual_lab_prompt,
-    project.target_kind,
-    project.dynamic_verify_mode,
-    project.dynamic_verify_enabled,
-    project.verifier_enabled,
-    project.attack_chain_enabled,
-    project.code_intel_enabled,
-    project.recon_source_ext_enabled,
-    project.recon_old_vuln_enabled,
-    project.recon_mark_enabled,
-    project.heuristic_enabled,
-    project.heuristic_lite,
-    project.fast_enabled,
-    project.bypass_enabled,
-    project.unconstrained_enabled,
-    project.llm_model,
-    project.worker_hint,
-    project.bounty_focus,
-    project.recon_hint,
-    project.max_llm_spend_usd,
-  ])
+    setReconAttention(null)
+    setOpen(true)
+  }
 
   const close = () => {
     if (saving) return
@@ -123,28 +143,35 @@ export function ProjectSettingsButton({
       if (dynamicVerifyMode === 'lab' && !dockerLabBuildEnabled && !prompt.trim()) {
         throw new Error(t('comp.settings.needManual'))
       }
+      const modeChanged = auditMode !== project.audit_mode || (
+        auditMode === 'custom' && selectedCustomId !== project.custom_audit_mode_id
+      )
+      if (modeChanged) {
+        if (!canEditScope) throw new Error(t('comp.settings.scopeLocked'))
+        if (auditMode === 'custom' && selectedCustomId == null) throw new Error(t('comp.audit.pickCustom'))
+      }
       const text = dynamicVerifyMode === 'lab' ? prompt.trim() : ''
-      const canEditPaths = project.status === 'paused' || project.status === 'completed'
       const next = await api.updateProject(project.id, {
         manual_lab: Boolean(text),
         manual_lab_prompt: text,
         verifier_enabled: verifier,
         attack_chain_enabled: attackChain,
-        ...(canEditPaths
-          ? {
-              code_intel_enabled: codeIntel,
-            }
-          : {}),
+        ...(modeChanged ? {
+          audit_mode: auditMode,
+          ...(auditMode === 'custom' ? { custom_audit_mode_id: selectedCustomId } : {}),
+        } : {}),
         dynamic_verify_enabled: dynamicVerifyMode !== 'off',
         dynamic_verify_mode: dynamicVerifyMode,
         llm_model: llmModel.trim(),
         worker_hint: workerHint.trim(),
-        ...(project.audit_mode === 'bounty' ? { bounty_focus: bountyFocus } : {}),
+        ...(auditMode === 'bounty' ? { bounty_focus: bountyFocus } : {}),
         recon_hint: reconHint.trim(),
         max_llm_spend_usd: parseMaxSpendInput(maxSpend),
-        ...(canEditKind ? { target_kind: targetKind } : {}),
-        ...(canEditPaths
+        ...(canEditScope
           ? {
+              target_kind: targetKind,
+              vuln_categories: vulnCategories,
+              code_intel_enabled: codeIntel,
               recon_source_ext_enabled: sourceExtEnabled,
               recon_old_vuln_enabled: oldVulnEnabled,
               recon_mark_enabled: markEnabled,
@@ -171,7 +198,7 @@ export function ProjectSettingsButton({
         variant="outline"
         disabled={disabled}
         title={disabled ? t('comp.settings.loading') : undefined}
-        onClick={() => setOpen(true)}
+        onClick={openSettings}
       >
         {t('comp.settings.btn')}
       </Button>
@@ -179,116 +206,145 @@ export function ProjectSettingsButton({
         open={open}
         onOpenChange={(next) => {
           if (!next) close()
-          else setOpen(true)
         }}
       >
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg" showCloseButton={!saving}>
-          <DialogHeader>
+        <DialogContent
+          className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-xl md:max-w-[min(46rem,calc(100%-2rem))]"
+          showCloseButton={!saving}
+        >
+          <DialogHeader className="shrink-0 pr-8">
             <DialogTitle>{t('comp.settings.title')}</DialogTitle>
-            <DialogDescription>
-              {t('comp.settings.bodyHead')}
-              {dockerLabBuildEnabled ? t('comp.settings.bodyDocker') : t('comp.settings.bodyManual')}
-              {t('comp.settings.bodyTail')}
-            </DialogDescription>
+            <DialogDescription>{t('comp.settings.scopeLocked')}</DialogDescription>
           </DialogHeader>
-          <div className="space-y-4">
-            <TargetKindSelect
-              value={targetKind}
-              onValueChange={setTargetKind}
-              disabled={!canEditKind}
-            />
-            <ProjectModelSelect value={llmModel} onValueChange={setLlmModel} />
-            <MaxSpendField value={maxSpend} onChange={setMaxSpend} disabled={saving} />
-            <ReconHintFields value={reconHint} onChange={setReconHint} disabled={saving} />
-            <CodeIntelToggle
-              enabled={codeIntel}
-              onEnabledChange={setCodeIntel}
-              disabled={project.status !== 'paused' && project.status !== 'completed'}
-            />
-            <WorkerHintFields value={workerHint} onChange={setWorkerHint} disabled={saving} />
-            {project.audit_mode === 'bounty' && <BountyFocusDialog value={bountyFocus} onChange={setBountyFocus} />}
-            <ReconOptionSelect
-              sourceExtEnabled={sourceExtEnabled}
-              oldVulnEnabled={oldVulnEnabled}
-              markEnabled={markEnabled}
-              disabled={project.status !== 'paused' && project.status !== 'completed'}
-              onChange={(id: ReconOptionId) => {
-                const applied = applyReconToggle(
-                  { sourceExtEnabled, oldVulnEnabled, markEnabled },
-                  {
-                    heuristicEnabled,
-                    heuristicLite,
-                    fastEnabled,
-                    bypassEnabled,
-                    unconstrainedEnabled,
-                  },
-                  id,
-                )
-                if (!applied) {
-                  setError(id === 'mark' ? t('flow.preview.markBlocks') : t('flow.preview.oldBlocks'))
-                  return
-                }
-                setError('')
-                setSourceExtEnabled(applied.recon.sourceExtEnabled)
-                setOldVulnEnabled(applied.recon.oldVulnEnabled)
-                setMarkEnabled(applied.recon.markEnabled)
-                setHeuristicEnabled(applied.mining.heuristicEnabled)
-                setHeuristicLite(applied.mining.heuristicLite)
-                setFastEnabled(applied.mining.fastEnabled)
-                setBypassEnabled(applied.mining.bypassEnabled)
-                setUnconstrainedEnabled(applied.mining.unconstrainedEnabled)
-              }}
-            />
-            <MiningPathSelect
-              heuristicEnabled={heuristicEnabled}
-              heuristicLite={heuristicLite}
-              fastEnabled={fastEnabled}
-              bypassEnabled={bypassEnabled}
-              unconstrainedEnabled={unconstrainedEnabled}
-              markEnabled={markEnabled}
-              oldVulnEnabled={oldVulnEnabled}
-              disabled={project.status !== 'paused' && project.status !== 'completed'}
-              onChange={({
-                heuristicEnabled: nextH,
-                heuristicLite: nextL,
-                fastEnabled: nextF,
-                bypassEnabled: nextB,
-                unconstrainedEnabled: nextU,
-              }) => {
-                setHeuristicEnabled(nextH)
-                setHeuristicLite(nextL)
-                setFastEnabled(nextF)
-                setBypassEnabled(nextB)
-                setUnconstrainedEnabled(nextU)
-              }}
-            />
-            <DynamicVerifyToggle
-              mode={dynamicVerifyMode}
-              dockerLabBuildEnabled={dockerLabBuildEnabled}
-              onModeChange={setDynamicVerifyMode}
-            />
-            {dynamicVerifyMode === 'lab' ? (
+          <div className="-mx-4 min-h-0 space-y-3 overflow-y-auto px-4">
+            <ProjectSettingsSection title={t('comp.settings.scope')}>
+              <TargetKindSelect value={targetKind} onValueChange={setTargetKind} disabled={!editable} />
               <div className="space-y-2">
-                <Label htmlFor="manual-lab-prompt" className="font-medium">
-                  {t('comp.settings.manualDesc')}
-                </Label>
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {dockerLabBuildEnabled ? manualLabHint() : dockerManualLabHint()}
-                </p>
-                <Textarea
-                  id="manual-lab-prompt"
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  placeholder={manualLabPlaceholder()}
-                  rows={5}
+                <p className="text-sm font-medium">{t('comp.settings.auditMode')}</p>
+                <AuditModeSelect
+                  value={auditMode}
+                  onValueChange={setAuditMode}
+                  customModeId={selectedCustomId}
+                  customModes={customModes}
+                  customModeName={customModeName}
+                  onCustomModeIdChange={(id) => {
+                    if (id != null) setCustomModeId(id)
+                  }}
+                  bountyFocus={bountyFocus}
+                  onBountyFocusChange={saving ? undefined : setBountyFocus}
+                  disabled={!editable}
                 />
               </div>
-            ) : null}
-            <VerifierToggle enabled={verifier} onEnabledChange={setVerifier} />
-            <AttackChainToggle enabled={attackChain} onEnabledChange={setAttackChain} />
-            {error ? <p className="text-sm text-red-300">{error}</p> : null}
+              <VulnCategorySelect
+                value={vulnCategories}
+                onChange={setVulnCategories}
+                disabled={!editable}
+                hintAfterOptions
+              />
+            </ProjectSettingsSection>
+            <ProjectSettingsSection title={t('comp.settings.reconMining')}>
+              <ReconOptionSelect
+                sourceExtEnabled={sourceExtEnabled}
+                oldVulnEnabled={oldVulnEnabled}
+                markEnabled={markEnabled}
+                attention={reconAttention}
+                disabled={!editable}
+                onChange={(id: ReconOptionId) => {
+                  const applied = applyReconToggle(
+                    { sourceExtEnabled, oldVulnEnabled, markEnabled },
+                    {
+                      heuristicEnabled,
+                      heuristicLite,
+                      fastEnabled,
+                      bypassEnabled,
+                      unconstrainedEnabled,
+                    },
+                    id,
+                  )
+                  if (!applied) {
+                    setError(id === 'mark' ? t('flow.preview.markBlocks') : t('flow.preview.oldBlocks'))
+                    return
+                  }
+                  setError('')
+                  setReconAttention(null)
+                  setSourceExtEnabled(applied.recon.sourceExtEnabled)
+                  setOldVulnEnabled(applied.recon.oldVulnEnabled)
+                  setMarkEnabled(applied.recon.markEnabled)
+                  setHeuristicEnabled(applied.mining.heuristicEnabled)
+                  setHeuristicLite(applied.mining.heuristicLite)
+                  setFastEnabled(applied.mining.fastEnabled)
+                  setBypassEnabled(applied.mining.bypassEnabled)
+                  setUnconstrainedEnabled(applied.mining.unconstrainedEnabled)
+                }}
+              />
+              <MiningPathSelect
+                heuristicEnabled={heuristicEnabled}
+                heuristicLite={heuristicLite}
+                fastEnabled={fastEnabled}
+                bypassEnabled={bypassEnabled}
+                unconstrainedEnabled={unconstrainedEnabled}
+                markEnabled={markEnabled}
+                oldVulnEnabled={oldVulnEnabled}
+                disabled={!editable}
+                onMissingRecon={(id) => {
+                  setReconAttention((previous) => ({ id, count: (previous?.count ?? 0) + 1 }))
+                }}
+                onChange={({
+                  heuristicEnabled: nextH,
+                  heuristicLite: nextL,
+                  fastEnabled: nextF,
+                  bypassEnabled: nextB,
+                  unconstrainedEnabled: nextU,
+                }) => {
+                  setReconAttention(null)
+                  setHeuristicEnabled(nextH)
+                  setHeuristicLite(nextL)
+                  setFastEnabled(nextF)
+                  setBypassEnabled(nextB)
+                  setUnconstrainedEnabled(nextU)
+                }}
+              />
+              <p role="status" className="sr-only">
+                {reconAttention?.id === 'mark' && t('flow.preview.needMark')}
+                {reconAttention?.id === 'old_vulns' && t('flow.preview.needOld')}
+              </p>
+              <CodeIntelToggle enabled={codeIntel} onEnabledChange={setCodeIntel} disabled={!editable} />
+              <ReconHintFields value={reconHint} onChange={setReconHint} disabled={saving} />
+              <WorkerHintFields value={workerHint} onChange={setWorkerHint} disabled={saving} />
+            </ProjectSettingsSection>
+            <ProjectSettingsSection title={t('comp.settings.verification')}>
+              <DynamicVerifyToggle
+                mode={dynamicVerifyMode}
+                dockerLabBuildEnabled={dockerLabBuildEnabled}
+                onModeChange={setDynamicVerifyMode}
+              />
+              {dynamicVerifyMode === 'lab' && (
+                <div className="space-y-2">
+                  <Label htmlFor="manual-lab-prompt" className="font-medium">
+                    {t('comp.settings.manualDesc')}
+                  </Label>
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {dockerLabBuildEnabled ? manualLabHint() : dockerManualLabHint()}
+                  </p>
+                  <Textarea
+                    id="manual-lab-prompt"
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    placeholder={manualLabPlaceholder()}
+                    rows={5}
+                  />
+                </div>
+              )}
+              <VerifierToggle enabled={verifier} onEnabledChange={setVerifier} />
+              <AttackChainToggle enabled={attackChain} onEnabledChange={setAttackChain} />
+            </ProjectSettingsSection>
+            <ProjectSettingsSection title={t('comp.settings.modelSpend')}>
+              <ProjectModelSelect value={llmModel} onValueChange={setLlmModel} />
+              <MaxSpendField value={maxSpend} onChange={setMaxSpend} disabled={saving} />
+            </ProjectSettingsSection>
           </div>
-          <DialogFooter>
+          {error ? <p role="alert" className="shrink-0 text-sm text-red-300">{error}</p> : null}
+          <DialogFooter className="shrink-0">
             <Button variant="outline" disabled={saving} onClick={close}>
               {t('common.cancel')}
             </Button>

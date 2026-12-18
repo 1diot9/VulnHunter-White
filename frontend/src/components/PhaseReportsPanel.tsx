@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import { api, formatApiError, type PhaseReport, type PhaseReportDetail, type PhaseReportList } from '../api'
@@ -9,6 +9,7 @@ import { useI18n } from '@/i18n'
 import type { MessageVars } from '@/i18n/t'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
+import { ProjectDetailLayout, ProjectDetailNav, ProjectDetailNavItem } from './ProjectDetailLayout'
 
 type Translate = (key: string, vars?: MessageVars) => string
 
@@ -117,6 +118,7 @@ export default function PhaseReportsPanel({
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [detail, setDetail] = useState<PhaseReportDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const readerRef = useRef<HTMLDivElement>(null)
 
   const groups = reportList.phases
   const all = useMemo(() => reportsOf(groups, phase), [groups, phase])
@@ -124,10 +126,6 @@ export default function PhaseReportsPanel({
     () => (sub === 'all' ? all : all.filter((r) => r.subphase === sub)),
     [all, sub],
   )
-
-  useEffect(() => {
-    setSub('all')
-  }, [phase])
 
   useEffect(() => {
     setVisibleLimit(PAGE_SIZE)
@@ -191,39 +189,50 @@ export default function PhaseReportsPanel({
   }, [projectId, selectedId, t])
 
   const counts = Object.fromEntries(groups.map((g) => [g.phase, g.count]))
-  const subTabs = SUB_TABS[phase]
+  const phaseLabel = PHASES.find(([key]) => key === phase)?.[1]
+  const subLabel = sub !== 'all' ? SUB_TABS[phase]?.find(([key]) => key === sub)?.[1] : null
   const activeListMatches =
     reportList.phase === phase && reportList.subphase === (sub === 'all' ? '' : sub)
   const selectedTotal = activeListMatches ? reportList.selected_count : filtered.length
   const canLoadMore = filtered.length < selectedTotal
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap gap-2">
-        {PHASES.map(([k, label]) => (
-          <Button key={k} variant={phase === k ? 'default' : 'outline'} onClick={() => setPhase(k)}>
-            {label}
-            {counts[k] ? ` ${counts[k]}` : ''}
-          </Button>
+    <ProjectDetailLayout navigation={(
+      <ProjectDetailNav label={t('detail.nav.reports')}>
+        {PHASES.map(([key, label]) => (
+          <div key={key} className="border-b border-border/60 pb-1 last:border-0 last:pb-0">
+            <ProjectDetailNavItem
+              active={phase === key && sub === 'all'}
+              onClick={() => {
+                setPhase(key)
+                setSub('all')
+              }}
+            >
+              <span className="flex-1">{label}</span>
+              {counts[key] ? <span className="tabular-nums text-muted-foreground">{counts[key]}</span> : null}
+            </ProjectDetailNavItem>
+            {phase === key ? SUB_TABS[key]?.filter(([id]) => id !== 'all').map(([id, text]) => (
+              <ProjectDetailNavItem key={id} nested active={sub === id} onClick={() => setSub(id)}>{text}</ProjectDetailNavItem>
+            )) : null}
+          </div>
         ))}
-      </div>
-      {subTabs ? (
-        <div className="flex flex-wrap gap-2">
-          {subTabs.map(([k, label]) => (
-            <Button key={k} variant={sub === k ? 'default' : 'outline'} onClick={() => setSub(k)}>
-              {label}
-            </Button>
-          ))}
-        </div>
-      ) : null}
-      <div className="grid gap-4 lg:grid-cols-[minmax(260px,340px)_1fr]">
-        <Card className="max-h-[calc(100vh-16rem)] gap-0 divide-y divide-border overflow-auto py-0">
+      </ProjectDetailNav>
+    )}>
+      <h2 className="text-base font-semibold">{subLabel ? `${phaseLabel} · ${subLabel}` : phaseLabel}</h2>
+      <div className="grid min-w-0 items-start gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+        <Card className="max-h-80 min-w-0 gap-0 divide-y divide-border overflow-auto py-0 md:max-h-[min(70dvh,42rem)]">
           {filtered.map((r) => (
             <Button
               key={r.id}
               type="button"
               variant="ghost"
-              onClick={() => setSelectedId(r.id)}
+              aria-current={selectedId === r.id ? 'true' : undefined}
+              onClick={() => {
+                setSelectedId(r.id)
+                if (window.matchMedia('(max-width: 767px)').matches) {
+                  readerRef.current?.scrollIntoView({ block: 'start' })
+                }
+              }}
               className={`h-auto w-full justify-start rounded-none px-4 py-3 text-left hover:bg-muted ${
                 selectedId === r.id ? 'bg-muted' : ''
               }`}
@@ -262,7 +271,7 @@ export default function PhaseReportsPanel({
             </div>
           ) : null}
         </Card>
-        <Card className="min-w-0 max-h-[calc(100vh-16rem)] overflow-auto">
+        <Card ref={readerRef} className="min-w-0 scroll-mt-20 md:max-h-[min(70dvh,42rem)] md:overflow-auto">
           <CardContent className="p-5">
           {error ? <div className="text-sm text-red-300">{error}</div> : null}
           {detail ? (
@@ -285,6 +294,6 @@ export default function PhaseReportsPanel({
           </CardContent>
         </Card>
       </div>
-    </div>
+    </ProjectDetailLayout>
   )
 }

@@ -46,6 +46,8 @@ function phaseLabelMap(): Record<string, string> {
     bypass_worker: t('mining.bypass'),
     'unconstrained-worker': t('mining.unconstrained'),
     unconstrained_worker: t('mining.unconstrained'),
+    'unconstrained-subagent': t('mining.subagent'),
+    unconstrained_subagent: t('mining.subagent'),
     'sink-triage': t('flow.log.sinkTriage'),
     sink_triage: t('flow.log.sinkTriage'),
     reviewer: t('flow.phase.reviewer'),
@@ -76,7 +78,9 @@ export function eventMatchesPhase(ev: LogEvent, phaseFilter?: string): boolean {
       p === 'bypass-worker' ||
       p === 'bypass_worker' ||
       p === 'unconstrained-worker' ||
-      p === 'unconstrained_worker'
+      p === 'unconstrained_worker' ||
+      p === 'unconstrained-subagent' ||
+      p === 'unconstrained_subagent'
     )
   }
   if (phaseFilter === 'mine') {
@@ -93,7 +97,12 @@ export function eventMatchesPhase(ev: LogEvent, phaseFilter?: string): boolean {
     phaseFilter === 'unconstrained-worker' ||
     phaseFilter === 'unconstrained_worker'
   ) {
-    return p === 'unconstrained-worker' || p === 'unconstrained_worker'
+    return (
+      p === 'unconstrained-worker' ||
+      p === 'unconstrained_worker' ||
+      p === 'unconstrained-subagent' ||
+      p === 'unconstrained_subagent'
+    )
   }
   if (phaseFilter === 'sink-triage' || phaseFilter === 'sink_triage') {
     return p === 'sink-triage' || p === 'sink_triage'

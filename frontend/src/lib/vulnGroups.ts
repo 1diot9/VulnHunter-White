@@ -308,12 +308,16 @@ export function vulnMatchesQuery(
   return tokens.every((token) => haystack.includes(token))
 }
 
-export function filterVulnGroups(groups: VulnGroup[], tier: VulnTierFilter = 'all'): VulnGroup[] {
-  if (tier === 'all') return groups
+export function filterVulnGroups(
+  groups: VulnGroup[],
+  tier: VulnTierFilter = 'all',
+  include?: (vuln: Vuln) => boolean,
+): VulnGroup[] {
+  if (tier === 'all' && !include) return groups
   const out: VulnGroup[] = []
   for (const group of groups) {
     const members = [group.primary, ...group.others]
-    const kept = members.filter((v) => matchesTier(v, tier))
+    const kept = members.filter((v) => matchesTier(v, tier) && (!include || include(v)))
     if (!kept.length) continue
     const primary = kept.find((v) => v.id === group.primary.id) ?? kept[0]
     out.push({

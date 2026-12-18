@@ -119,6 +119,7 @@ export default function VulnListSignals({
         <AttackSurfaceBadge
           attackSurface={v.attack_surface}
           requiredAccount={v.required_account}
+          selfRegisterable={v.account_self_registerable}
           nested={nested}
         />
         <ExposureModeBadge

@@ -24,6 +24,8 @@ export type Project = {
   audit_mode: 'bounty' | 'full' | 'custom'
   bounty_focus: string[] | null
   target_kind: 'web' | 'library' | 'mixed'
+  /** 要挖的漏洞类别；缺省（旧项目）表示两类都挖 */
+  vuln_categories?: ('frontend' | 'backend')[]
   custom_audit_mode_id: number | null
   custom_audit_mode_name: string
   custom_audit_prompt?: string
@@ -247,6 +249,10 @@ export type Vuln = {
   integration_runtime?: string | null
   attack_surface: string | null
   required_account: string | null
+  /** 后台普通权限账号是否开放自助注册；null = 未判定 */
+  account_self_registerable?: boolean | null
+  /** 由攻击面 / 所需账号 / 是否开放注册推出 */
+  vuln_category?: 'frontend' | 'backend' | null
   exposure_mode?: string | null
   upstream_chain_proven?: boolean
   submission_tier: string | null
@@ -495,6 +501,7 @@ export type LlmPoolEndpoint = {
   api_key_set: boolean
   model: string
   wire_api?: string
+  context_window?: number | null
   max_inflight: number
   weight?: number
   disabled: boolean
@@ -529,6 +536,8 @@ export type Settings = {
   jar_analyzer_path?: string
   access_token_set: boolean
   llm_model_prices: LlmModelPrice[]
+  subagent_model: string
+  subagent_max_turns: number
 }
 
 export type LlmModelPrice = {
@@ -1037,6 +1046,7 @@ export const api = {
     audit_mode: 'bounty' | 'full' | 'custom' = 'bounty',
     opts: {
       target_kind?: 'web' | 'library' | 'mixed'
+      vuln_categories?: ('frontend' | 'backend')[]
       custom_audit_mode_id?: number | null
       bounty_focus?: string[]
       manual_lab?: boolean
@@ -1070,6 +1080,7 @@ export const api = {
         audit_mode,
         bounty_focus: opts.bounty_focus ?? null,
         target_kind: opts.target_kind || 'web',
+        vuln_categories: opts.vuln_categories ?? null,
         custom_audit_mode_id: opts.custom_audit_mode_id ?? null,
         manual_lab: Boolean(opts.manual_lab),
         manual_lab_prompt: opts.manual_lab_prompt || '',
@@ -1098,6 +1109,7 @@ export const api = {
     audit_mode: 'bounty' | 'full' | 'custom' = 'bounty',
     opts: {
       target_kind?: 'web' | 'library' | 'mixed'
+      vuln_categories?: ('frontend' | 'backend')[]
       custom_audit_mode_id?: number | null
       bounty_focus?: string[]
       manual_lab?: boolean
@@ -1127,6 +1139,7 @@ export const api = {
     fd.append('audit_mode', audit_mode)
     if (opts.bounty_focus) fd.append('bounty_focus', JSON.stringify(opts.bounty_focus))
     fd.append('target_kind', opts.target_kind || 'web')
+    if (opts.vuln_categories) fd.append('vuln_categories', JSON.stringify(opts.vuln_categories))
     if (opts.custom_audit_mode_id != null) {
       fd.append('custom_audit_mode_id', String(opts.custom_audit_mode_id))
     }
@@ -1164,6 +1177,7 @@ export const api = {
       audit_mode?: 'bounty' | 'full' | 'custom'
       bounty_focus?: string[]
       target_kind?: 'web' | 'library' | 'mixed'
+      vuln_categories?: ('frontend' | 'backend')[]
       custom_audit_mode_id?: number | null
       manual_lab?: boolean
       manual_lab_prompt?: string | null
@@ -1220,6 +1234,8 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ vuln_ids: vulnIds }),
     }),
+  openFactIntentSession: (id: number) =>
+    request<void>(`/api/projects/${id}/fact-intent/session`, { method: 'POST' }),
   openCodeIntelUi: (id: number) =>
     request<{ ok: boolean; url?: string; reused?: boolean; builtin?: boolean }>(
       `/api/projects/${id}/code-intelligence/ui`,

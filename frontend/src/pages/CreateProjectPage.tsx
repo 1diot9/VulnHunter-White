@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, formatApiError, type CustomAuditMode } from '../api'
-import { AuditModeSelect } from '../components/AuditModeSelect'
+import { AuditModeDialog, AuditModeDialogButton } from '../components/AuditModeDialog'
 import { BOUNTY_FOCUS_IDS } from '../components/BountyFocusDialog'
 import { AuditFlowPreview, type FlowToggleId } from '../components/AuditFlowPreview'
 import { CreateProjectGuide, createGuideSeen } from '../components/CreateProjectGuide'
@@ -16,7 +16,7 @@ import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { cn, type AuditMode, type TargetKind } from '@/lib/utils'
+import { cn, VULN_CATEGORY_VALUES, type AuditMode, type TargetKind, type VulnCategory } from '@/lib/utils'
 import { useRuntime } from '@/lib/runtime'
 import { useI18n } from '@/i18n'
 import { dockerManualLabHint } from '../components/dockerLabCopy'
@@ -40,6 +40,8 @@ export default function CreateProjectPage() {
   const [url, setUrl] = useState(initialUrl)
   const [auditMode, setAuditMode] = useState<AuditMode>('bounty')
   const [bountyFocus, setBountyFocus] = useState<string[]>([...BOUNTY_FOCUS_IDS])
+  const [modeOpen, setModeOpen] = useState(false)
+  const [vulnCategories, setVulnCategories] = useState<VulnCategory[]>([...VULN_CATEGORY_VALUES])
   const [targetKind, setTargetKind] = useState<TargetKind>(initialTargetKind || 'web')
   const [verifyTouched, setVerifyTouched] = useState(false)
   const [customModes, setCustomModes] = useState<CustomAuditMode[]>([])
@@ -205,6 +207,7 @@ export default function CreateProjectPage() {
     const useManual = labMode && (dockerLabBuildEnabled ? manualLab : true)
     return {
       target_kind: targetKind,
+      vuln_categories: vulnCategories,
       bounty_focus: bountyFocus,
       custom_audit_mode_id: auditMode === 'custom' ? customModeId : null,
       manual_lab: useManual,
@@ -297,16 +300,12 @@ export default function CreateProjectPage() {
       <div className="grid gap-4 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] lg:items-start">
         <div className="space-y-3">
           <TargetKindSelect value={targetKind} onValueChange={onTargetKindChange} />
-          <AuditModeSelect
-            value={auditMode}
-            bountyFocus={bountyFocus}
-            onBountyFocusChange={setBountyFocus}
-            customModeId={customModeId}
-            customModes={customModes}
+          <AuditModeDialogButton
+            onClick={() => setModeOpen(true)}
+            auditMode={auditMode}
             customModeName={selectedCustomName}
-            onValueChange={setAuditMode}
-            onCustomModeIdChange={setCustomModeId}
-            showHint={false}
+            vulnCategories={vulnCategories}
+            disabled={busy}
           />
           <AdvancedProjectOptionsButton
             onClick={() => setAdvancedOpen(true)}
@@ -389,6 +388,22 @@ export default function CreateProjectPage() {
       </div>
 
       <CreateProjectGuide open={guideOpen} onClose={() => setGuideOpen(false)} />
+
+      <AuditModeDialog
+        open={modeOpen}
+        onOpenChange={setModeOpen}
+        value={auditMode}
+        bountyFocus={bountyFocus}
+        onBountyFocusChange={setBountyFocus}
+        customModeId={customModeId}
+        customModes={customModes}
+        customModeName={selectedCustomName}
+        onValueChange={setAuditMode}
+        onCustomModeIdChange={setCustomModeId}
+        vulnCategories={vulnCategories}
+        onVulnCategoriesChange={setVulnCategories}
+        disabled={busy}
+      />
 
       <div
         className="sticky bottom-0 z-10 -mx-4 space-y-3 border-t border-border bg-background/95 px-4 py-4 backdrop-blur"

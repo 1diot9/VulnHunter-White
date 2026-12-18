@@ -320,6 +320,40 @@ export function normalizeTargetKind(value: string | null | undefined): TargetKin
   return 'web'
 }
 
+export const VULN_CATEGORY_VALUES = ['frontend', 'backend'] as const
+export type VulnCategory = (typeof VULN_CATEGORY_VALUES)[number]
+
+export function getVulnCategoryOptions() {
+  return [
+    {
+      value: 'frontend' as const,
+      label: t('vulnCat.frontend'),
+      hint: t('vulnCat.frontendHint'),
+    },
+    {
+      value: 'backend' as const,
+      label: t('vulnCat.backend'),
+      hint: t('vulnCat.backendHint'),
+    },
+  ] as const
+}
+
+/** Missing / empty (legacy projects) means both categories are in scope. */
+export function normalizeVulnCategories(
+  value: readonly string[] | null | undefined,
+): VulnCategory[] {
+  const picked = VULN_CATEGORY_VALUES.filter((category) => value?.includes(category))
+  return picked.length ? picked : [...VULN_CATEGORY_VALUES]
+}
+
+export function formatVulnCategories(value: readonly string[] | null | undefined): string {
+  const opts = getVulnCategoryOptions()
+  const join = getLocale() === 'zh' ? '、' : ', '
+  return normalizeVulnCategories(value)
+    .map((category) => opts.find((o) => o.value === category)!.label)
+    .join(join)
+}
+
 export function getBountyScopeRows() {
   return [
     { type: 'RCE', included: true, note: t('bounty.rce') },

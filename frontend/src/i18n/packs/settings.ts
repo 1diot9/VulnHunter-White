@@ -15,10 +15,10 @@ export const settingsPack = {
     'llm.reasonWithDetail': '{kind}：{detail}',
 
     'settings.title': '设置',
-    'settings.nav.label': '本页目录',
+    'settings.nav.label': '设置导航',
     'settings.nav.update': '软件更新',
     'settings.nav.token': '访问令牌',
-    'settings.nav.llm': '模型商',
+    'settings.nav.llm': '模型配置',
     'settings.nav.pricing': '模型单价',
     'settings.nav.accounts': '账号与代理',
     'settings.nav.tools': '工具',
@@ -84,6 +84,13 @@ export const settingsPack = {
     'settings.pool.totalLimit': '合计线程上限 {n}',
     'settings.pool.zhipuHint':
       '智谱 BigModel 通用端点填 https://open.bigmodel.cn/api/paas/v4；GLM Coding Plan 填 https://open.bigmodel.cn/api/coding/paas/v4，不要填 /api/v1。',
+    'settings.subagent.label': '默认子 Agent',
+    'settings.subagent.modelPlaceholder': '留空跟随主 Agent 模型',
+    'settings.subagent.modelTitle': '无约束扫描子 Agent 使用的模型；留空则跟随主 Agent',
+    'settings.subagent.turnsTitle': '每个子 Agent 最多轮次，范围 4–40',
+    'settings.subagent.turnsPlaceholder': '轮次',
+    'settings.subagent.hint':
+      '仅无约束扫描使用。主 Agent 可同时派出最多 2 个子 Agent，各自隔离上下文并返回结论。模型留空时跟随主 Agent；模型商池里填了相同模型名的端点会优先分配。右侧为每个子 Agent 的最大轮次。',
     'settings.fallbackModel': '回退模型',
     'settings.fallbackHint': '端点未填模型时使用；项目级模型仍优先于端点与回退模型。',
     'settings.pricing.label': '模型单价（$ / 100 万 Token）',
@@ -101,7 +108,11 @@ export const settingsPack = {
       '各端点可单独拉取 / 连通测试并选模型。拉取走 GET /models，连通测试发一条极短 POST /responses。',
     'settings.probe.hint.chat':
       '各端点可单独拉取 / 连通测试并选模型。拉取走 GET /models，连通测试发一条极短 chat/completions。',
-    'settings.contextWindow': '上下文窗口（token 估算上限）',
+    'settings.contextWindow.default': '全局默认上下文窗口（token）',
+    'settings.contextWindow.defaultHint': '用于计算上下文压缩阈值，未设置覆盖的端点均使用此值。',
+    'settings.contextWindow.override': '上下文窗口覆盖（token）',
+    'settings.contextWindow.inherit': '留空时继承全局默认。',
+    'settings.contextWindow.invalid': '上下文窗口须填写正整数。端点覆盖也可以留空。',
     'settings.github.configured': 'GitHub PAT（已配置，留空不改）',
     'settings.github.private': 'GitHub PAT（私有仓）',
     'settings.github.hint':
@@ -293,10 +304,10 @@ export const settingsPack = {
     'llm.reasonWithDetail': '{kind}: {detail}',
 
     'settings.title': 'Settings',
-    'settings.nav.label': 'On this page',
+    'settings.nav.label': 'Settings navigation',
     'settings.nav.update': 'Updates',
     'settings.nav.token': 'Access token',
-    'settings.nav.llm': 'Providers',
+    'settings.nav.llm': 'Model configuration',
     'settings.nav.pricing': 'Prices',
     'settings.nav.accounts': 'Accounts & proxy',
     'settings.nav.tools': 'Tools',
@@ -364,6 +375,13 @@ export const settingsPack = {
     'settings.pool.totalLimit': 'Total thread cap {n}',
     'settings.pool.zhipuHint':
       'For 智谱 BigModel use https://open.bigmodel.cn/api/paas/v4; for GLM Coding Plan use https://open.bigmodel.cn/api/coding/paas/v4. Do not use /api/v1.',
+    'settings.subagent.label': 'Default sub-agent',
+    'settings.subagent.modelPlaceholder': 'Empty follows the parent agent model',
+    'settings.subagent.modelTitle': 'Model used by unconstrained sub-agents; empty follows the parent',
+    'settings.subagent.turnsTitle': 'Max turns per sub-agent, 4–40',
+    'settings.subagent.turnsPlaceholder': 'Turns',
+    'settings.subagent.hint':
+      'Unconstrained scan only. The parent agent may run up to 2 sub-agents at once. Each has an isolated context and returns a conclusion. An empty model follows the parent; endpoints that advertise the same model name are preferred. The number is the max turns per sub-agent.',
     'settings.fallbackModel': 'Fallback model',
     'settings.fallbackHint':
       'Used when an endpoint has no model. Project-level model still wins over endpoint and fallback.',
@@ -382,7 +400,11 @@ export const settingsPack = {
       'Each endpoint can fetch models / test connectivity and pick a model. Fetch uses GET /models; the test sends a tiny POST /responses.',
     'settings.probe.hint.chat':
       'Each endpoint can fetch models / test connectivity and pick a model. Fetch uses GET /models; the test sends a tiny chat/completions request.',
-    'settings.contextWindow': 'Context window (token estimate cap)',
+    'settings.contextWindow.default': 'Default context window (tokens)',
+    'settings.contextWindow.defaultHint': 'Used to calculate the compression threshold for endpoints without an override.',
+    'settings.contextWindow.override': 'Context window override (tokens)',
+    'settings.contextWindow.inherit': 'Leave blank to use the global default.',
+    'settings.contextWindow.invalid': 'Enter positive integers for context windows. Endpoint overrides can also be blank.',
     'settings.github.configured': 'GitHub PAT (configured; leave blank to keep)',
     'settings.github.private': 'GitHub PAT (private repos)',
     'settings.github.hint':

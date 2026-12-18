@@ -21,6 +21,7 @@ export function AuditModeSelect({
   bountyFocus,
   onBountyFocusChange,
   showHint = true,
+  disabled = false,
   className,
 }: {
   value: string | null | undefined
@@ -32,23 +33,20 @@ export function AuditModeSelect({
   bountyFocus?: string[]
   onBountyFocusChange?: (value: string[]) => void
   showHint?: boolean
+  disabled?: boolean
   className?: string
 }) {
   const { t } = useI18n()
   const mode: AuditMode =
     value === 'full' ? 'full' : value === 'custom' ? 'custom' : 'bounty'
-  const selectedCustomId =
-    customModeId != null
-      ? String(customModeId)
-      : customModes[0]
-        ? String(customModes[0].id)
-        : ''
+  const selectedCustomId = customModeId != null ? String(customModeId) : ''
 
   return (
     <div className={cn('min-w-0', className)}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <Select
           value={mode}
+          disabled={disabled}
           onValueChange={(next) => {
             if (next === 'bounty' || next === 'full' || next === 'custom') {
               onValueChange(next)
@@ -61,7 +59,7 @@ export function AuditModeSelect({
             }
           }}
         >
-          <SelectTrigger className="w-auto min-w-28">
+          <SelectTrigger aria-label={t('comp.mode.audit')} className="w-auto min-w-28">
             <SelectValue>{formatAuditMode(mode, customModeName)}</SelectValue>
           </SelectTrigger>
           <SelectContent className="w-auto min-w-72 max-w-80" alignItemWithTrigger={false} align="start">
@@ -83,10 +81,12 @@ export function AuditModeSelect({
               if (!Number.isFinite(id)) return
               onCustomModeIdChange?.(id)
             }}
-            disabled={!customModes.length}
+            disabled={disabled || !customModes.length}
           >
-            <SelectTrigger className="w-auto min-w-36">
-              <SelectValue placeholder={customModes.length ? t('comp.audit.pickCustom') : t('comp.audit.noCustom')} />
+            <SelectTrigger aria-label={t('comp.audit.pickCustom')} className="w-auto min-w-36">
+              <SelectValue placeholder={customModes.length ? t('comp.audit.pickCustom') : t('comp.audit.noCustom')}>
+                {customModeName || undefined}
+              </SelectValue>
             </SelectTrigger>
             <SelectContent className="w-auto min-w-56 max-w-80" alignItemWithTrigger={false} align="start">
               {customModes.map((m) => (
@@ -104,7 +104,7 @@ export function AuditModeSelect({
       {showHint ? (
         <p className="mt-1.5 max-w-xl text-xs leading-relaxed text-muted-foreground">
           {formatAuditModeHint(mode, customModeName)}
-          {mode === 'custom' && !customModes.length ? t('comp.audit.addCustom') : ''}
+          {mode === 'custom' && !disabled && customModeId == null && !customModes.length ? t('comp.audit.addCustom') : ''}
         </p>
       ) : null}
     </div>

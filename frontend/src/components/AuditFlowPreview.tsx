@@ -476,10 +476,10 @@ function FlowBox({
       className={cn(
         'relative flex h-full w-full flex-col rounded-lg border px-3 py-2.5 transition-colors',
         node.skipped
-          ? 'border-dashed border-border/80 bg-transparent'
-          : 'border-blue-500/35 bg-blue-500/10',
-        toggleable && node.skipped && 'hover:border-foreground/35 hover:bg-muted/40',
-        toggleable && !node.skipped && 'hover:border-blue-400/70 hover:bg-blue-500/15',
+          ? 'border-dashed border-blue-500/55 bg-transparent'
+          : 'border-blue-500/55 bg-blue-500/10',
+        toggleable && node.skipped && 'hover:border-blue-400/70 hover:bg-muted/30',
+        toggleable && !node.skipped && 'hover:border-blue-400/85 hover:bg-blue-500/15',
         toggleable && 'focus-within:ring-2 focus-within:ring-ring',
         flashing && 'vh-attn',
       )}

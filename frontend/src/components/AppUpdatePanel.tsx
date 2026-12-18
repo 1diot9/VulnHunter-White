@@ -123,12 +123,6 @@ export function AppUpdateCard() {
   const [msg, setMsg] = useState('')
   const [ok, setOk] = useState<boolean | null>(null)
 
-  useEffect(() => {
-    if (window.location.hash === '#app-update') {
-      document.getElementById('app-update')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    }
-  }, [])
-
   useEffect(
     () =>
       startVisibilityPoll(() => {

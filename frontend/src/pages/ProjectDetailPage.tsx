@@ -1,8 +1,7 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, formatApiError, withAccessTokenParam, type CustomAuditMode, type LogEvent, type Project, type Vuln } from '../api'
-import { AuditModeSelect } from '../components/AuditModeSelect'
-import { BountyScopeButton } from '../components/BountyScopeDialog'
+import { NetworkIcon } from 'lucide-react'
+import { api, formatApiError, withAccessTokenParam, type LogEvent, type Project, type Vuln } from '../api'
 import { DeleteProjectButton } from '../components/DeleteProjectButton'
 import { ResetProgressButton } from '../components/ResetProgressButton'
 import { ConversationComposer } from '../components/ConversationComposer'
@@ -11,6 +10,7 @@ import { GithubLink } from '../components/GithubLink'
 import { LabControlPanel } from '../components/LabControlPanel'
 import LiveLogPanel, { eventMatchesPhase } from '../components/LiveLogPanel'
 import { ProjectSettingsButton } from '../components/ProjectSettingsDialog'
+import { ProjectDetailLayout, ProjectDetailNav, ProjectDetailNavItem } from '../components/ProjectDetailLayout'
 import PhaseFlow from '../components/PhaseFlow'
 import { normalizeDynamicVerifyMode } from '../components/DynamicVerifyToggle'
 import VulnDetailDialog from '../components/VulnDetailDialog'
@@ -22,6 +22,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import {
+  cn,
   formatAuditMode,
   formatAuditModeHint,
   formatMiningPaths,
@@ -30,6 +31,7 @@ import {
   formatProjectStatus,
   formatTargetKind,
   formatTargetKindHint,
+  formatVulnCategories,
   projectRunBucket,
   projectStatusBadgeVariant,
   saveBlob,
@@ -48,6 +50,21 @@ import { startVisibilityPoll } from '../lib/visibilityPoll'
 const PhaseReportsPanel = lazy(() => import('../components/PhaseReportsPanel'))
 
 const LOG_PAGE = 100
+const DETAIL_TABS = ['logs', 'reports', 'vulns'] as const
+const VULN_FILTERS = [
+  ['all', 'detail.vulns.all'],
+  ['confirmed', 'detail.vulns.confirmed'],
+  ['pending', 'vulnStatus.pending_review'],
+  ['false_positive', 'vulnStatus.false_positive'],
+] as const
+type VulnFilter = (typeof VULN_FILTERS)[number][0]
+
+function classifyVuln(status: string): Exclude<VulnFilter, 'all'> | null {
+  if (status === 'confirmed' || status === 'static_only') return 'confirmed'
+  if (status === 'pending_review' || status === 'returned' || status === 'fixing') return 'pending'
+  return status === 'false_positive' ? 'false_positive' : null
+}
+
 const PHASE_TABS = [
   ['recon', 'detail.phase.recon'],
   ['code-intel', 'detail.phase.codeIntel'],
@@ -84,6 +101,28 @@ function workerLogTabs(
   if (project.unconstrained_enabled === true) tabs.push(['unconstrained', t('mining.unconstrained')])
   tabs.push(['fix', t('detail.sub.fix')])
   return tabs
+}
+
+function logNavigation(project: Project, t: (key: string) => string) {
+  const reviewInLab = normalizeDynamicVerifyMode(project.dynamic_verify_mode, project.dynamic_verify_enabled) === 'lab'
+  return PHASE_TABS.map(([id, labelKey]) => {
+    let children: { id: string; label: string; done?: boolean }[] = []
+    if (id === 'recon') {
+      children = RECON_LOG_TABS.flatMap(([key, label, subId]) => {
+        const record = project.recon_subphases?.find((sub) => sub.id === subId)
+        if (project.recon_subphases && !record) return []
+        return [{ id: key, label: t(label), done: Boolean(record?.done) }]
+      })
+    } else if (id === 'worker') {
+      children = workerLogTabs(project, t).map(([key, label]) => ({ id: key, label }))
+    } else if (id === 'reviewer') {
+      children = REVIEWER_LOG_TABS.flatMap(([key, label]) => {
+        if (key === 'reviewer-lab' && !reviewInLab) return []
+        return [{ id: key, label: t(label), done: key === 'reviewer-lab' ? Boolean(project.lab_setup_done) : undefined }]
+      })
+    }
+    return { id, label: t(labelKey), children }
+  })
 }
 
 function isSessionStart(ev: LogEvent): boolean {
@@ -143,12 +182,12 @@ export default function ProjectDetailPage() {
   const [project, setProject] = useState<Project | null>(initial?.project ?? null)
   const [detailReady, setDetailReady] = useState(() => Boolean(initial && !initial.partial))
   const [metaReady, setMetaReady] = useState(() => Boolean(initial))
-  const [customModes, setCustomModes] = useState<CustomAuditMode[]>([])
   const [events, setEvents] = useState<LogEvent[]>([])
   const [vulns, setVulns] = useState<Vuln[]>([])
   const [vulnsLoading, setVulnsLoading] = useState(false)
   const [selectedVulnIds, setSelectedVulnIds] = useState<number[]>([])
   const [detailVulnId, setDetailVulnId] = useState<number | null>(null)
+  const [vulnFilter, setVulnFilter] = useState<VulnFilter>('all')
   const [tab, setTab] = useState<'logs' | 'reports' | 'vulns'>('logs')
   const [phaseFilter, setPhaseFilter] = useState(() =>
     initial?.project ? defaultPhaseTab(initial.project.phase, initial.project.status) : 'recon',
@@ -177,6 +216,33 @@ export default function ProjectDetailPage() {
   const followLiveRef = useRef(true)
   const displaySessionRef = useRef(1)
   const sessionCountRef = useRef(1)
+  const vulnReaderRef = useRef<HTMLDivElement>(null)
+
+  const vulnCounts = useMemo(() => {
+    const counts = { all: vulns.length, confirmed: 0, pending: 0, false_positive: 0 }
+    for (const vuln of vulns) {
+      const status = classifyVuln(vuln.status)
+      if (status) counts[status] += 1
+    }
+    return counts
+  }, [vulns])
+  const includeVuln = useCallback(
+    (vuln: Vuln) => vulnFilter === 'all' || classifyVuln(vuln.status) === vulnFilter,
+    [vulnFilter],
+  )
+  const visibleVulnIds = useMemo(() => vulns.filter(includeVuln).map(({ id }) => id), [vulns, includeVuln])
+  const checkedVulnIds = useMemo(() => {
+    const checked = new Set(selectedVulnIds)
+    return visibleVulnIds.filter((id) => checked.has(id))
+  }, [selectedVulnIds, visibleVulnIds])
+  const batchVulnIds = checkedVulnIds.length ? checkedVulnIds : visibleVulnIds
+
+  function selectVuln(id: number) {
+    setDetailVulnId(id)
+    if (window.matchMedia('(max-width: 767px)').matches) {
+      vulnReaderRef.current?.scrollIntoView({ block: 'start' })
+    }
+  }
 
   const applyProject = (next: Project) => {
     setProject(next)
@@ -225,6 +291,7 @@ export default function ProjectDetailPage() {
     setVulns([])
     setSelectedVulnIds([])
     setDetailVulnId(null)
+    setVulnFilter('all')
     setHasOlder(false)
     setRevealLimit(LOG_PAGE)
     setLogSession(null)
@@ -233,10 +300,6 @@ export default function ProjectDetailPage() {
     setPhaseRunning(null)
     setLoadError('')
   }, [projectId])
-
-  useEffect(() => {
-    api.listCustomAuditModes().then(setCustomModes).catch(() => setCustomModes([]))
-  }, [])
 
   useEffect(() => {
     if (!projectId) return
@@ -467,6 +530,13 @@ export default function ProjectDetailPage() {
     )
   }
 
+  const logSections = logNavigation(project, t)
+  const currentLogSection = logSections.find(({ id }) => id === controlPhaseOf(phaseFilter))
+  const currentLogChild = currentLogSection?.children.find(({ id }) => id === phaseFilter)
+  const logHeading = currentLogChild?.label ?? currentLogSection?.label ?? t('detail.tab.logs')
+  const showFactGraph = phaseFilter === 'unconstrained' || phaseFilter === 'unconstrained-worker'
+  const isCodeLog = currentLogSection?.id === 'code-intel'
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -631,108 +701,71 @@ export default function ProjectDetailPage() {
         'lab' && <LabControlPanel project={project} />}
 
       <div className="space-y-3">
-        <div className="flex flex-wrap items-center gap-3 text-sm text-slate-300">
-          <Badge variant={projectStatusBadgeVariant(project.status, project.project_paused)}>
-            {projectRunBucket(project.status, project.project_paused) === 'running'
-              ? formatProjectStatus(project.status)
-              : formatProjectRunStatus(project.status, project.project_paused)}
-          </Badge>
-          {project.status === 'paused' || project.project_paused || project.status === 'completed' ? (
-            <AuditModeSelect
-              value={project.audit_mode}
-              customModeId={project.custom_audit_mode_id}
-              customModes={customModes}
-              customModeName={project.custom_audit_mode_name}
-              showHint={false}
-              onValueChange={async (value) => {
-                try {
-                  const body: {
-                    audit_mode: 'bounty' | 'full' | 'custom'
-                    custom_audit_mode_id?: number | null
-                  } = { audit_mode: value }
-                  if (value === 'custom') {
-                    const id = project.custom_audit_mode_id ?? customModes[0]?.id ?? null
-                    if (id == null) return
-                    body.custom_audit_mode_id = id
-                  }
-                  const next = await api.updateProject(projectId, body)
-                  applyProject(next)
-                } catch {
-                  /* ignore */
-                }
-              }}
-              onCustomModeIdChange={async (id) => {
-                if (id == null) return
-                try {
-                  const next = await api.updateProject(projectId, {
-                    audit_mode: 'custom',
-                    custom_audit_mode_id: id,
-                  })
-                  applyProject(next)
-                } catch {
-                  /* ignore */
-                }
-              }}
-            />
-          ) : (
-            <span className="inline-flex items-center gap-2">
-              <Badge
-                variant="outline"
-                title={formatAuditModeHint(project.audit_mode, project.custom_audit_mode_name)}
-              >
-                {formatAuditMode(project.audit_mode, project.custom_audit_mode_name)}
-              </Badge>
-              {project.audit_mode === 'custom' ? null : <BountyScopeButton />}
-            </span>
-          )}
-          <Badge variant="outline" title={formatTargetKindHint(project.target_kind)}>
-            {formatTargetKind(project.target_kind)}
-          </Badge>
-          <Badge variant="outline">{formatMiningPaths(project)}</Badge>
-          <Badge variant="outline" title={project.llm_model ? t('detail.modelProject') : t('detail.modelGlobal')}>
-            {project.llm_model || t('common.globalModel')}
-          </Badge>
+        <div>
           <SpendUsage
             spendUsd={project.llm_spend_usd}
             capUsd={project.max_llm_spend_usd}
             tokensInput={project.tokens_input}
             tokensOutput={project.tokens_output}
             tokensCached={project.tokens_cached}
+            className="flex-row flex-wrap items-baseline gap-x-2"
           />
-          <span>{formatMiningProgress(project)}</span>
-          <span>
-            {t('detail.vulnCounts', {
-              confirmed: project.vuln_confirmed,
-              pending: project.vuln_pending,
-              fp: project.vuln_false_positive,
-            })}
-          </span>
         </div>
-        <WeightExtBadges exts={project.weight_exts} />
-        <p className="max-w-3xl text-xs leading-relaxed text-muted-foreground">
-          {formatTargetKindHint(project.target_kind)}{' '}
-          {formatAuditModeHint(project.audit_mode, project.custom_audit_mode_name)}
-          {project.fast_enabled ? t('detail.hint.fast') : ''}
-          {project.bypass_enabled ? t('detail.hint.bypass') : ''}
-          {project.unconstrained_enabled ? t('detail.hint.unconstrained') : ''}
-          {project.code_intel_enabled === true ? t('detail.hint.ciOn') : t('detail.hint.ciOff')}
-          {project.status === 'paused' || project.project_paused || project.status === 'completed'
-            ? t('detail.hint.modeEditable')
-            : ''}
+        <div className="flex flex-wrap items-center gap-3 text-sm text-slate-300">
+          <Badge variant={projectStatusBadgeVariant(project.status, project.project_paused)}>
+            {projectRunBucket(project.status, project.project_paused) === 'running'
+              ? formatProjectStatus(project.status)
+              : formatProjectRunStatus(project.status, project.project_paused)}
+          </Badge>
+          <Badge variant="outline" title={formatAuditModeHint(project.audit_mode, project.custom_audit_mode_name)}>
+            {formatAuditMode(project.audit_mode, project.custom_audit_mode_name)}
+          </Badge>
+          <Badge variant="outline" title={formatTargetKindHint(project.target_kind)}>
+            {formatTargetKind(project.target_kind)}
+          </Badge>
+          <Badge variant="outline" title={t('vulnCat.note')}>
+            {t('vulnCat.title')}：{formatVulnCategories(project.vuln_categories)}
+          </Badge>
+          <Badge variant="outline">{formatMiningPaths(project)}</Badge>
+          <Badge variant="outline" title={project.llm_model ? t('detail.modelProject') : t('detail.modelGlobal')}>
+            {project.llm_model || t('common.globalModel')}
+          </Badge>
+        </div>
+        <p className="text-sm text-slate-300">{formatMiningProgress(project)}</p>
+        <p className="text-sm text-slate-300">
+          {t('detail.vulnCounts.title')}{' '}
+          <span className="text-emerald-300">
+            {t('detail.vulnCounts.confirmed', { n: project.vuln_confirmed })}
+          </span>
+          {' / '}
+          <span className="text-yellow-300">
+            {t('detail.vulnCounts.pending', { n: project.vuln_pending })}
+          </span>
+          {' / '}
+          <span className="text-red-300">
+            {t('detail.vulnCounts.fp', { n: project.vuln_false_positive })}
+          </span>
         </p>
+        <WeightExtBadges exts={project.weight_exts} />
       </div>
 
-      <div className="flex gap-2">
-        <Button variant={tab === 'logs' ? 'default' : 'outline'} onClick={() => setTab('logs')}>
-          {t('detail.tab.logs')}
-        </Button>
-        <Button variant={tab === 'reports' ? 'default' : 'outline'} onClick={() => setTab('reports')}>
-          {t('detail.tab.reports')}
-        </Button>
-        <Button variant={tab === 'vulns' ? 'default' : 'outline'} onClick={() => setTab('vulns')}>
-          {t('detail.tab.vulns')}
-        </Button>
-      </div>
+      <nav aria-label={t('detail.nav.workspace')} className="flex gap-4 overflow-x-auto border-b border-border">
+        {DETAIL_TABS.map((item) => (
+          <Button
+            key={item}
+            type="button"
+            variant="ghost"
+            aria-current={tab === item ? 'page' : undefined}
+            onClick={() => setTab(item)}
+            className={cn(
+              'h-10 rounded-none border-0 border-b-2 border-transparent px-1 text-muted-foreground',
+              tab === item && 'border-sky-400 text-sky-200',
+            )}
+          >
+            {t(`detail.tab.${item}`)}
+          </Button>
+        ))}
+      </nav>
 
       {tab === 'reports' ? (
         <Suspense fallback={<div className="text-sm text-muted-foreground">{t('detail.reportsLoading')}</div>}>
@@ -741,261 +774,278 @@ export default function ProjectDetailPage() {
       ) : null}
 
       {tab === 'logs' ? (
-        <Card>
-          <CardContent className="p-3">
-          <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
-            <div className="vh-phase-tabs">
-              {PHASE_TABS.map(([k, labelKey]) => (
-                <div key={k} className="vh-phase-branch">
+        <ProjectDetailLayout navigation={(
+          <ProjectDetailNav label={t('detail.nav.phases')}>
+            {logSections.map((section) => (
+              <div key={section.id} className="border-b border-border/60 pb-1 last:border-0 last:pb-0">
+                <ProjectDetailNavItem
+                  active={section === currentLogSection && !currentLogChild}
+                  onClick={() => selectPhase(section.id)}
+                >
+                  {section.label}
+                </ProjectDetailNavItem>
+                {section.children.map((child) => (
+                  <ProjectDetailNavItem key={child.id} active={child === currentLogChild} nested onClick={() => selectPhase(child.id)}>
+                    <span className="flex-1">{child.label}</span>
+                    {child.done != null ? <span>{child.done ? '✓' : '○'}</span> : null}
+                  </ProjectDetailNavItem>
+                ))}
+              </div>
+            ))}
+          </ProjectDetailNav>
+        )}>
+          <Card className="min-w-0 gap-0 py-0">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+              <h2 className="text-base font-semibold">{logHeading}</h2>
+              {showFactGraph ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="border-sky-400/40 bg-sky-500/15 text-sky-100 hover:bg-sky-500/25"
+                  onClick={() => {
+                    setActionError('')
+                    const tab = window.open('about:blank', '_blank')
+                    if (!tab) {
+                      setActionError(t('flow.composer.factGraphPopupBlocked'))
+                      return
+                    }
+                    tab.opener = null
+                    void api.openFactIntentSession(projectId)
+                      .then(() => tab.location.replace(`/api/projects/${projectId}/fact-intent/graph`))
+                      .catch((e) => {
+                        tab.close()
+                        setActionError(formatApiError(e))
+                      })
+                  }}
+                >
+                  <NetworkIcon />
+                  {t('flow.composer.factGraph')}
+                </Button>
+              ) : null}
+            </div>
+            <CardContent className="p-3">
+              <LiveLogPanel
+                events={events}
+                autoScroll
+                phaseFilter={phaseFilter}
+                hasOlder={hasOlder}
+                loadingOlder={loadingOlder}
+                revealLimit={revealLimit}
+                onLoadOlder={loadOlder}
+                atTopRef={atTopRef}
+                session={displaySession}
+                sessionCount={sessionCount}
+                phaseRunning={phaseRunning}
+                onSessionChange={(n) => {
+                  followLiveRef.current = n == null || n >= sessionCountRef.current
+                  const next = n ?? sessionCountRef.current
+                  displaySessionRef.current = next
+                  setDisplaySession(next)
+                  setLogSession(n)
+                }}
+              />
+              {isCodeLog ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {project.code_intel_enabled !== true ? (
+                    <span className="text-xs text-muted-foreground">
+                      {t('detail.ciOff')}
+                    </span>
+                  ) : null}
                   <Button
-                    variant={controlPhaseOf(phaseFilter) === k ? 'default' : 'outline'}
-                    onClick={() => selectPhase(k)}
+                    size="sm"
+                    variant="outline"
+                    disabled={
+                      ciBusy ||
+                      project.code_intel_enabled !== true ||
+                      project.status === 'cancelled' ||
+                      project.status === 'error'
+                    }
+                    onClick={() => {
+                      setActionError('')
+                      setCiBusy(true)
+                      void api
+                        .rebuildCodeIntel(projectId)
+                        .then(() => api.getProject(projectId))
+                        .then((fresh) => {
+                          if (!fresh.notModified && !fresh.unchanged) applyRunChange(fresh)
+                        })
+                        .catch((e) => setActionError(formatApiError(e)))
+                        .finally(() => setCiBusy(false))
+                    }}
                   >
-                    {t(labelKey)}
+                    {ciBusy ? t('detail.ciBusy') : t('detail.ciRebuild')}
                   </Button>
-                  {k === 'recon' ? (
-                    <div className="vh-phase-subs">
-                      {RECON_LOG_TABS.filter(([, , subId]) => {
-                        const rows = project.recon_subphases
-                        if (!rows) return true
-                        return rows.some((s) => s.id === subId)
-                      }).map(([sk, slabelKey, subId]) => {
-                        const done = Boolean(project.recon_subphases?.find((s) => s.id === subId)?.done)
-                        return (
-                          <Button
-                            key={sk}
-                            className="h-6 px-2 text-[11px]"
-                            variant={phaseFilter === sk ? 'default' : 'outline'}
-                            onClick={() => selectPhase(sk)}
-                          >
-                            {t(slabelKey)}
-                            {done ? ' ✓' : ' ○'}
-                          </Button>
-                        )
-                      })}
-                    </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={
+                      ciBusy ||
+                      project.code_intel_enabled !== true ||
+                      (project.code_intel_status !== 'ready' && project.code_intel_status !== 'stale')
+                    }
+                    title={t('detail.ciGraphTip')}
+                    onClick={() => {
+                      setActionError('')
+                      setCiBusy(true)
+                      void api
+                        .openCodeIntelUi(projectId)
+                        .then((out) => {
+                          if (out.builtin || !out.url) {
+                            setGraphOpen(true)
+                            return
+                          }
+                          window.open(out.url, '_blank', 'noopener,noreferrer')
+                        })
+                        .catch((e) => setActionError(formatApiError(e)))
+                        .finally(() => setCiBusy(false))
+                    }}
+                  >
+                    {t('detail.ciGraph')}
+                  </Button>
+                  {project.code_intel_status === 'stale' ? (
+                    <span className="text-xs text-amber-300">{t('detail.ciStale')}</span>
                   ) : null}
-                  {k === 'worker' ? (
-                    <div className="vh-phase-subs">
-                      {workerLogTabs(project, t).map(([sk, slabel]) => (
-                        <Button
-                          key={sk}
-                          className="h-6 px-2 text-[11px]"
-                          variant={phaseFilter === sk ? 'default' : 'outline'}
-                          onClick={() => selectPhase(sk)}
-                        >
-                          {slabel}
-                        </Button>
-                      ))}
-                    </div>
-                  ) : null}
-                  {k === 'reviewer' ? (
-                    <div className="vh-phase-subs">
-                      {(normalizeDynamicVerifyMode(project.dynamic_verify_mode, project.dynamic_verify_enabled) === 'lab'
-                        ? REVIEWER_LOG_TABS
-                        : REVIEWER_LOG_TABS.filter(([sk]) => sk !== 'reviewer-lab')
-                      ).map(([sk, slabelKey]) => (
-                        <Button
-                          key={sk}
-                          className="h-6 px-2 text-[11px]"
-                          variant={phaseFilter === sk ? 'default' : 'outline'}
-                          onClick={() => selectPhase(sk)}
-                        >
-                          {t(slabelKey)}
-                          {sk === 'reviewer-lab' ? (project.lab_setup_done ? ' ✓' : ' ○') : ''}
-                        </Button>
-                      ))}
-                    </div>
+                  {project.code_intel_status === 'degraded' && project.code_intel_error ? (
+                    <span className="text-xs text-red-300">{project.code_intel_error}</span>
                   ) : null}
                 </div>
-              ))}
-            </div>
-          </div>
-          <LiveLogPanel
-            events={events}
-            autoScroll
-            phaseFilter={phaseFilter}
-            hasOlder={hasOlder}
-            loadingOlder={loadingOlder}
-            revealLimit={revealLimit}
-            onLoadOlder={loadOlder}
-            atTopRef={atTopRef}
-            session={displaySession}
-            sessionCount={sessionCount}
-            phaseRunning={phaseRunning}
-            onSessionChange={(n) => {
-              followLiveRef.current = n == null || n >= sessionCountRef.current
-              const next = n ?? sessionCountRef.current
-              displaySessionRef.current = next
-              setDisplaySession(next)
-              setLogSession(n)
-            }}
-          />
-          {phaseFilter === 'code-intel' || phaseFilter === 'code_intel' ? (
-            <div className="mt-2 flex flex-wrap items-center gap-2">
-              {project.code_intel_enabled !== true ? (
-                <span className="text-xs text-muted-foreground">
-                  {t('detail.ciOff')}
-                </span>
               ) : null}
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={
-                  ciBusy ||
-                  project.code_intel_enabled !== true ||
-                  project.status === 'cancelled' ||
-                  project.status === 'error'
-                }
-                onClick={() => {
-                  setActionError('')
-                  setCiBusy(true)
-                  void api
-                    .rebuildCodeIntel(projectId)
-                    .then(() => api.getProject(projectId))
-                    .then((fresh) => {
-                      if (!fresh.notModified && !fresh.unchanged) applyRunChange(fresh)
-                    })
-                    .catch((e) => setActionError(formatApiError(e)))
-                    .finally(() => setCiBusy(false))
-                }}
-              >
-                {ciBusy ? t('detail.ciBusy') : t('detail.ciRebuild')}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                disabled={
-                  ciBusy ||
-                  project.code_intel_enabled !== true ||
-                  (project.code_intel_status !== 'ready' && project.code_intel_status !== 'stale')
-                }
-                title={t('detail.ciGraphTip')}
-                onClick={() => {
-                  setActionError('')
-                  setCiBusy(true)
-                  void api
-                    .openCodeIntelUi(projectId)
-                    .then((out) => {
-                      if (out.builtin || !out.url) {
-                        setGraphOpen(true)
-                        return
-                      }
-                      window.open(out.url, '_blank', 'noopener,noreferrer')
-                    })
-                    .catch((e) => setActionError(formatApiError(e)))
-                    .finally(() => setCiBusy(false))
-                }}
-              >
-                {t('detail.ciGraph')}
-              </Button>
-              {project.code_intel_status === 'stale' ? (
-                <span className="text-xs text-amber-300">{t('detail.ciStale')}</span>
-              ) : null}
-              {project.code_intel_status === 'degraded' && project.code_intel_error ? (
-                <span className="text-xs text-red-300">{project.code_intel_error}</span>
-              ) : null}
-            </div>
-          ) : (
-            <ConversationComposer
-              projectId={projectId}
-              logPhase={phaseFilter}
-              session={displaySession}
-              sessionCount={sessionCount}
-              projectStatus={project.status}
-              onRunningChange={setPhaseRunning}
-              onSent={() => {
-                followLiveRef.current = true
-                displaySessionRef.current = sessionCountRef.current
-                setDisplaySession(sessionCountRef.current)
-                setLogSession(null)
-                void api
-                  .getProject(projectId)
-                  .then((fresh) => {
-                    if (!fresh.notModified && !fresh.unchanged) applyRunChange(fresh)
-                  })
-                  .catch(() => undefined)
-              }}
-            />
-          )}
-          </CardContent>
-        </Card>
-      ) : tab === 'vulns' ? (
-        <>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Button
-              variant="outline"
-              title={t('detail.dedupTip')}
-              disabled={dedupBusy || (!selectedVulnIds.length && vulns.length === 0)}
-              onClick={() => {
-                const ids = selectedVulnIds.length ? selectedVulnIds : vulns.map((v) => v.id)
-                if (!ids.length) return
-                setActionError('')
-                setDedupBusy(true)
-                void api
-                  .requestVulnDedup(projectId, ids)
-                  .then(() => {
-                    setTab('logs')
-                    selectPhase('vuln_dedup')
-                  })
-                  .catch((e) => setActionError(formatApiError(e)))
-                  .finally(() => setDedupBusy(false))
-              }}
-            >
-              {dedupBusy ? t('detail.dedupBusy') : t('detail.dedup')}
-            </Button>
-            <Button
-              onClick={() => {
-                const ids = selectedVulnIds.length ? selectedVulnIds : vulns.map((v) => v.id)
-                if (!ids.length) return
-                void api
-                  .downloadVulns(ids)
-                  .then((blob) => saveBlob(blob, 'vulns.zip'))
-                  .catch(() => undefined)
-              }}
-              disabled={!selectedVulnIds.length && vulns.length === 0}
-            >
-              {t('vulns.batchDownload')}
-            </Button>
-          </div>
-          <Card className="gap-0 divide-y divide-border py-0">
-            <VulnGroupList
-              vulns={vulns}
-              activeId={detailVulnId}
-              selectedIds={selectedVulnIds}
-              emptyText={vulnsLoading ? t('detail.vulnsLoading') : t('detail.noVulns')}
-              onToggleSelect={(vid, checked) =>
-                setSelectedVulnIds((prev) => (checked ? [...prev, vid] : prev.filter((x) => x !== vid)))
-              }
-              onSelectVuln={setDetailVulnId}
-              projectKindById={new Map([[project.id, project.target_kind]])}
-            />
+            </CardContent>
           </Card>
-          <VulnDetailDialog
-            vulnId={detailVulnId}
-            onClose={() => setDetailVulnId(null)}
-            onSelectVuln={setDetailVulnId}
-            projectName={project.name}
-            dynamicVerifyMode={project.dynamic_verify_mode}
-            dynamicVerifyEnabled={project.dynamic_verify_enabled}
-            showProjectLink={false}
-            onUpdated={(detail) => {
-              setVulns((prev) =>
-                prev.map((v) =>
-                  v.id === detail.id
-                    ? {
-                        ...v,
-                        tracking_status: detail.tracking_status,
-                        evidence_level: detail.evidence_level,
-                        verifier_status: detail.verifier_status,
-                        verifier_verified_url: detail.verifier_verified_url,
-                      }
-                    : v,
-                ),
-              )
-            }}
-          />
-        </>
+          {!isCodeLog ? (
+            <Card className="min-w-0 gap-0 py-0">
+              <CardContent className="p-3">
+                <ConversationComposer
+                  projectId={projectId}
+                  logPhase={phaseFilter}
+                  session={displaySession}
+                  sessionCount={sessionCount}
+                  projectStatus={project.status}
+                  onRunningChange={setPhaseRunning}
+                  onSent={() => {
+                    followLiveRef.current = true
+                    displaySessionRef.current = sessionCountRef.current
+                    setDisplaySession(sessionCountRef.current)
+                    setLogSession(null)
+                    void api
+                      .getProject(projectId)
+                      .then((fresh) => {
+                        if (!fresh.notModified && !fresh.unchanged) applyRunChange(fresh)
+                      })
+                      .catch(() => undefined)
+                  }}
+                />
+              </CardContent>
+            </Card>
+          ) : null}
+        </ProjectDetailLayout>
+      ) : tab === 'vulns' ? (
+        <ProjectDetailLayout navigation={(
+          <ProjectDetailNav label={t('detail.nav.vulnStatus')}>
+            {VULN_FILTERS.map(([key, label]) => (
+              <ProjectDetailNavItem
+                key={key}
+                active={vulnFilter === key}
+                onClick={() => {
+                  setVulnFilter(key)
+                  const active = vulns.find(({ id }) => id === detailVulnId)
+                  if (active && key !== 'all' && classifyVuln(active.status) !== key) setDetailVulnId(null)
+                }}
+              >
+                <span className="flex-1">{t(label)}</span>
+                <span className="tabular-nums text-muted-foreground">{vulnCounts[key]}</span>
+              </ProjectDetailNavItem>
+            ))}
+          </ProjectDetailNav>
+        )}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-base font-semibold">{t('detail.tab.vulns')}</h2>
+              <div className="text-xs text-muted-foreground">
+                {t('detail.vulns.count', { n: visibleVulnIds.length })}
+                {checkedVulnIds.length ? ` · ${t('detail.vulns.selected', { n: checkedVulnIds.length })}` : ''}
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="outline"
+                title={t('detail.dedupTip')}
+                disabled={dedupBusy || batchVulnIds.length === 0}
+                onClick={() => {
+                  if (!batchVulnIds.length) return
+                  setActionError('')
+                  setDedupBusy(true)
+                  void api
+                    .requestVulnDedup(projectId, batchVulnIds)
+                    .then(() => {
+                      setTab('logs')
+                      selectPhase('vuln_dedup')
+                    })
+                    .catch((e) => setActionError(formatApiError(e)))
+                    .finally(() => setDedupBusy(false))
+                }}
+              >
+                {dedupBusy ? t('detail.dedupBusy') : t('detail.dedup')}
+              </Button>
+              <Button
+                onClick={() => {
+                  if (!batchVulnIds.length) return
+                  void api
+                    .downloadVulns(batchVulnIds)
+                    .then((blob) => saveBlob(blob, 'vulns.zip'))
+                    .catch(() => undefined)
+                }}
+                disabled={batchVulnIds.length === 0}
+              >
+                {t('vulns.batchDownload')}
+              </Button>
+            </div>
+          </div>
+          <div className="grid min-w-0 items-start gap-3 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+            <Card className="max-h-80 min-w-0 gap-0 divide-y divide-border overflow-auto py-0 md:max-h-[min(70dvh,42rem)]">
+              <VulnGroupList
+                vulns={vulns}
+                include={vulnFilter === 'all' ? undefined : includeVuln}
+                activeId={detailVulnId}
+                selectedIds={selectedVulnIds}
+                emptyText={vulnsLoading ? t('detail.vulnsLoading') : t('detail.noVulns')}
+                onToggleSelect={(vid, checked) =>
+                  setSelectedVulnIds((prev) => (checked ? [...prev, vid] : prev.filter((x) => x !== vid)))
+                }
+                onSelectVuln={selectVuln}
+                projectKindById={new Map([[project.id, project.target_kind]])}
+              />
+            </Card>
+            <div ref={vulnReaderRef} className="min-w-0 scroll-mt-20">
+              <VulnDetailDialog
+                inline
+                vulnId={detailVulnId}
+                onClose={() => setDetailVulnId(null)}
+                onSelectVuln={selectVuln}
+                projectName={project.name}
+                dynamicVerifyMode={project.dynamic_verify_mode}
+                dynamicVerifyEnabled={project.dynamic_verify_enabled}
+                showProjectLink={false}
+                onUpdated={(detail) => {
+                  setVulns((prev) =>
+                    prev.map((v) =>
+                      v.id === detail.id
+                        ? {
+                            ...v,
+                            status: detail.status,
+                            tracking_status: detail.tracking_status,
+                            evidence_level: detail.evidence_level,
+                            verifier_status: detail.verifier_status,
+                            verifier_verified_url: detail.verifier_verified_url,
+                          }
+                        : v,
+                    ),
+                  )
+                }}
+              />
+            </div>
+          </div>
+        </ProjectDetailLayout>
       ) : null}
     </div>
   )

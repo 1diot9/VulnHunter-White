@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Label } from '@/components/ui/label'
 import { cn } from '@/lib/utils'
@@ -107,6 +108,7 @@ type Props = {
   /** Historical-vuln recon must be on before bypass can be checked. */
   oldVulnEnabled?: boolean
   onChange: (next: MiningPathValue) => void
+  onMissingRecon: (id: ReconOptionId) => void
   disabled?: boolean
 }
 
@@ -119,6 +121,7 @@ export function MiningPathSelect({
   markEnabled = true,
   oldVulnEnabled = true,
   onChange,
+  onMissingRecon,
   disabled = false,
 }: Props) {
   const { t } = useI18n()
@@ -140,7 +143,7 @@ export function MiningPathSelect({
     unconstrainedEnabled,
   }
 
-  const togglePath = (id: MiningPathId, next: boolean) => {
+  const togglePath = (id: MiningPathId, next: boolean, cancel?: () => void) => {
     const onNow =
       id === 'heuristic'
         ? heuristicEnabled
@@ -150,17 +153,29 @@ export function MiningPathSelect({
             ? bypassEnabled
             : unconstrainedEnabled
     if (next === onNow) return
+    if (next) {
+      const missingRecon = id === 'heuristic' && !markEnabled ? 'mark'
+        : id === 'bypass' && !oldVulnEnabled ? 'old_vulns'
+        : null
+      if (missingRecon) {
+        cancel?.()
+        onMissingRecon(missingRecon)
+        return
+      }
+    }
     const applied = applyMiningPathToggle(current, id, { markEnabled, oldVulnEnabled })
     if (applied) onChange(applied)
   }
-  const setHeuristic = (next: boolean) => togglePath('heuristic', next)
   const setLite = (next: boolean) => {
     if (!heuristicEnabled) return
     emit({ heuristicLite: next })
   }
   const setFast = (next: boolean) => togglePath('fast', next)
-  const setBypass = (next: boolean) => togglePath('bypass', next)
   const setUnconstrained = (next: boolean) => togglePath('unconstrained', next)
+  const hintClass = (unavailable: boolean) => cn(
+    'mt-0.5 block text-xs font-normal leading-relaxed',
+    unavailable ? 'text-yellow-300' : 'text-muted-foreground',
+  )
 
   return (
     <div className="space-y-2">
@@ -169,22 +184,20 @@ export function MiningPathSelect({
         <Checkbox
           className="mt-0.5"
           checked={heuristicEnabled}
-          disabled={disabled || !markEnabled}
-          onCheckedChange={(checked) => setHeuristic(checked === true)}
+          disabled={disabled}
+          aria-disabled={disabled || !markEnabled}
+          onCheckedChange={(checked, event) => togglePath('heuristic', checked, event.cancel)}
         />
         <span className="min-w-0">
           <span className="font-medium">{t('comp.mine.heuristic')}</span>
-          <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground">
+          <span className={hintClass(disabled || !markEnabled)}>
             {markEnabled ? t('comp.mine.heuristicHint') : t('comp.mine.heuristicNeedMark')}
           </span>
         </span>
       </Label>
       <Label
         className={cn(
-          'items-start rounded-md border px-2 py-1.5 font-normal',
-          heuristicEnabled && heuristicLite
-            ? 'border-amber-300 bg-amber-400/15'
-            : 'border-dashed border-amber-300/80',
+          'items-start pl-6 font-normal',
           (!heuristicEnabled || disabled) && 'opacity-60',
         )}
       >
@@ -196,7 +209,7 @@ export function MiningPathSelect({
         />
         <span className="min-w-0">
           <span className="font-medium">{t('flow.preview.liteBox')}</span>
-          <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground">
+          <span className={hintClass(disabled || !heuristicEnabled)}>
             {t('comp.mine.liteHint')}
           </span>
         </span>
@@ -210,7 +223,7 @@ export function MiningPathSelect({
         />
         <span className="min-w-0">
           <span className="font-medium">{t('mining.fast')}</span>
-          <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground">
+          <span className={hintClass(disabled)}>
             {t('comp.mine.fastHint')}
           </span>
         </span>
@@ -219,12 +232,13 @@ export function MiningPathSelect({
         <Checkbox
           className="mt-0.5"
           checked={bypassEnabled}
-          disabled={disabled || !oldVulnEnabled}
-          onCheckedChange={(checked) => setBypass(checked === true)}
+          disabled={disabled}
+          aria-disabled={disabled || !oldVulnEnabled}
+          onCheckedChange={(checked, event) => togglePath('bypass', checked, event.cancel)}
         />
         <span className="min-w-0">
           <span className="font-medium">{t('mining.bypass')}</span>
-          <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground">
+          <span className={hintClass(disabled || !oldVulnEnabled)}>
             {oldVulnEnabled ? t('comp.mine.bypassHint') : t('comp.mine.bypassNeedOld')}
           </span>
         </span>
@@ -238,7 +252,7 @@ export function MiningPathSelect({
         />
         <span className="min-w-0">
           <span className="font-medium">{t('mining.unconstrained')}</span>
-          <span className="mt-0.5 block text-xs font-normal leading-relaxed text-muted-foreground">
+          <span className={hintClass(disabled)}>
             {t('comp.mine.unconstHint')}
           </span>
         </span>
@@ -252,6 +266,7 @@ type ReconProps = {
   oldVulnEnabled: boolean
   markEnabled: boolean
   onChange: (id: ReconOptionId) => void
+  attention?: { id: ReconOptionId; count: number } | null
   disabled?: boolean
 }
 
@@ -260,11 +275,25 @@ export function ReconOptionSelect({
   oldVulnEnabled,
   markEnabled,
   onChange,
+  attention,
   disabled = false,
 }: ReconProps) {
   const { t } = useI18n()
+  const attentionRef = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    if (attention) attentionRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [attention])
+
   const row = (id: ReconOptionId, checked: boolean, title: string, hint: string) => (
-    <Label key={id} className="items-start font-normal">
+    <Label key={id} className="relative items-start font-normal">
+      {attention?.id === id && (
+        <span
+          key={attention.count}
+          ref={attentionRef}
+          aria-hidden="true"
+          className="vh-attn pointer-events-none absolute inset-0 rounded-md [--vh-attn-color:var(--color-sky-400)]"
+        />
+      )}
       <Checkbox
         className="mt-0.5"
         checked={checked}

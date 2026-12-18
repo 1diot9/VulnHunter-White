@@ -101,6 +101,7 @@ function VulnRow({
         <button
           type="button"
           className="min-w-0 flex-1 cursor-pointer text-left hover:underline"
+          aria-current={active ? 'true' : undefined}
           onClick={() => onSelectVuln(v.id)}
         >
           {titleBlock}
@@ -135,6 +136,7 @@ export default function VulnGroupList({
   projectNameById,
   projectKindById,
   tierFilter = 'all',
+  include,
   emptyText,
   expandAll = false,
 }: {
@@ -146,14 +148,15 @@ export default function VulnGroupList({
   projectNameById?: Map<number, string>
   projectKindById?: Map<number, string>
   tierFilter?: VulnTierFilter
+  include?: (vuln: Vuln) => boolean
   emptyText?: string
   expandAll?: boolean
 }) {
   const { t } = useI18n()
   const empty = emptyText ?? t('comp.group.empty')
   const groups = useMemo(
-    () => filterVulnGroups(groupVulnsByRootCause(vulns), tierFilter),
-    [vulns, tierFilter],
+    () => filterVulnGroups(groupVulnsByRootCause(vulns), tierFilter, include),
+    [vulns, tierFilter, include],
   )
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
 
