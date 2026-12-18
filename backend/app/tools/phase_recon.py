@@ -11,7 +11,7 @@ import yaml
 from ..models import FileWeight, Project, SessionLocal, Source
 from ..services.ingest import INDEX_SKIP_NAMES, SOURCE_EXTS, expand_file_index, normalize_source_ext
 from ..services.old_vuln_crawl import save_crawl_spec
-from ..services.paths import docs_dir, old_vulns_dir
+from ..services.paths import docs_dir, old_vulns_dir, workspace_dir
 from . import ToolSpec, registry
 from .common import (
     _default_fix_status,
@@ -182,6 +182,7 @@ def recon_option_flags(project_id: int | None = None, proj: Any | None = None) -
 def _recon_subphase_rows(
     *,
     map_done: bool,
+    attack_done: bool,
     ext_done: bool,
     old_done: bool,
     mark_done: bool,
@@ -286,10 +287,9 @@ def recon_gates_status(project_id: int, flags: dict[str, bool] | None = None) ->
             )
     if mark_on and unmarked > 0:
         errors.append(f"仍有 {unmarked}/{total} 个文件未标记权重（可用 MarkWeight/MarkSkip）")
-    if mark_on and coverage_pending:
-        errors.append("已点名业务 jar 仍在反编译或尚未入库定权；盖章可继续处理已有文件")
     subphases = _recon_subphase_rows(
         map_done=map_done,
+        attack_done=attack_done,
         ext_done=ext_done,
         old_done=old_done,
         mark_done=mark_done,
@@ -1429,6 +1429,7 @@ def register_recon_tools() -> None:
             handler=_write_old_vuln,
         )
     )
+    registry.set_group("")
 
 
 register_recon_tools()
