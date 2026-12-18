@@ -6,6 +6,7 @@ import sqlite3
 import threading
 from datetime import timedelta
 
+import pytest
 from sqlalchemy.exc import OperationalError
 
 from app.agent.compression import (
@@ -1640,8 +1641,8 @@ def test_next_reviewer_step_reviews_when_dynamic_off(tmp_env, project):
     assert pipeline._next_reviewer_step(project, pending=0) == "review"
 
 
-def test_next_reviewer_step_reviews_before_lab_when_manual_prompt(tmp_env, project):
-    from app.services.lab import lab_setup_finished
+def test_next_reviewer_step_skips_auto_lab_when_manual_prompt(tmp_env, project):
+    from app.services.lab import lab_setup_finished, load_env
 
     _enable_dynamic_verify(project)
     models = tmp_env["models"]
@@ -1653,12 +1654,13 @@ def test_next_reviewer_step_reviews_before_lab_when_manual_prompt(tmp_env, proje
         proj.manual_lab_prompt = "http://127.0.0.1:8080"
         db.commit()
     assert pipeline._next_reviewer_step(project, pending=1) == "review"
-    assert pipeline._next_reviewer_step(project, pending=0) == "lab"
+    assert pipeline._next_reviewer_step(project, pending=0) == "review"
+    assert lab_setup_finished(project) is True
+    assert load_env(project)["lab_kind"] == "manual"
 
 
-def test_run_reviewer_lab_does_not_skip_docker_when_manual_prompt(tmp_env, project, monkeypatch):
-    from app.agent.loop import LoopResult
-    from app.services.lab import lab_setup_finished
+def test_run_reviewer_lab_skips_auto_setup_when_manual_prompt(tmp_env, project, monkeypatch):
+    from app.services.lab import lab_setup_finished, load_env
 
     _enable_dynamic_verify(project)
     models = tmp_env["models"]
@@ -1669,20 +1671,13 @@ def test_run_reviewer_lab_does_not_skip_docker_when_manual_prompt(tmp_env, proje
         proj.manual_lab_prompt = "http://192.168.1.8:8080"
         db.commit()
 
-    called = {"loop": 0}
+    def unexpected_loop(**kwargs):
+        pytest.fail("manual lab must skip the automatic setup agent")
 
-    class FakeLoop:
-        def __init__(self, **kwargs):  # noqa: ANN003, ARG002
-            called["loop"] += 1
-
-        def run(self) -> LoopResult:
-            return LoopResult(ok=False, cancelled=True, stop_reason="cancelled")
-
-    monkeypatch.setattr(pipeline, "AgentLoop", FakeLoop)
-    monkeypatch.setattr(pipeline, "resolve_llm", lambda role, **kwargs: object())
+    monkeypatch.setattr(pipeline, "AgentLoop", unexpected_loop)
     pipeline._run_reviewer_lab(project)
-    assert called["loop"] == 1
-    assert lab_setup_finished(project) is False
+    assert lab_setup_finished(project) is True
+    assert load_env(project)["status"] == "skipped"
 
 
 def test_run_reviewer_lab_reuses_ready_env_without_agent(tmp_env, project, monkeypatch):

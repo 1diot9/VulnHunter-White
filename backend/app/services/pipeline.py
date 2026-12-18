@@ -4571,7 +4571,8 @@ def _run_recon(project_id: int) -> None:
                         phase="recon-source-ext",
                     )
         else:
-            live_log.system(project_id, "未启用扩展名侦察，跳过扩展名预筛选", phase="recon")
+            if not flags["source_ext"]:
+                live_log.system(project_id, "未启用扩展名侦察，跳过扩展名预筛选", phase="recon")
 
         if _maybe_mark_recon_done(project_id):
             return

@@ -2310,7 +2310,10 @@ def test_phase_control_endpoints(tmp_env, project, monkeypatch):
         if t2 is not None:
             t2.join(timeout=5)
         gone = client.post(f"/api/projects/{project}/phases/worker/pause")
-        assert gone.status_code == 404
+        # The SPA's catch-all GET route can match the path when a build exists.
+        assert gone.status_code in (404, 405)
+        if gone.status_code == 405:
+            assert gone.headers["allow"] == "GET"
 
 
 def test_lab_setup_retry_api(tmp_env, project, monkeypatch):
@@ -2535,6 +2538,7 @@ def test_project_phase_reports_are_paged(tmp_env, project):
         path = rounds / f"round-{n}.md"
         path.write_text(f"## 第{n}轮审计报告\n\n审计了第 {n} 个目标。\n", encoding="utf-8")
         os.utime(path, (base_ts + n, base_ts + n))
+    (rounds / "fast-round-1.md").write_text("快速扫描报告。\n", encoding="utf-8")
 
     with TestClient(app) as client:
         body = client.get(
