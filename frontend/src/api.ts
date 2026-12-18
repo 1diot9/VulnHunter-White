@@ -967,6 +967,40 @@ function filenameFromDisposition(header: string | null, fallback: string): strin
   return (plain?.[1] || plain?.[2] || fallback).trim()
 }
 
+export type CatalogAgent = {
+  key: string
+  name: string
+  group: string
+  summary: string
+  prompt_file: string
+  customized: boolean
+  shared_with: string[]
+  title: string
+  excerpt: string
+  llm_role: string
+  tools: string[]
+}
+
+export type CatalogAgentDetail = CatalogAgent & {
+  prompt: string
+  appendices: string[]
+}
+
+export type CatalogToolParamSchema = {
+  type?: string
+  properties?: Record<string, { type?: string; description?: string }>
+  required?: string[]
+}
+
+export type CatalogTool = {
+  name: string
+  description: string
+  group: string
+  parallel_safe: boolean
+  roles: string[]
+  parameters: CatalogToolParamSchema
+}
+
 export const api = {
   listProjects: (query?: ProjectListQuery, opts?: { etag?: string }) => {
     const params = new URLSearchParams()
@@ -1577,4 +1611,17 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ remove_stopped: removeStopped }),
     }),
+  listAgents: () => request<CatalogAgent[]>('/api/agents'),
+  getAgent: (key: string) => request<CatalogAgentDetail>(`/api/agents/${encodeURIComponent(key)}`),
+  saveAgentPrompt: (key: string, text: string) =>
+    request<CatalogAgentDetail>(`/api/agents/${encodeURIComponent(key)}/prompt`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text }),
+    }),
+  resetAgentPrompt: (key: string) =>
+    request<CatalogAgentDetail>(`/api/agents/${encodeURIComponent(key)}/prompt/reset`, {
+      method: 'POST',
+    }),
+  listTools: () => request<CatalogTool[]>('/api/tools'),
 }

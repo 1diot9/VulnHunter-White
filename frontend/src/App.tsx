@@ -13,6 +13,8 @@ const VulnsPage = lazy(() => import('./pages/VulnsPage'))
 const VerifierConsentPage = lazy(() => import('./pages/VerifierConsentPage'))
 const ContainersPage = lazy(() => import('./pages/ContainersPage'))
 const DiscoverPage = lazy(() => import('./pages/DiscoverPage'))
+const AgentsPage = lazy(() => import('./pages/AgentsPage'))
+const ToolsPage = lazy(() => import('./pages/ToolsPage'))
 
 function RouteFallback() {
   const { t } = useI18n()
@@ -40,6 +42,8 @@ export default function App() {
                 <Route path="/vulns/:id" element={<VulnsPage />} />
                 <Route path="/verifier-consent" element={<VerifierConsentPage />} />
                 <Route path="/containers" element={<ContainersPage />} />
+                <Route path="/agents" element={<AgentsPage />} />
+                <Route path="/tools" element={<ToolsPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
               </Route>
               <Route path="*" element={<Navigate to="/" replace />} />
