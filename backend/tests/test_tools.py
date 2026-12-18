@@ -16,15 +16,15 @@ def _ctx(project_id: int, role: str, **kwargs) -> ToolContext:
 
 _ATTACK_SURFACE_HEADINGS = (
     "审计对象与基线",
-    "部署组件清单",
-    "端口与监听器清单",
-    "服务与协议清单",
-    "HTTP/Web 接口目录",
-    "非 HTTP 远程调用清单",
-    "管理面与运行时控制面",
-    "内部通信、回调和集群面",
-    "动态注册与条件入口",
-    "攻击面总表",
+    "部署组件概览",
+    "端口与监听概览",
+    "服务与协议概览",
+    "HTTP/Web 攻击面概览",
+    "非 HTTP 远程调用概览",
+    "管理面与运行时控制面概览",
+    "内部通信、回调与集群面概览",
+    "动态注册与条件入口概览",
+    "攻击面统计总表",
     "待确认项",
     "后续审计方向建议",
 )
@@ -33,7 +33,9 @@ _ATTACK_SURFACE_HEADINGS = (
 def _write_attack_surface(project_id: int, *, complete: bool = True) -> None:
     docs = docs_dir(project_id)
     docs.mkdir(parents=True, exist_ok=True)
-    body = "# 攻击面梳理\n\n" + "\n\n".join(f"## {heading}\n\n- 测试证据\n" for heading in _ATTACK_SURFACE_HEADINGS)
+    body = "# 攻击面梳理\n\n" + "\n\n".join(
+        f"## {heading}\n\n- 测试证据" for heading in _ATTACK_SURFACE_HEADINGS
+    )
     (docs / "attack-surface.md").write_text(body + "\n", encoding="utf-8")
     marker = workspace_dir(project_id) / "attack-surface.complete"
     if complete:
@@ -223,7 +225,7 @@ def test_finish_attack_surface_validates_sections_and_persists(tmp_env, project)
     (docs / "attack-surface.md").write_text("# 攻击面梳理\n\n## 审计对象与基线\n", encoding="utf-8")
     rejected = registry.dispatch(_ctx(project, "recon_attack_surface"), "FinishAttackSurface", {})
     assert rejected["ok"] is False
-    assert "部署组件清单" in rejected["error"]
+    assert "部署组件概览" in rejected["error"]
     assert recon_attack_surface_ready(project) is False
 
     _write_attack_surface(project, complete=False)
@@ -231,6 +233,33 @@ def test_finish_attack_surface_validates_sections_and_persists(tmp_env, project)
     assert accepted["ok"] is True
     assert recon_attack_surface_ready(project) is True
     assert (workspace_dir(project) / "attack-surface.complete").is_file()
+
+
+def test_finish_attack_surface_only_checks_section_presence(tmp_env, project):
+    docs = docs_dir(project)
+    docs.mkdir(parents=True, exist_ok=True)
+    body = "# 攻击面梳理\n\n" + "\n\n".join(f"### {heading}" for heading in _ATTACK_SURFACE_HEADINGS)
+    (docs / "attack-surface.md").write_text(body, encoding="utf-8")
+
+    accepted = registry.dispatch(_ctx(project, "recon_attack_surface"), "FinishAttackSurface", {})
+
+    assert accepted["ok"] is True
+
+
+def test_finish_attack_surface_accepts_legacy_headings(tmp_env, project):
+    from app.tools.phase_recon import _ATTACK_SURFACE_LEGACY_SECTIONS
+
+    docs = docs_dir(project)
+    docs.mkdir(parents=True, exist_ok=True)
+    sections = []
+    for heading in _ATTACK_SURFACE_HEADINGS:
+        legacy = _ATTACK_SURFACE_LEGACY_SECTIONS.get(heading, (heading,))[0]
+        sections.append(f"## {legacy}\n\n- 测试证据")
+    (docs / "attack-surface.md").write_text("# 攻击面梳理\n\n" + "\n\n".join(sections), encoding="utf-8")
+
+    accepted = registry.dispatch(_ctx(project, "recon_attack_surface"), "FinishAttackSurface", {})
+
+    assert accepted["ok"] is True
 
 
 def test_attack_surface_acl_is_recon_only_and_read_only(tmp_env, project):

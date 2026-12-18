@@ -2,5 +2,6 @@
 停止原因：${stop_reason}
 错误信息：${error}
 
-请 Read docs/attack-surface.md 与已有侦察产物，保留已确认证据，继续补全攻击面文档。
-只做攻击面枚举，不做漏洞判定、利用验证或 PoC。全部 12 节齐全并交叉核对后调用 FinishAttackSurface。
+请 Read docs/attack-surface.md 与已有侦察产物，保留关键证据，继续补全攻击面概览、统计总表和待确认项。
+不要把接口、参数、枚举或调用细节扩写成全量清单；每组只保留少量代表入口，具体分析留给挖掘阶段。
+只做攻击面概览和统计，不做漏洞判定、利用验证或 PoC。12 节齐全后调用 FinishAttackSurface，不要求穷尽。

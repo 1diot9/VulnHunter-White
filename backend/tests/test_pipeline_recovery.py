@@ -48,15 +48,15 @@ def _mark_all_weighted(project: int) -> None:
     (docs / "auth.md").write_text("# auth\n", encoding="utf-8")
     headings = (
         "审计对象与基线",
-        "部署组件清单",
-        "端口与监听器清单",
-        "服务与协议清单",
-        "HTTP/Web 接口目录",
-        "非 HTTP 远程调用清单",
-        "管理面与运行时控制面",
-        "内部通信、回调和集群面",
-        "动态注册与条件入口",
-        "攻击面总表",
+        "部署组件概览",
+        "端口与监听概览",
+        "服务与协议概览",
+        "HTTP/Web 攻击面概览",
+        "非 HTTP 远程调用概览",
+        "管理面与运行时控制面概览",
+        "内部通信、回调与集群面概览",
+        "动态注册与条件入口概览",
+        "攻击面统计总表",
         "待确认项",
         "后续审计方向建议",
     )
@@ -573,7 +573,7 @@ def _write_recon_docs(project: int) -> None:
     (docs / "code-map.md").write_text("# 地图\n入口在 Main.java。\n", encoding="utf-8")
     (docs / "auth.md").write_text("# 鉴权\nJWT 过滤器。\n", encoding="utf-8")
     (docs / "attack-surface.md").write_text(
-        "# 攻击面梳理\n\n## 攻击面总表\n\n| 攻击面 ID | 类别 | 入口 |\n|---|---|---|\n| AS-1 | 对外 Web 服务 | POST /login |\n",
+        "# 攻击面梳理\n\n## 攻击面统计总表\n\n| 攻击面类别 | 数量 | 代表证据 |\n|---|---|---|\n| 对外 Web 服务 | 1 | POST /login |\n",
         encoding="utf-8",
     )
 
@@ -683,6 +683,9 @@ def test_worker_prior_block_injects_recon_and_recent_rounds(tmp_env, project):
     assert "JWT 过滤器" in block
     assert "docs/attack-surface.md" in block
     assert "POST /login" in block
+    assert "概览与统计" in block
+    assert "不是全量接口 / 参数清单" in block
+    assert "由挖掘阶段展开" in block
     assert "不限制你继续探索" in block
     assert "不要重复已尝试路径" in block
     assert "### 第 3 轮 ·" in block
@@ -948,6 +951,37 @@ def test_run_recon_skips_disabled_subphases(tmp_env, project, monkeypatch):
     assert order == ["map", "attack"]
 
 
+def test_run_recon_stops_when_recon_options_change(tmp_env, project, monkeypatch):
+    from app.models import Project, SessionLocal
+
+    with SessionLocal() as db:
+        proj = db.get(Project, project)
+        proj.recon_source_ext_enabled = False
+        proj.recon_old_vuln_enabled = False
+        proj.recon_mark_enabled = False
+        db.commit()
+
+    order: list[str] = []
+    monkeypatch.setattr(pipeline, "_maybe_mark_recon_done", lambda pid: False)
+    monkeypatch.setattr(pipeline, "recon_map_ready", lambda pid: False)
+    monkeypatch.setattr(pipeline, "recon_attack_surface_ready", lambda pid: False)
+
+    def fake_map(pid, cancel):
+        order.append("map")
+        pipeline._bump_phase_generation(pid, "recon")
+        return True
+
+    monkeypatch.setattr(pipeline, "_run_recon_map", fake_map)
+    monkeypatch.setattr(
+        pipeline,
+        "_run_recon_attack_surface",
+        lambda pid, cancel: order.append("attack") or True,
+    )
+
+    pipeline._run_recon(project)
+    assert order == ["map"]
+
+
 def test_run_recon_does_not_skip_ahead_when_map_fails(tmp_env, project, monkeypatch):
     order: list[str] = []
     monkeypatch.setattr(pipeline, "_maybe_mark_recon_done", lambda pid: False)
@@ -1075,6 +1109,175 @@ def test_ensure_workers_waits_for_recon_and_code_intel(tmp_env, project, monkeyp
     assert started
     assert all(name.startswith("vh-worker-") for name in started)
     assert len(out) == len(started)
+
+
+def test_ensure_recon_marking_starts_when_old_vuln_recon_disabled(tmp_env, project, monkeypatch):
+    from app.models import Project, SessionLocal
+
+    with SessionLocal() as db:
+        proj = db.get(Project, project)
+        proj.status = "auditing"
+        proj.phase = "worker"
+        proj.recon_done = False
+        proj.recon_mark_enabled = True
+        proj.recon_old_vuln_enabled = False
+        db.commit()
+
+    started: list[str] = []
+
+    class FakeThread:
+        def __init__(self, *args, **kwargs):  # noqa: ANN002, ARG002
+            self._alive = False
+            self.name = kwargs.get("name") or ""
+
+        def is_alive(self) -> bool:
+            return self._alive
+
+        def start(self) -> None:
+            self._alive = True
+            started.append(self.name)
+
+    monkeypatch.setattr(pipeline.threading, "Thread", FakeThread)
+    monkeypatch.setattr(pipeline, "has_unmarked_files", lambda pid: True)
+    pipeline._ensure_recon_marking(project)
+    assert any(name.startswith("vh-recon-mark-") for name in started)
+
+
+def test_unconstrained_worker_starts_first_round_when_old_vuln_recon_disabled(
+    tmp_env, project, monkeypatch
+):
+    from app.agent.loop import LoopResult
+    from app.models import PhaseRun, Project, SessionLocal
+
+    with SessionLocal() as db:
+        proj = db.get(Project, project)
+        proj.recon_done = True
+        proj.status = "auditing"
+        proj.phase = "worker"
+        proj.heuristic_enabled = False
+        proj.fast_enabled = False
+        proj.bypass_enabled = False
+        proj.unconstrained_enabled = True
+        proj.unconstrained_done = False
+        proj.recon_source_ext_enabled = False
+        proj.recon_old_vuln_enabled = False
+        proj.recon_mark_enabled = False
+        proj.code_intel_enabled = False
+        db.commit()
+
+    assert pipeline.recon_old_vulns_ready(project) is False
+
+    class OneShotCancel:
+        def __init__(self) -> None:
+            self.stopped = False
+
+        def is_set(self) -> bool:
+            return self.stopped
+
+        def wait(self, timeout: float | None = None) -> bool:
+            self.stopped = True
+            return True
+
+    captured: dict[str, object] = {}
+
+    class FakeLoop:
+        def __init__(self, **kwargs):  # noqa: ANN003
+            captured.update(kwargs)
+            self.state: dict[str, object] = {}
+            captured["loop"] = self
+
+        def run(self) -> LoopResult:
+            with SessionLocal() as db:
+                proj = db.get(Project, project)
+                proj.unconstrained_done = True
+                db.commit()
+            return LoopResult(ok=True, stop_reason="stop_when", state={"round_finished": True})
+
+    monkeypatch.setattr(pipeline, "_unconstrained_loop_cancel", lambda pid: OneShotCancel())
+    monkeypatch.setattr(pipeline, "AgentLoop", FakeLoop)
+    pipeline._run_unconstrained_worker_loop(project, "unconstrained-test")
+
+    assert captured["role"] == "unconstrained_worker"
+    assert captured["phase"] == "unconstrained-worker"
+    assert captured["worker_id"] == "unconstrained-test"
+    assert captured["loop"].state["round_id"] == 1
+    with SessionLocal() as db:
+        runs = (
+            db.query(PhaseRun)
+            .filter(
+                PhaseRun.project_id == project,
+                PhaseRun.phase == "unconstrained-worker",
+            )
+            .all()
+        )
+        assert len(runs) == 1
+        assert runs[0].status == "completed"
+
+
+def test_heuristic_worker_starts_round_when_old_vuln_recon_disabled(tmp_env, project, monkeypatch):
+    from app.agent.loop import LoopResult
+    from app.models import FileWeight, PhaseRun, Project, SessionLocal
+
+    build_file_index(project)
+    with SessionLocal() as db:
+        for fw in db.query(FileWeight).filter(FileWeight.project_id == project).all():
+            if not fw.skipped:
+                fw.weight = 80
+                fw.audited = False
+        proj = db.get(Project, project)
+        proj.recon_done = True
+        proj.status = "auditing"
+        proj.phase = "worker"
+        proj.heuristic_enabled = True
+        proj.fast_enabled = False
+        proj.bypass_enabled = False
+        proj.unconstrained_enabled = False
+        proj.recon_mark_enabled = True
+        proj.recon_old_vuln_enabled = False
+        proj.code_intel_enabled = False
+        db.commit()
+
+    assert pipeline.recon_old_vulns_ready(project) is False
+
+    class OneShotCancel:
+        def __init__(self) -> None:
+            self.stopped = False
+
+        def is_set(self) -> bool:
+            return self.stopped
+
+        def wait(self, timeout: float | None = None) -> bool:
+            self.stopped = True
+            return True
+
+    captured: dict[str, object] = {}
+
+    class FakeLoop:
+        def __init__(self, **kwargs):  # noqa: ANN003
+            captured.update(kwargs)
+            self.state: dict[str, object] = {}
+            captured["loop"] = self
+
+        def run(self) -> LoopResult:
+            return LoopResult(ok=True, stop_reason="stop_when", state={"round_finished": True})
+
+    monkeypatch.setattr(pipeline, "AgentLoop", FakeLoop)
+    monkeypatch.setattr(pipeline, "_finish_worker_round", lambda *args, **kwargs: "interrupt")
+    pipeline._run_worker_loop_inner(project, "worker-test", OneShotCancel())
+
+    assert captured["role"] == "worker"
+    assert captured["phase"] == "worker"
+    assert captured["worker_id"] == "worker-test"
+    assert captured["loop"].state["round_id"] == 1
+    with SessionLocal() as db:
+        runs = (
+            db.query(PhaseRun)
+            .filter(PhaseRun.project_id == project, PhaseRun.phase == "worker")
+            .all()
+        )
+        assert len(runs) == 1
+        run_id = runs[0].id
+    pipeline._finish_phase_run(run_id, "completed")
 
 
 def test_ensure_bypass_prepare_waits_for_old_vulns(tmp_env, project):

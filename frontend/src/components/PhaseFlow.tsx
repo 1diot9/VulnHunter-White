@@ -85,6 +85,8 @@ type FlowState = {
   bypassDone?: number
   unconstrainedEnabled?: boolean
   unconstrainedDone?: boolean
+  unconstrainedRunning?: boolean
+  unconstrainedRounds?: number
   heuristicStopped?: boolean
   fastStopped?: boolean
   bypassStopped?: boolean
@@ -162,7 +164,8 @@ function bypassTone(s: FlowState): Tone {
 function unconstrainedTone(s: FlowState): Tone {
   if (s.unconstrainedEnabled !== true) return 'neutral'
   if (unconstrainedFinished(s)) return 'success'
-  if (s.phase === 'worker' || s.status === 'auditing' || miningPrereqs(s)) return 'info'
+  if (s.status === 'paused') return 'neutral'
+  if (s.unconstrainedRunning === true && (s.unconstrainedRounds ?? 0) > 0) return 'info'
   return 'neutral'
 }
 
@@ -322,6 +325,8 @@ export default function PhaseFlow({
   bypassDone,
   unconstrainedEnabled,
   unconstrainedDone,
+  unconstrainedRunning,
+  unconstrainedRounds,
   heuristicStopped,
   fastStopped,
   bypassStopped,
@@ -363,6 +368,8 @@ export default function PhaseFlow({
     bypassDone,
     unconstrainedEnabled,
     unconstrainedDone,
+    unconstrainedRunning,
+    unconstrainedRounds,
     heuristicStopped,
     fastStopped,
     bypassStopped,
@@ -435,12 +442,21 @@ export default function PhaseFlow({
       }
       if (state.unconstrainedEnabled === true) {
         const done = unconstrainedFinished(state)
+        const running = state.unconstrainedRunning === true
+        const rounds = state.unconstrainedRounds ?? 0
+        let status = ''
+        if (done) status = ' ✓'
+        else if (state.status === 'paused') status = t('flow.badge.paused')
+        else if (running && rounds === 0) status = t('flow.badge.waitingFirstRound')
+        else if (running) status = t('flow.badge.mining')
+        else if (rounds > 0) status = t('flow.badge.resumable')
+        else status = t('flow.badge.notStarted')
         items.push({
           id: 'unconstrained',
           node: (
             <Badge variant={badgeVariant(unconstrainedTone(state))}>
               {t('mining.unconstrained')}
-              {done ? ' ✓' : ''}
+              {status}
             </Badge>
           ),
         })

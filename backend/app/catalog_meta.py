@@ -44,7 +44,7 @@ AGENTS: tuple[AgentMeta, ...] = (
         "recon_attack_surface",
         "攻击面梳理",
         "侦察",
-        "枚举端口、服务、协议、接口、管理面、回调与动态入口，形成攻击面文档。",
+        "统计端口、服务、协议、接口、管理面、回调与动态入口，形成攻击面概览；接口级细节由挖掘阶段展开。",
         "recon-attack-surface.md",
         (_KIND,),
     ),

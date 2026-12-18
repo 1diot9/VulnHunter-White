@@ -233,6 +233,25 @@ def test_generation_cancel_only_old_loop(tmp_env, project):
     assert nxt.is_set() is False
 
 
+def test_unconstrained_worker_running_only_matches_unconstrained_threads(tmp_env, project):
+    class FakeThread:
+        def __init__(self, name: str, alive: bool) -> None:
+            self.name = name
+            self._alive = alive
+
+        def is_alive(self) -> bool:
+            return self._alive
+
+    pipeline._threads[project] = [
+        FakeThread("vh-worker-1", True),
+        FakeThread("vh-fast-1", True),
+        FakeThread("vh-unconstrained-test", False),
+    ]
+    assert pipeline.unconstrained_worker_running(project) is False
+    pipeline._threads[project].append(FakeThread("vh-unconstrained-live", True))
+    assert pipeline.unconstrained_worker_running(project) is True
+
+
 def test_event_matches_mine_excludes_fix():
     assert event_matches_phase({"phase": "worker"}, "mine")
     assert not event_matches_phase({"phase": "fix"}, "mine")

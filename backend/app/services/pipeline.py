@@ -550,6 +550,11 @@ def note_mining_paths_changed(
     )
 
 
+def note_recon_options_changed(project_id: int) -> None:
+    """Invalidate an in-flight Recon snapshot after optional sub-phase settings change."""
+    _bump_phase_generation(project_id, "recon")
+
+
 def note_audit_mode_changed(
     project_id: int,
     mode: str,
@@ -1236,7 +1241,7 @@ def request_lab_setup_retry(project_id: int, user_message: str = "") -> dict[str
 
 
 def _run_recon_subphase_rerun(project_id: int, subphase: str, restore_pause: bool) -> None:
-    cancel = _cancel_event(project_id)
+    cancel = _loop_cancel(project_id, "recon")
     label = RECON_RERUN_LABELS.get(subphase, subphase)
     log_phase = {
         "map": "recon",
@@ -1683,6 +1688,16 @@ def _phase_thread_alive(project_id: int, phase: str) -> bool:
     if _fix_inflight.get(project_id):
         return True
     return False
+
+
+def unconstrained_worker_running(project_id: int) -> bool:
+    """True while the dedicated unconstrained Worker thread is alive, including before round one."""
+    with _lock:
+        threads = list(_threads.get(project_id, []))
+    return any(
+        t.is_alive() and (t.name or "").startswith("vh-unconstrained-")
+        for t in threads
+    )
 
 
 def _new_phase_run(
@@ -3812,9 +3827,10 @@ def _ensure_recon_marking(project_id: int) -> None:
         if not bool(getattr(proj, "recon_mark_enabled", True)):
             return
         recon_done = bool(proj.recon_done)
+        old_vulns_on = bool(getattr(proj, "recon_old_vuln_enabled", True))
     if _phase_is_paused(project_id, "recon"):
         return
-    if not recon_done and not recon_old_vulns_ready(project_id):
+    if not recon_done and old_vulns_on and not recon_old_vulns_ready(project_id):
         return
     if not has_unmarked_files(project_id):
         return
@@ -4386,7 +4402,7 @@ def _ensure_unconstrained_workers(
         alive.append(wt)
         with _lock:
             _threads.setdefault(project_id, []).append(wt)
-        live_log.system(project_id, f"启动无约束扫描 Worker {wid}", phase="unconstrained-worker")
+        live_log.system(project_id, f"拉起无约束扫描 Worker {wid}（等待首轮）", phase="unconstrained-worker")
         wt.start()
     if status == "recon":
         with SessionLocal() as db:
@@ -4531,7 +4547,7 @@ def _run_recon(project_id: int) -> None:
 
     攻击面梳理始终启用；扩展名、历史漏洞、文件定权可按项目关闭，关闭的阶段不跑、也不挡 recon_done。
     """
-    cancel = _cancel_event(project_id)
+    cancel = _loop_cancel(project_id, "recon")
     flags = recon_option_flags(project_id)
     try:
         # Step 1: Code-based pre-filtering with broader extension coverage
@@ -4574,6 +4590,8 @@ def _run_recon(project_id: int) -> None:
             if not flags["source_ext"]:
                 live_log.system(project_id, "未启用扩展名侦察，跳过扩展名预筛选", phase="recon")
 
+        if cancel.is_set():
+            return
         if _maybe_mark_recon_done(project_id):
             return
         if recon_map_ready(project_id):
@@ -5196,6 +5214,7 @@ def _run_worker_loop_inner(
     project_id: int, worker_id: str, cancel: threading.Event
 ) -> None:
     current_run_id: int | None = None
+    recon_wait_logged = False
     try:
         while not cancel.is_set():
             if path_is_user_stopped(project_id, "heuristic"):
@@ -5211,7 +5230,6 @@ def _run_worker_loop_inner(
                         return
                     heuristic_on = bool(getattr(proj, "heuristic_enabled", True))
                     recon_ready = bool(proj.recon_done)
-                old_ready = recon_old_vulns_ready(project_id)
                 heur_done = heuristic_complete(project_id)
             except OperationalError as e:
                 if _is_sqlite_locked(e):
@@ -5221,11 +5239,16 @@ def _run_worker_loop_inner(
             if not heuristic_on:
                 return
             if not recon_ready:
+                if not recon_wait_logged:
+                    live_log.system(
+                        project_id,
+                        "启发式 Worker 已启动，等待 Recon 完成",
+                        phase="worker",
+                    )
+                    recon_wait_logged = True
                 cancel.wait(timeout=5.0)
                 continue
-            if not old_ready:
-                cancel.wait(timeout=5.0)
-                continue
+            recon_wait_logged = False
             if heur_done and not _pending_inject.get((project_id, "worker")):
                 cancel.wait(timeout=5.0)
                 continue
@@ -5292,6 +5315,11 @@ def _run_worker_loop_inner(
             current_run_id = run_id
             _consume_force_new(project_id, "worker")
             _start_log_session(project_id, "worker", extra=fw.path)
+            live_log.system(
+                project_id,
+                f"启发式挖掘开始：{fw.path}",
+                phase="worker",
+            )
             round_id = _next_worker_round_id(project_id)
             body = _initial_prompt(
                 "worker.md",
@@ -5412,6 +5440,7 @@ def _finish_unconstrained_round(project_id: int, worker_id: str, run_id: int, re
 def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
     loop_cancel = _unconstrained_loop_cancel(project_id)
     current_run_id: int | None = None
+    recon_wait_logged = False
     try:
         while not loop_cancel.is_set():
             if unconstrained_complete(project_id):
@@ -5427,7 +5456,6 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
                         return
                     unconstrained_on = bool(getattr(proj, "unconstrained_enabled", False))
                     recon_ready = bool(proj.recon_done)
-                old_ready = recon_old_vulns_ready(project_id)
                 path_done = unconstrained_complete(project_id)
             except OperationalError as e:
                 if _is_sqlite_locked(e):
@@ -5437,11 +5465,16 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
             if not unconstrained_on:
                 return
             if not recon_ready:
+                if not recon_wait_logged:
+                    live_log.system(
+                        project_id,
+                        "无约束扫描 Worker 已启动，等待 Recon 完成",
+                        phase="unconstrained-worker",
+                    )
+                    recon_wait_logged = True
                 loop_cancel.wait(timeout=5.0)
                 continue
-            if not old_ready:
-                loop_cancel.wait(timeout=5.0)
-                continue
+            recon_wait_logged = False
 
             cp = _adopt_resumable(project_id, "unconstrained-worker", worker_id=worker_id)
             if cp:
@@ -5490,6 +5523,11 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
             current_run_id = run_id
             _consume_force_new(project_id, "worker")
             _start_log_session(project_id, "unconstrained-worker", extra="自主巡航")
+            live_log.system(
+                project_id,
+                f"无约束扫描第 {round_id} 轮开始（自主巡航）",
+                phase="unconstrained-worker",
+            )
             try:
                 from ..fact_intent.store import open_round
 

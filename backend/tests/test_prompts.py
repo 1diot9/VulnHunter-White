@@ -61,20 +61,20 @@ def test_all_initial_prompt_docs_exist():
         assert path.read_text(encoding="utf-8").strip()
 
 
-def test_attack_surface_prompt_is_enumeration_only_and_complete():
+def test_attack_surface_prompt_is_overview_only_and_complete():
     prompt = load_prompt("recon-attack-surface.md")
     initial = load_prompt("initial/recon-attack-surface.md")
     for section in (
         "审计对象与基线",
-        "部署组件清单",
-        "端口与监听器清单",
-        "服务与协议清单",
-        "HTTP/Web 接口目录",
-        "非 HTTP 远程调用清单",
-        "管理面与运行时控制面",
-        "内部通信、回调和集群面",
-        "动态注册与条件入口",
-        "攻击面总表",
+        "部署组件概览",
+        "端口与监听概览",
+        "服务与协议概览",
+        "HTTP/Web 攻击面概览",
+        "非 HTTP 远程调用概览",
+        "管理面与运行时控制面概览",
+        "内部通信、回调与集群面概览",
+        "动态注册与条件入口概览",
+        "攻击面统计总表",
         "待确认项",
         "后续审计方向建议",
     ):
@@ -84,11 +84,33 @@ def test_attack_surface_prompt_is_enumeration_only_and_complete():
     assert "启动脚本设置" in prompt
     assert "运行时确认" in prompt
     assert "条件未知" in prompt
-    assert "不输出 PoC" in prompt
-    assert "不判断漏洞严重性" in prompt
+    assert "本文只做概览，不穷举" in prompt
+    assert "每组最多保留 1—3 个代表入口" in prompt
+    assert "具体接口、参数、枚举值" in prompt
+    assert "全部留给挖掘阶段展开" in prompt
+    assert "禁止输出全量逐路由表" in prompt
+    assert "不编写 PoC" in prompt
+    assert "不评估严重性" in prompt
     assert "FinishAttackSurface" in prompt
     assert "FinishAttackSurface" in initial
     assert "docs/attack-surface.md" in initial
+    assert "不穷举全部接口、参数、枚举值或调用细节" in initial
+
+
+def test_worker_prompts_use_recon_gate_and_attack_surface_overview():
+    worker = load_prompt("worker.md")
+    assert "Recon 完成后启动" in worker
+    assert "历史漏洞收集完毕后" not in worker
+    for name in (
+        "worker.md",
+        "fast_worker.md",
+        "bypass_worker.md",
+        "worker-unconstrained.md",
+        "initial/unconstrained-worker.md",
+    ):
+        text = load_prompt(name)
+        assert "概览与统计" in text
+        assert "不是全量接口 / 参数清单" in text
 
 
 def test_render_prompt_substitutes_placeholders():
@@ -732,8 +754,13 @@ def test_unconstrained_worker_prompts():
     assert "unix-agent" in initial
     assert "FigShow" in worker
     assert "Agent" in worker
+    assert "MessageAgent" in worker
+    assert "立即返回" in worker
+    assert "自动注入" in worker
     assert "最多 2 个" in worker
     assert "不能 SubmitVuln" in initial
+    assert "MessageAgent" in initial
+    assert "自动注入" in initial
     assert "规划轮" in worker
     assert "审计轮" in worker
     assert "FigFact" in worker

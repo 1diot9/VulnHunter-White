@@ -21,7 +21,7 @@ export const flowPack = {
     'flow.phase.done': '完成',
     'flow.phase.doneHint': '侦察、挖掘、审核与（若开启）互联网验证 / 攻击链串联均已结束。',
     'flow.branch.map': '梳理模块、HTTP 与非 HTTP 入口和技术栈，并写出登录 / 角色 / 权限文档。',
-    'flow.branch.attackSurface': '枚举资产、端口、服务、协议、接口、管理面与回调，输出攻击面清单。',
+    'flow.branch.attackSurface': '统计资产、端口、服务、协议、接口、管理面与回调，输出攻击面概览；具体接口、参数和枚举细节由挖掘阶段展开。',
     'flow.branch.sourceExt': '把默认未入库的执行面文件（模板、ORM 映射等）补进索引。',
     'flow.branch.oldVulns':
       '先跑 GHSA 与 GitHub Issues 爬虫，由 Agent 按爬虫结果落盘；完成后再用 WebSearch 补漏。',
@@ -34,6 +34,10 @@ export const flowPack = {
     'flow.badge.paused': ' 已暂停',
     'flow.badge.preparing': ' 准备中',
     'flow.badge.waitOldVulns': ' 等待历史漏洞',
+    'flow.badge.notStarted': ' 未开始',
+    'flow.badge.waitingFirstRound': ' 等待首轮',
+    'flow.badge.mining': ' 挖掘中',
+    'flow.badge.resumable': ' 待继续',
     'flow.badge.labSetup': '环境搭建',
     'flow.badge.static': ' 静态',
     'flow.badge.partial': ' 局部',
@@ -78,9 +82,9 @@ export const flowPack = {
     'flow.preview.heuristicFull':
       '按文件定权：入口正向挖，Service / 过滤器回推或控面，低权薄扫。缺鉴权、IDOR、业务逻辑靠这条。同时收录 CORS、反射 XSS 等低危害难利用项。',
     'flow.preview.heuristicLiteHint':
-      '历史漏洞收集完毕后，启发式 Worker 只注入权重 100 的未审计文件；更低权重不作为入口、不阻塞完成。可与文件定权并行。',
+      '侦察完成后，启发式 Worker 只注入权重 100 的未审计文件；更低权重不作为入口、不阻塞完成。可与文件定权并行。',
     'flow.preview.heuristicHint':
-      '历史漏洞收集完毕后，启发式 Worker 从高权未审计文件挖洞；可与文件定权并行。开启的挖掘路径并行，都结束后才算挖掘完成。',
+      '侦察完成后，启发式 Worker 从高权未审计文件挖洞；可与文件定权并行。开启的挖掘路径并行，都结束后才算挖掘完成。',
     'flow.preview.fastBounty':
       'Semgrep 找 Sink，代码筛 + Agent 筛选后按条回推。覆盖 SAST Sink；缺鉴权 / IDOR / 业务逻辑不在范围内。只报高危害。',
     'flow.preview.fastFull':
@@ -194,6 +198,7 @@ export const flowPack = {
     'flow.log.fix': '修复',
     'flow.log.toolFail': '本机工具执行失败',
     'flow.log.hiddenLines': '+{hidden}行',
+    'flow.log.toolCalls': '工具调用 · {count}',
     'flow.log.live': '运行中',
     'flow.log.ended': '已结束',
     'flow.log.history': '历史',
@@ -347,7 +352,7 @@ export const flowPack = {
     'flow.phase.doneHint':
       'Recon, mining, review, and (if enabled) internet verify / attack chaining have all finished.',
     'flow.branch.map': 'Map modules, HTTP and non-HTTP entry points, and the stack; write login / role / permission docs.',
-    'flow.branch.attackSurface': 'Enumerate assets, ports, services, protocols, interfaces, management surfaces, and callbacks into an attack-surface inventory.',
+    'flow.branch.attackSurface': 'Summarize assets, ports, services, protocols, interfaces, management surfaces, and callbacks into an attack-surface overview; endpoint, parameter, and enumeration details are expanded during mining.',
     'flow.branch.sourceExt': 'Index execution-surface files that are skipped by default (templates, ORM maps, etc.).',
     'flow.branch.oldVulns':
       'Run GHSA and GitHub Issues crawlers first; Agent files results, then WebSearch fills gaps.',
@@ -360,6 +365,10 @@ export const flowPack = {
     'flow.badge.paused': ' paused',
     'flow.badge.preparing': ' preparing',
     'flow.badge.waitOldVulns': ' waiting for historical vulns',
+    'flow.badge.notStarted': ' not started',
+    'flow.badge.waitingFirstRound': ' waiting for first round',
+    'flow.badge.mining': ' mining',
+    'flow.badge.resumable': ' ready to resume',
     'flow.badge.labSetup': 'Lab setup',
     'flow.badge.static': ' static',
     'flow.badge.partial': ' harness',
@@ -404,9 +413,9 @@ export const flowPack = {
     'flow.preview.heuristicFull':
       'Weight by file: entries forward, Service / filters backtrack or control plane, thin scan of low weights. Missing auth, IDOR, and business logic live here. Also ingest CORS, reflected XSS, and other low-impact items.',
     'flow.preview.heuristicLiteHint':
-      'After historical vulns are collected, heuristic Worker only injects unaudited weight-100 files; lower weights are not entries and do not block completion. Can run beside weighting.',
+      'After Recon finishes, heuristic Worker only injects unaudited weight-100 files; lower weights are not entries and do not block completion. Can run beside weighting.',
     'flow.preview.heuristicHint':
-      'After historical vulns are collected, heuristic Worker mines from high-weight unaudited files; can run beside weighting. Enabled mining paths run in parallel and complete together.',
+      'After Recon finishes, heuristic Worker mines from high-weight unaudited files; can run beside weighting. Enabled mining paths run in parallel and complete together.',
     'flow.preview.fastBounty':
       'Semgrep finds sinks; code filter + Agent triage then backtrack. Covers SAST sinks; missing auth / IDOR / business logic are out of scope. High impact only.',
     'flow.preview.fastFull':
@@ -527,6 +536,7 @@ export const flowPack = {
     'flow.log.fix': 'Fix',
     'flow.log.toolFail': 'Local tool execution failed',
     'flow.log.hiddenLines': '+{hidden} lines',
+    'flow.log.toolCalls': 'Tool calls · {count}',
     'flow.log.live': 'Running',
     'flow.log.ended': 'Ended',
     'flow.log.history': 'History',

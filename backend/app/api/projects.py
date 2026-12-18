@@ -137,6 +137,7 @@ from ..services.pipeline import (
     note_audit_mode_changed,
     note_dynamic_verify_changed,
     note_mining_paths_changed,
+    note_recon_options_changed,
     note_verifier_enabled,
     note_attack_chain_enabled,
     note_code_intel_enabled,
@@ -151,6 +152,7 @@ from ..services.pipeline import (
     request_worker_progress_reset,
     start_audit,
     start_ingest_and_audit,
+    unconstrained_worker_running,
 )
 from ..services.verifier import enqueue_confirmed_frontend
 from ..services.shutdown import is_shutting_down, wait_or_shutdown
@@ -222,6 +224,7 @@ def _empty_project_summary() -> dict[str, int]:
         "bypass_done": 0,
         "files_unmarked": 0,
         "worker_rounds": 0,
+        "unconstrained_rounds": 0,
         "tokens_input": 0,
         "tokens_output": 0,
         "tokens_cached": 0,
@@ -329,11 +332,19 @@ def _project_summaries(db, project_ids: list[int]) -> dict[int, dict[str, int]]:
         s["bypass_done"] = int(row[2] or 0)
 
     for row in (
-        db.query(PhaseRun.project_id, func.count(PhaseRun.id))
-        .filter(PhaseRun.project_id.in_(ids), PhaseRun.phase == "worker")
+        db.query(
+            PhaseRun.project_id,
+            func.sum(case((PhaseRun.phase == "worker", 1), else_=0)),
+            func.sum(case((PhaseRun.phase == "unconstrained-worker", 1), else_=0)),
+        )
+        .filter(
+            PhaseRun.project_id.in_(ids),
+            PhaseRun.phase.in_(("worker", "unconstrained-worker")),
+        )
         .group_by(PhaseRun.project_id)
     ):
         summaries[int(row[0])]["worker_rounds"] = int(row[1] or 0)
+        summaries[int(row[0])]["unconstrained_rounds"] = int(row[2] or 0)
 
     for row in (
         db.query(
@@ -425,6 +436,7 @@ def _project_out(
         bypass_queue_frozen=bool(getattr(p, "bypass_queue_frozen", False)),
         unconstrained_enabled=bool(getattr(p, "unconstrained_enabled", False)),
         unconstrained_done=bool(getattr(p, "unconstrained_done", False)),
+        unconstrained_running=unconstrained_worker_running(p.id),
         heuristic_stopped=bool(getattr(p, "heuristic_stopped", False)),
         fast_stopped=bool(getattr(p, "fast_stopped", False)),
         bypass_stopped=bool(getattr(p, "bypass_stopped", False)),
@@ -458,6 +470,7 @@ def _project_out(
         bypass_done=int(summary.get("bypass_done") or 0),
         weight_exts=weight_exts,
         worker_rounds=summary["worker_rounds"],
+        unconstrained_rounds=summary["unconstrained_rounds"],
         tokens_input=summary["tokens_input"],
         tokens_output=summary["tokens_output"],
         tokens_cached=summary["tokens_cached"],
@@ -516,6 +529,7 @@ def _project_list_out(
         bypass_queue_frozen=bool(getattr(p, "bypass_queue_frozen", False)),
         unconstrained_enabled=bool(getattr(p, "unconstrained_enabled", False)),
         unconstrained_done=bool(getattr(p, "unconstrained_done", False)),
+        unconstrained_running=unconstrained_worker_running(p.id),
         heuristic_stopped=bool(getattr(p, "heuristic_stopped", False)),
         fast_stopped=bool(getattr(p, "fast_stopped", False)),
         bypass_stopped=bool(getattr(p, "bypass_stopped", False)),
@@ -546,6 +560,7 @@ def _project_list_out(
         bypass_done=int(summary.get("bypass_done") or 0),
         weight_exts=weight_exts,
         worker_rounds=summary["worker_rounds"],
+        unconstrained_rounds=summary["unconstrained_rounds"],
         tokens_input=summary["tokens_input"],
         tokens_output=summary["tokens_output"],
         tokens_cached=summary["tokens_cached"],
@@ -1148,6 +1163,7 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
     paths_changed = False
+    recon_opts_changed = False
     audit_mode_changed = False
     new_mode_for_note = "bounty"
     custom_name_for_note = None
@@ -1460,6 +1476,8 @@ def update_project(project_id: int, body: ProjectUpdate) -> ProjectOut:
             maybe_pause_for_spend_budget(project_id)
             db.refresh(p)
             out = _project_out(db, p)
+    if recon_opts_changed:
+        note_recon_options_changed(project_id)
     if audit_mode_changed:
         note_audit_mode_changed(project_id, new_mode_for_note, custom_name=custom_name_for_note)
     if paths_changed:

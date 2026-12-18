@@ -146,9 +146,10 @@ RECON_SOURCE_EXT_PERSIST_NUDGE = (
 
 RECON_ATTACK_SURFACE_PERSIST_NUDGE = (
     "看门狗提醒：侦察（攻击面梳理）已连续 {n} 轮未写入攻击面文档。"
-    "请立刻把已确认的端口、服务、协议、接口、管理面、回调与动态入口写入 "
-    "docs/attack-surface.md，保留证据与部署条件，不要等全部查完才落盘。"
-    "全部 12 节齐全并交叉核对后调用 FinishAttackSurface；只 Write 不会结束本会话。"
+    "请立刻把已确认的攻击面分组、统计、代表证据与待确认项写入 "
+    "docs/attack-surface.md，不要等全部查完才落盘。"
+    "只做概览，不逐个展开接口、参数、枚举或调用细节；12 节齐全后"
+    "调用 FinishAttackSurface，不要求穷尽。只 Write 不会结束本会话。"
     "不要做漏洞判定、利用验证或编写 PoC，不要改写 code-map/auth，不要标权重。"
 )
 

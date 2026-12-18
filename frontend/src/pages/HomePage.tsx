@@ -400,6 +400,8 @@ export default function HomePage() {
                 bypassDone={p.bypass_done}
                 unconstrainedEnabled={p.unconstrained_enabled}
                 unconstrainedDone={p.unconstrained_done}
+                unconstrainedRunning={p.unconstrained_running}
+                unconstrainedRounds={p.unconstrained_rounds}
                 heuristicStopped={p.heuristic_stopped}
                 fastStopped={p.fast_stopped}
                 bypassStopped={p.bypass_stopped}

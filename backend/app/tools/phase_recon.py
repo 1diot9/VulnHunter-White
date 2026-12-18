@@ -119,18 +119,29 @@ def recon_source_ext_ready(project_id: int) -> bool:
 
 _ATTACK_SURFACE_SECTIONS = (
     "审计对象与基线",
-    "部署组件清单",
-    "端口与监听器清单",
-    "服务与协议清单",
-    "HTTP/Web 接口目录",
-    "非 HTTP 远程调用清单",
-    "管理面与运行时控制面",
-    "内部通信、回调和集群面",
-    "动态注册与条件入口",
-    "攻击面总表",
+    "部署组件概览",
+    "端口与监听概览",
+    "服务与协议概览",
+    "HTTP/Web 攻击面概览",
+    "非 HTTP 远程调用概览",
+    "管理面与运行时控制面概览",
+    "内部通信、回调与集群面概览",
+    "动态注册与条件入口概览",
+    "攻击面统计总表",
     "待确认项",
     "后续审计方向建议",
 )
+
+_ATTACK_SURFACE_LEGACY_SECTIONS = {
+    "部署组件概览": ("部署组件清单",),
+    "端口与监听概览": ("端口与监听器清单",),
+    "服务与协议概览": ("服务与协议清单",),
+    "HTTP/Web 攻击面概览": ("HTTP/Web 接口目录",),
+    "非 HTTP 远程调用概览": ("非 HTTP 远程调用清单",),
+    "管理面与运行时控制面概览": ("管理面与运行时控制面",),
+    "内部通信、回调与集群面概览": ("内部通信、回调和集群面",),
+    "攻击面统计总表": ("攻击面总表",),
+}
 
 
 def _attack_surface_path(project_id: int) -> Path:
@@ -153,6 +164,12 @@ def begin_attack_surface_refresh(project_id: int) -> None:
     _attack_surface_marker_path(project_id).unlink(missing_ok=True)
 
 
+def _attack_surface_section_matches(section: str, heading: str) -> bool:
+    if section in heading:
+        return True
+    return any(legacy in heading for legacy in _ATTACK_SURFACE_LEGACY_SECTIONS.get(section, ()))
+
+
 def _missing_attack_surface_sections(text: str) -> list[str]:
     headings: list[str] = []
     for raw in text.splitlines():
@@ -162,7 +179,11 @@ def _missing_attack_surface_sections(text: str) -> list[str]:
         heading = line.lstrip("#").strip()
         heading = re.sub(r"^\d+\s*[.、)．]\s*", "", heading)
         headings.append(heading)
-    return [section for section in _ATTACK_SURFACE_SECTIONS if not any(section in h for h in headings)]
+    return [
+        section
+        for section in _ATTACK_SURFACE_SECTIONS
+        if not any(_attack_surface_section_matches(section, heading) for heading in headings)
+    ]
 
 
 def recon_option_flags(project_id: int | None = None, proj: Any | None = None) -> dict[str, bool]:
@@ -262,8 +283,8 @@ def recon_gates_status(project_id: int, flags: dict[str, bool] | None = None) ->
             )
     if not attack_done:
         errors.append(
-            "攻击面梳理尚未完成；请写 docs/attack-surface.md，包含全部 12 节并交叉核对后"
-            "调用 FinishAttackSurface"
+            "攻击面梳理尚未完成；请写 docs/attack-surface.md，包含全部 12 节后调用 "
+            "FinishAttackSurface；只做概览，不要求穷举接口"
         )
     if ext_on and ext_missing:
         errors.append("尚未检查额外源码扩展名；请用 AddSourceExt 追加模板/映射，或 AddSourceExt(none=true)")
@@ -1218,8 +1239,8 @@ def register_recon_tools() -> None:
         ToolSpec(
             name="FinishAttackSurface",
             description=(
-                "攻击面梳理收口工具：docs/attack-surface.md 包含全部 12 个必需章节并完成交叉核对后调用。"
-                "工具会校验章节并写入完成标记；仅 Write 文档不会结束本会话"
+                "攻击面梳理收口工具：docs/attack-surface.md 包含全部 12 个必需章节后调用。"
+                "工具只校验章节并写入完成标记，不检查内容粒度；仅 Write 文档不会结束本会话"
             ),
             parameters={"type": "object", "properties": {}},
             handler=_finish_attack_surface,

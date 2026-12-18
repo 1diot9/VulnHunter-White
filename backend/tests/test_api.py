@@ -1104,6 +1104,29 @@ def test_patch_audit_mode_while_running_defers_to_next_round(tmp_env, project):
         assert done.json()["status"] == "completed"
 
 
+def test_patch_recon_option_invalidates_inflight_recon(tmp_env, project):
+    from app.main import app
+    from app.models import Project, SessionLocal
+    from app.services import pipeline
+
+    pipeline.reset_runtime_state()
+    with SessionLocal() as db:
+        p = db.get(Project, project)
+        p.status = "paused"
+        db.commit()
+
+    old_cancel = pipeline._loop_cancel(project, "recon")
+    assert old_cancel.is_set() is False
+    with TestClient(app) as client:
+        changed = client.patch(
+            f"/api/projects/{project}",
+            json={"recon_old_vuln_enabled": False},
+        )
+        assert changed.status_code == 200
+        assert changed.json()["recon_old_vuln_enabled"] is False
+    assert old_cancel.is_set() is True
+
+
 def test_create_and_patch_manual_lab_prompt_while_running(tmp_env, monkeypatch):
     from app.main import app
     from app.models import Project, SessionLocal
@@ -1385,6 +1408,7 @@ def test_project_file_progress_counts(tmp_env, project):
                 PhaseRun(project_id=project, phase="worker", role="worker"),
                 PhaseRun(project_id=project, phase="worker", role="worker"),
                 PhaseRun(project_id=project, phase="fix", role="fix"),
+                PhaseRun(project_id=project, phase="unconstrained-worker", role="unconstrained_worker"),
             ]
         )
         db.commit()
@@ -1405,6 +1429,8 @@ def test_project_file_progress_counts(tmp_env, project):
         assert body["files_weight100_audited"] == 1
         assert body["heuristic_lite"] is False
         assert body["worker_rounds"] == 2
+        assert body["unconstrained_rounds"] == 1
+        assert body["unconstrained_running"] is False
         assert body["weight_exts"] == [{"ext": ".java", "agent_added": False, "files": 4}]
         subs = body["recon_subphases"]
         assert [s["id"] for s in subs] == ["map", "attack_surface", "source_ext", "old_vulns", "mark"]
