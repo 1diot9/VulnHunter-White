@@ -14,6 +14,6 @@
 
 ### 提交与验证
 - `http_request` 可写 **API 调用配方**（类/方法/参数/依赖版本），不必是 HTTP 报文；FOFA/X 指纹可写「不适用」。
-- 局部验证按深度：**sink**（默认函数/mock）→ `harness`；**module**（跨模块链）→ `harness`；**integration**（可起服务且完整链过 HTTP 管理面，有 `poc.py`）→ 系统 integration 沙箱跑 poc，通过 → **`dynamic`**。公开 API 吃请求对象时用 httptest 同进程（module/sink），不要把无请求面 API 包进 HTTP。`poc.py` 不要加未使用的 `-u/--proxy`，不要复制 harness 测试。
+- 局部验证按深度：Miner 先用 RunCode 做 **sink**（默认函数/mock）或 **module**（跨模块链）取证，随 SubmitVuln 交真实证据；Reviewer 优先复用强证据，只对可疑点改 payload 复跑。**integration**（可起服务且完整链过 HTTP 管理面，有 `poc.py`）由 Reviewer 用系统 integration 沙箱跑 poc，通过 → **`dynamic`**。公开 API 吃请求对象时用 httptest 同进程（module/sink），不要把无请求面 API 包进 HTTP。`poc.py` 不要加未使用的 `-u/--proxy`，不要复制 harness 测试。
 - 有 HTTP 利用面时仍写 CLI `poc.py`（`-u/--proxy`）。
 - 不要为纯库强行编造站点 FOFA 语法；复现步骤写清受影响 API 与前置依赖版本。

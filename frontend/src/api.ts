@@ -202,6 +202,8 @@ export type PhaseState = {
   force_new?: boolean
 }
 
+export type ConversationActivity = 'planning' | 'mining' | 'idle' | 'normal'
+
 export type ConversationState = {
   log_phase: string
   running: boolean
@@ -214,9 +216,21 @@ export type ConversationState = {
   can_start?: boolean
   unconstrained_done?: boolean
   path_stopped?: boolean
+  activity?: ConversationActivity | null
+  round_id?: number | null
+  thread_id?: string | null
 }
 
 export type ConversationAction = 'steer' | 'continue' | 'new' | 'stop' | 'start'
+
+export type ConversationRequest = {
+  log_phase: string
+  action: ConversationAction
+  message?: string
+  thread_id?: string | null
+  round_id?: number | null
+  activity?: ConversationActivity | null
+}
 
 export type VulnTrackingStatus = 'none' | 'submitted' | 'ignored'
 
@@ -416,6 +430,9 @@ export type VulnReportApplyResult = {
   message: string
 }
 
+export type LogRoundKind = 'plan' | 'audit'
+export type LogActivity = 'normal' | 'compression' | 'round_summary'
+
 export type LogEvent = {
   kind: string
   text?: string
@@ -437,6 +454,10 @@ export type LogEvent = {
   traceback?: string
   duration_ms?: number
   phase_run_id?: number
+  round_id?: number | null
+  round_kind?: LogRoundKind | null
+  activity?: LogActivity | null
+  thread_id?: string | null
   session?: number
   session_start?: boolean
 }
@@ -460,6 +481,11 @@ export type EventsQuery = {
   before?: number
   phase?: string
   session?: number
+  all_sessions?: boolean
+  round_id?: number
+  round_kind?: LogRoundKind
+  activity?: LogActivity
+  thread_id?: string
 }
 
 export type PhaseReport = {
@@ -1284,10 +1310,7 @@ export const api = {
     request<ConversationState>(
       `/api/projects/${id}/conversation?log_phase=${encodeURIComponent(logPhase)}`,
     ),
-  postConversation: (
-    id: number,
-    body: { log_phase: string; action: ConversationAction; message?: string },
-  ) =>
+  postConversation: (id: number, body: ConversationRequest) =>
     request(`/api/projects/${id}/conversation`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1295,6 +1318,9 @@ export const api = {
         log_phase: body.log_phase,
         action: body.action,
         message: body.message ?? '',
+        ...(body.thread_id != null ? { thread_id: body.thread_id } : {}),
+        ...(body.round_id != null ? { round_id: body.round_id } : {}),
+        ...(body.activity != null ? { activity: body.activity } : {}),
       }),
     }),
   rerunReconSubphase: (id: number, subphase: 'map' | 'attack_surface' | 'old_vulns') =>
@@ -1329,6 +1355,11 @@ export const api = {
     if (query.before != null) q.set('before', String(query.before))
     if (query.phase) q.set('phase', query.phase)
     if (query.session != null) q.set('session', String(query.session))
+    if (query.all_sessions) q.set('all_sessions', 'true')
+    if (query.round_id != null) q.set('round_id', String(query.round_id))
+    if (query.round_kind) q.set('round_kind', query.round_kind)
+    if (query.activity) q.set('activity', query.activity)
+    if (query.thread_id) q.set('thread_id', query.thread_id)
     const s = q.toString()
     return request<EventsChunk>(`/api/projects/${id}/events${s ? `?${s}` : ''}`, {
       timeoutMs: PROJECT_READ_TIMEOUT_MS,

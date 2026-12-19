@@ -14,6 +14,25 @@ def _round_report() -> str:
     )
 
 
+def _audit_with_root(project):
+    from app.fact_intent.store import ROUND_AUDIT, add_fact, close_round, open_round
+
+    open_round(project, 1)
+    root = add_fact(project, "G0", "起点事实；证据=src/app/Main.java:1", "静")
+    close_round(project, "规划结束")
+    open_round(project, 2, request_kind=ROUND_AUDIT)
+    return root
+
+
+def _unconstrained_ctx(project, kind):
+    return ToolContext(
+        project_id=project,
+        role="unconstrained_worker",
+        phase="unconstrained-worker",
+        state={"unconstrained_round_kind": kind},
+    )
+
+
 def test_fact_intent_append_only_and_one_intent_one_fact(tmp_env, project):
     from app.fact_intent.store import add_fact, add_intent, log_path, open_round
 
@@ -107,6 +126,88 @@ def test_fact_intent_marks_static_and_dynamic_vulnerabilities(tmp_env, project):
     fig_fact = next(t["function"] for t in tools if t["function"]["name"] == "FigFact")
     assert fig_fact["parameters"]["properties"]["tag"]["enum"] == ["静", "动", "负"]
     assert fig_fact["parameters"]["properties"]["vuln"]["type"] == "boolean"
+
+
+def test_fact_intent_refute_keeps_fact_active_as_negative(tmp_env, project):
+    from app.fact_intent.graph import stats
+    from app.fact_intent.store import (
+        FigError,
+        add_fact,
+        add_intent,
+        close_round,
+        format_digest,
+        graph_html,
+        log_path,
+        open_round,
+        prune_node,
+        read_graph,
+        refute_fact,
+        show_text,
+    )
+
+    open_round(project, 1)
+    root = add_fact(project, "G0", "入口已确认；证据=src/app/Main.java:1", "静")
+    intent = add_intent(project, [root["id"]], "确认查询拼接是否形成漏洞")
+    close_round(project, "规划结束")
+    open_round(project, 2)
+    fact = add_fact(
+        project,
+        intent["id"],
+        "状态=静态候选：参数直接进入查询；证据=src/app/Main.java:20",
+        "静",
+        vuln=True,
+    )
+    close_round(project, "审计结束")
+    original = log_path(project).read_text(encoding="utf-8").splitlines()
+    original_fact_line = next(line for line in original if f" {fact['id']} <- " in line)
+
+    result = refute_fact(project, fact["id"], 42, "Reviewer 证明查询使用参数绑定")
+    assert result["ok"] is True
+    assert result["already_refuted"] is False
+    assert result["tag"] == "负"
+    assert result["state"] == "active"
+
+    logged = log_path(project).read_text(encoding="utf-8").splitlines()
+    assert logged[:-1] == original
+    assert original_fact_line in logged
+    assert logged[-1].startswith("REFUTE @")
+    assert f"{fact['id']} vuln=42" in logged[-1]
+
+    graph = read_graph(project)
+    refuted = graph.facts[fact["id"]]
+    assert not graph.errors
+    assert refuted["state"] == "active"
+    assert refuted["tag"] == "负"
+    assert refuted["vuln"] is False
+    assert refuted["refuted"] is True
+    assert refuted["refuted_by_vuln_id"] == 42
+    assert refuted["refute_reason"] == "Reviewer 证明查询使用参数绑定"
+    assert stats(graph)["refuted"] == 1
+    assert "已证伪" in show_text(project)
+    assert "不要重复探索" in format_digest(graph)
+    assert fact["id"] in format_digest(graph)
+    assert "参数绑定" in format_digest(graph)
+    assert "已证伪" in graph_html(project)
+
+    repeated = refute_fact(project, fact["id"], 42, "重复原因应幂等")
+    assert repeated["ok"] is True
+    assert repeated["already_refuted"] is True
+    assert log_path(project).read_text(encoding="utf-8").splitlines() == logged
+
+    try:
+        refute_fact(project, fact["id"], 43, "另一条漏洞不能覆盖")
+    except FigError as exc:
+        assert "已被漏洞 #42" in exc.message
+    else:
+        raise AssertionError("同一事实不应被另一漏洞重复置伪")
+
+    open_round(project, 3)
+    try:
+        prune_node(project, fact["id"], "负事实不可剪")
+    except FigError as exc:
+        assert "负事实" in exc.message
+    else:
+        raise AssertionError("已证伪事实应作为负事实保留")
 
 
 def test_fact_intent_caps_tags_see_and_negative_prune(tmp_env, project):
@@ -281,7 +382,7 @@ def test_unconstrained_acl_and_round_summary(tmp_env, project):
     from app.services.paths import workspace_dir
 
     names = set(ROLE_ACL["unconstrained_worker"])
-    for tool in ("FigShow", "FigIntend", "FigFact", "FigMerge", "FigPrune"):
+    for tool in ("FigShow", "FigIntend", "FigPropose", "FigActivate", "FigFact", "FigMerge", "FigPrune"):
         assert tool in names
     assert "FigFact" not in ROLE_ACL["worker"]
     assert "FigFact" not in ROLE_ACL["fast_worker"]
@@ -437,3 +538,337 @@ def test_graph_and_evidence_use_scoped_cookie(tmp_env, project, monkeypatch):
             assert client.get(evidence_url).status_code == 401
     finally:
         clear_access_token_cache()
+
+
+def test_legacy_intent_event_remains_open(tmp_env):
+    from app.fact_intent.graph import load_text, now_ts, open_intents, stats
+
+    ts = now_ts()
+    graph = load_text(
+        "\n".join(
+            [
+                f"GOAL @{ts} 旧图目标",
+                f"ROUND @{ts} 1 kind=plan",
+                f"FACT @{ts} F001 <- G0 [静] 起点事实",
+                f"INTENT @{ts} I001 <- F001 旧版开放意图",
+            ]
+        )
+    )
+    assert not graph.errors
+    assert graph.intents["I001"]["state"] == "open"
+    assert [it["id"] for it in open_intents(graph)] == ["I001"]
+    assert stats(graph)["open"] == 1
+    assert stats(graph)["proposed"] == 0
+
+
+def test_propose_requires_activation_before_fact(tmp_env, project):
+    from app.fact_intent.graph import open_intents, proposed_intents, stats
+    from app.fact_intent.store import (
+        ROUND_AUDIT,
+        ROUND_PLAN,
+        close_round,
+        log_path,
+        open_round,
+        read_graph,
+    )
+
+    root = _audit_with_root(project)
+    audit_ctx = _unconstrained_ctx(project, ROUND_AUDIT)
+    audit_names = {
+        t["function"]["name"]
+        for t in registry.openai_tools_for_role("unconstrained_worker", project_id=project)
+    }
+    assert "FigPropose" in audit_names
+    assert "FigActivate" not in audit_names
+    assert "FigIntend" not in audit_names
+
+    proposed = registry.dispatch(
+        audit_ctx,
+        "FigPropose",
+        {"sources": [root["id"]], "text": "确认登录入口是否存在新的认证绕过"},
+    )
+    assert proposed["ok"] is True
+    assert proposed["state"] == "proposed"
+    graph = read_graph(project)
+    assert open_intents(graph) == []
+    assert [it["id"] for it in proposed_intents(graph)] == [proposed["id"]]
+    assert stats(graph)["open"] == 0
+    assert stats(graph)["proposed"] == 1
+
+    blocked_fact = registry.dispatch(
+        audit_ctx,
+        "FigFact",
+        {"source": proposed["id"], "text": "待激活意图不能直接产事实", "tag": "静"},
+    )
+    assert blocked_fact["ok"] is False
+    assert "不是开放状态" in blocked_fact["error"]
+    blocked_activate = registry.dispatch(audit_ctx, "FigActivate", {"id": proposed["id"]})
+    assert blocked_activate["ok"] is False
+    assert "规划轮" in blocked_activate["error"]
+
+    close_round(project, "审计结束")
+    assert open_round(project, 3)["kind"] == ROUND_PLAN
+    plan_ctx = _unconstrained_ctx(project, ROUND_PLAN)
+    plan_names = {
+        t["function"]["name"]
+        for t in registry.openai_tools_for_role("unconstrained_worker", project_id=project)
+    }
+    assert {"FigActivate", "FigMerge", "FigPrune"} <= plan_names
+    assert "FigPropose" not in plan_names
+    blocked_propose = registry.dispatch(
+        plan_ctx,
+        "FigPropose",
+        {"sources": [root["id"]], "text": "规划轮不能提出待激活意图"},
+    )
+    assert blocked_propose["ok"] is False
+    assert "审计轮" in blocked_propose["error"]
+
+    activated = registry.dispatch(
+        plan_ctx,
+        "FigActivate",
+        {"id": proposed["id"], "note": "来源仍有效，进入审计"},
+    )
+    assert activated["ok"] is True
+    assert activated["state"] == "open"
+    fact = registry.dispatch(
+        plan_ctx,
+        "FigFact",
+        {"source": proposed["id"], "text": "第一句结论。第二句证据仍外置且没有句号", "tag": "静"},
+    )
+    assert fact["ok"] is True
+    graph = read_graph(project)
+    assert [it["id"] for it in open_intents(graph)] == []
+    assert proposed_intents(graph) == []
+    logged = log_path(project).read_text(encoding="utf-8")
+    assert "PROPOSE @" in logged
+    assert "ACTIVATE @" in logged
+    assert "来源仍有效，进入审计" in logged
+
+    tools = registry.openai_tools_for_role("unconstrained_worker", project_id=project)
+    fig_fact = next(t["function"] for t in tools if t["function"]["name"] == "FigFact")
+    assert "一句话结论" in fig_fact["description"]
+    assert "证据" in fig_fact["description"]
+    assert "FigMerge/FigPrune" in fig_fact["description"]
+
+
+def test_activation_rejects_duplicate_pruned_and_ended(tmp_env, project):
+    from app.fact_intent.graph import load_text, now_ts
+    from app.fact_intent.store import ROUND_PLAN, close_round, open_round
+
+    root = _audit_with_root(project)
+    audit_ctx = _unconstrained_ctx(project, "audit")
+    first = registry.dispatch(
+        audit_ctx,
+        "FigPropose",
+        {"sources": [root["id"]], "text": "第一条待激活意图"},
+    )
+    second = registry.dispatch(
+        audit_ctx,
+        "FigPropose",
+        {"sources": [root["id"]], "text": "第二条待激活意图"},
+    )
+    assert first["ok"] and second["ok"]
+    close_round(project, "审计结束")
+    open_round(project, 3)
+    plan_ctx = _unconstrained_ctx(project, ROUND_PLAN)
+
+    assert registry.dispatch(plan_ctx, "FigActivate", {"id": first["id"]})["ok"] is True
+    duplicate = registry.dispatch(plan_ctx, "FigActivate", {"id": first["id"]})
+    assert duplicate["ok"] is False
+    assert "不是待激活状态" in duplicate["error"]
+    assert registry.dispatch(plan_ctx, "FigPrune", {"id": second["id"]})["ok"] is True
+    pruned = registry.dispatch(plan_ctx, "FigActivate", {"id": second["id"]})
+    assert pruned["ok"] is False
+    assert "不是待激活状态" in pruned["error"]
+
+    close_round(project, "规划结束")
+    ended = registry.dispatch(plan_ctx, "FigActivate", {"id": first["id"]})
+    assert ended["ok"] is False
+    assert "已结束" in ended["error"]
+
+    ts = now_ts()
+    graph = load_text(
+        "\n".join(
+            [
+                f"GOAL @{ts} 目标",
+                f"ROUND @{ts} 1 kind=plan",
+                f"FACT @{ts} F001 <- G0 [静] 起点",
+                f"PROPOSE @{ts} I001 <- F001 待激活",
+                f"END @{ts} 1 结束",
+                f"ACTIVATE @{ts} I001 过期激活",
+                f"PROPOSE @{ts} I002 <- F001 结束后的新意图",
+            ]
+        )
+    )
+    assert len(graph.errors) == 2
+    assert all("已结束" in error for error in graph.errors)
+    assert "I002" not in graph.intents
+
+
+def test_explicit_plan_with_open_intent_and_round_note(tmp_env, project):
+    from app.fact_intent.store import (
+        ROUND_AUDIT,
+        ROUND_PLAN,
+        add_fact,
+        add_intent,
+        close_round,
+        log_path,
+        open_round,
+    )
+
+    open_round(project, 1)
+    root = add_fact(project, "G0", "起点；证据=src/app/Main.java:1", "静")
+    intent = add_intent(project, [root["id"]], "已有开放意图")
+    close_round(project, "规划结束")
+    opened = open_round(project, 2, request_kind=ROUND_PLAN, intent_id=intent["id"])
+    assert opened["kind"] == ROUND_PLAN
+    assert opened["intent_id"] == intent["id"]
+    lines = log_path(project).read_text(encoding="utf-8").splitlines()
+    round_line = next(line for line in lines if line.startswith("ROUND @") and " 2 " in line)
+    assert "kind=plan" in round_line
+    assert f"intent_id={intent['id']}" in round_line
+
+    reused = open_round(project, 2, request_kind=ROUND_AUDIT)
+    assert reused["reused"] is True
+    assert reused["kind"] == ROUND_PLAN
+    assert log_path(project).read_text(encoding="utf-8").splitlines() == lines
+
+    close_round(project, "显式规划结束")
+    assert open_round(project, 3)["kind"] == ROUND_AUDIT
+
+
+def test_proposed_intent_merge_and_prune(tmp_env, project):
+    from app.fact_intent.graph import proposed_intents
+    from app.fact_intent.store import (
+        ROUND_AUDIT,
+        add_fact,
+        close_round,
+        open_round,
+        read_graph,
+    )
+
+    open_round(project, 1)
+    first_root = add_fact(project, "G0", "第一条起点；证据=src/app/Main.java:1", "静")
+    second_root = add_fact(project, "G0", "第二条起点；证据=src/app/Main.java:2", "静")
+    close_round(project, "规划结束")
+    open_round(project, 2, request_kind=ROUND_AUDIT)
+    ctx = _unconstrained_ctx(project, ROUND_AUDIT)
+    first = registry.dispatch(
+        ctx,
+        "FigPropose",
+        {"sources": [first_root["id"]], "text": "合并来源一"},
+    )
+    second = registry.dispatch(
+        ctx,
+        "FigPropose",
+        {"sources": [second_root["id"]], "text": "合并来源二"},
+    )
+    third = registry.dispatch(
+        ctx,
+        "FigPropose",
+        {"sources": [first_root["id"]], "text": "待剪除"},
+    )
+    assert first["ok"] and second["ok"] and third["ok"]
+    assert registry.dispatch(ctx, "FigMerge", {"src": first["id"], "dst": second["id"]})["ok"] is True
+    assert registry.dispatch(ctx, "FigPrune", {"id": third["id"]})["ok"] is True
+    graph = read_graph(project)
+    assert graph.intents[first["id"]]["state"] == "pruned"
+    assert graph.intents[third["id"]]["state"] == "pruned"
+    assert graph.intents[second["id"]]["src"] == [second_root["id"], first_root["id"]]
+    assert [it["id"] for it in proposed_intents(graph)] == [second["id"]]
+
+    close_round(project, "审计结束")
+    open_round(project, 3)
+    activated = registry.dispatch(_unconstrained_ctx(project, "plan"), "FigActivate", {"id": second["id"]})
+    assert activated["ok"] is True
+
+
+def test_proposed_sources_follow_fact_merge_and_prune(tmp_env, project):
+    from app.fact_intent.store import (
+        ROUND_AUDIT,
+        add_fact,
+        add_proposed_intent,
+        close_round,
+        merge_nodes,
+        open_round,
+        prune_node,
+        read_graph,
+    )
+
+    open_round(project, 1)
+    first_root = add_fact(project, "G0", "被合并起点；证据=src/app/Main.java:1", "静")
+    second_root = add_fact(project, "G0", "保留起点；证据=src/app/Main.java:2", "静")
+    close_round(project, "规划结束")
+    open_round(project, 2, request_kind=ROUND_AUDIT)
+    proposed = add_proposed_intent(project, [first_root["id"]], "来源跟随事实合并")
+    merge_nodes(project, first_root["id"], second_root["id"])
+    graph = read_graph(project)
+    assert graph.intents[proposed["id"]]["src"] == [second_root["id"]]
+    close_round(project, "审计结束")
+    open_round(project, 3)
+    assert registry.dispatch(
+        _unconstrained_ctx(project, "plan"),
+        "FigActivate",
+        {"id": proposed["id"]},
+    )["ok"] is True
+
+    close_round(project, "规划结束")
+    open_round(project, 4, request_kind=ROUND_AUDIT)
+    stale = add_proposed_intent(project, [second_root["id"]], "来源被剪除后不得激活")
+    prune_node(project, second_root["id"])
+    assert read_graph(project).intents[stale["id"]]["state"] == "pruned"
+    close_round(project, "审计结束")
+    open_round(project, 5)
+    rejected = registry.dispatch(
+        _unconstrained_ctx(project, "plan"),
+        "FigActivate",
+        {"id": stale["id"]},
+    )
+    assert rejected["ok"] is False
+    assert "不是待激活状态" in rejected["error"]
+
+
+def test_digest_show_html_and_citations_include_proposed(tmp_env, project):
+    from app.fact_intent.graph import headline, open_intents, stats
+    from app.fact_intent.store import (
+        add_proposed_intent,
+        format_digest,
+        format_show,
+        graph_html,
+        read_graph,
+        summary_citations,
+    )
+    from app.services.paths import summaries_dir
+
+    summary = summaries_dir(project) / "unconstrained-worker-1.md"
+    summary.parent.mkdir(parents=True, exist_ok=True)
+    summary.write_text("上一轮总结\n", encoding="utf-8")
+    root = _audit_with_root(project)
+    proposed = add_proposed_intent(
+        project,
+        [root["id"]],
+        "待激活意图必须出现在摘要和页面",
+        see="docs/summaries/unconstrained-worker-1.md",
+    )
+    graph = read_graph(project)
+    assert open_intents(graph) == []
+    assert stats(graph)["open"] == 0
+    assert stats(graph)["proposed"] == 1
+    assert "开放 0 / 待激活 1" in headline(graph)
+
+    digest = format_digest(graph)
+    assert "待激活意图：" in digest
+    assert proposed["id"] in digest
+    assert proposed["text"] in digest
+    shown = format_show(graph)
+    assert "待激活意图" in shown
+    assert proposed["id"] in shown
+    assert proposed["text"] in shown
+    assert summary_citations(project) == [(proposed["id"], "docs/summaries/unconstrained-worker-1.md")]
+
+    page = graph_html(project)
+    assert "待激活意图（1）" in page
+    assert proposed["id"] in page
+    assert proposed["text"] in page
+    assert '"state": "proposed"' in page
+    assert 'state="proposed"' in page

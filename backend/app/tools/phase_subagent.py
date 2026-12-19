@@ -240,11 +240,18 @@ def execute_subagent(
         "完成后只回复调查结论。不要改图，不要提交漏洞。"
     )
     run_dir = workspace_dir(ctx.project_id) / "subagent-runs" / f"{int(time.time())}-{threading.get_ident()}"
+    parent_state = getattr(ctx, "state", None) or {}
+    parent_meta = {
+        "round_id": parent_state.get("round_id"),
+        "round_kind": parent_state.get("unconstrained_round_kind"),
+        "thread_id": parent_state.get("unconstrained_thread_id"),
+    }
     live_log.system(
         ctx.project_id,
         f"子 Agent 开始：{description}",
         phase="unconstrained-worker",
         role=SUBAGENT_ROLE,
+        **parent_meta,
     )
     loop = AgentLoop(
         project_id=ctx.project_id,
@@ -262,6 +269,7 @@ def execute_subagent(
         max_turns=max_turns,
         finish_on_text=True,
         summary_dir=run_dir,
+        persist_summary=False,
         message_source=message_source,
     )
     if model_name:
@@ -274,6 +282,7 @@ def execute_subagent(
             f"子 Agent 失败：{description}（{exc}）",
             phase="unconstrained-worker",
             role=SUBAGENT_ROLE,
+            **parent_meta,
         )
         return {
             "ok": False,
@@ -289,6 +298,7 @@ def execute_subagent(
         f"子 Agent 结束：{description}（{stop or 'done'}，{turns} 轮）",
         phase="unconstrained-worker",
         role=SUBAGENT_ROLE,
+        **parent_meta,
     )
     ok = bool(result.ok and text and not result.cancelled)
     payload: dict[str, Any] = {

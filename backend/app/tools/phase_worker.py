@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..audit_mode import bounty_submit_block_reason, normalize_audit_mode, uses_bounty_gates
+from ..fact_intent.store import read_graph
 from ..mining_paths import (
     HEURISTIC_LITE_WEIGHT,
     heuristic_lite_active,
@@ -21,6 +22,7 @@ from ..services.affected_locations import (
 )
 from ..services.duplicate_guard import soft_duplicate_gate
 from ..services.known_public import soft_known_public_gate
+from ..services.miner_dynamic import persist_miner_dynamic_evidence
 from ..services.paths import vuln_dir
 from ..services.poc_script import (
     POC_CODE_TOOL_DESCRIPTION,
@@ -111,8 +113,8 @@ def unconstrained_finish_round_description() -> str:
     return (
         "结束本轮。须附 report，标题对齐事实-意图轮次总结："
         + "、".join(UNCONSTRAINED_ROUND_HEADINGS)
-        + "。下一步只列图上已有的开放意图编号，不要另写一套建议后续方向。"
-        "规划轮声明完事实/意图后即可调用；审计轮从开放意图完成审计并产出事实后即可调用。"
+        + "。下一步只列图上已有的开放意图编号，不要另写一套建议后续方向；图维护写明合并、剪除或无需整理。"
+        "规划轮审核完待激活意图后即可调用；审计轮只完成系统指定的一条开放意图，确认、排除或阻塞后即可调用，新分支用 FigPropose 排队。"
         "未形成漏洞是正常结论；审计轮若已形成且满足赏金闸门的漏洞，可以 SubmitVuln，"
         "但不要为了凑漏洞继续扩查。本路径没有 FinishFile。"
     )
@@ -358,6 +360,12 @@ def _submit_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
         }
     kind = _project_target_kind(ctx.project_id)
     poc_text = str(args.get("poc_code") or "")
+    dynamic_evidence = args.get("dynamic_evidence")
+    if dynamic_evidence is not None and not isinstance(dynamic_evidence, dict):
+        return {"ok": False, "error": "dynamic_evidence 必须是对象"}
+    harness_code = str(args.get("harness_code") or "")
+    if harness_code and not dynamic_evidence:
+        return {"ok": False, "error": "harness_code 仅用于同时提交 Miner 局部验证动态证据"}
     required = list(REQUIRED_SUBMIT_FIELDS)
     if not poc_required_for_submit(
         target_kind=kind,
@@ -427,6 +435,18 @@ def _submit_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
         return soft
 
     mining_path = _resolve_mining_path(ctx)
+    fact_node_id = str(args.get("fact_node_id") or "").strip().upper()
+    if fact_node_id:
+        if ctx.role != "unconstrained_worker" or mining_path != "unconstrained":
+            return {"ok": False, "error": "fact_node_id 仅无约束扫描 Worker 可使用"}
+        graph = read_graph(ctx.project_id)
+        if graph.errors:
+            return {"ok": False, "error": f"事实意图图已有错误：{graph.errors[0]}"}
+        fact = graph.facts.get(fact_node_id)
+        if not fact or fact["state"] != "active":
+            return {"ok": False, "error": f"漏洞事实 {fact_node_id} 不存在或已失效"}
+        if not fact.get("vuln") or fact.get("refuted"):
+            return {"ok": False, "error": f"事实 {fact_node_id} 不是活跃的漏洞事实，无法关联提交"}
     report_md_raw = args.get("report_md")
     if report_md_raw:
         report_title_blocked = chinese_title_block_reason(report_md=str(report_md_raw))
@@ -461,6 +481,7 @@ def _submit_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
             intended_behavior=intended,
             root_cause_key=root_key,
             mining_path=mining_path,
+            fact_node_id=fact_node_id or None,
             status="pending_review",
         )
         db.add(vuln)
@@ -468,6 +489,22 @@ def _submit_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
         db.refresh(vuln)
         vuln_id = vuln.id
         vdir = vuln_dir(ctx.project_id, vuln_id)
+        evidence_path = ""
+        if dynamic_evidence is not None:
+            persisted = persist_miner_dynamic_evidence(
+                ctx.project_id,
+                vuln_id,
+                mining_path=mining_path,
+                evidence=dynamic_evidence,
+                poc_code=poc_text,
+                harness_code=harness_code,
+                harness_language=str(args.get("harness_language") or "python"),
+            )
+            if not persisted.get("ok"):
+                db.delete(vuln)
+                db.commit()
+                return {"ok": False, "error": str(persisted.get("error") or "Miner 动态证据写入失败")}
+            evidence_path = str(persisted.get("evidence_path") or "")
         report = report_md_raw or _default_report(args, vtype, mining_path=mining_path)
         report = _ensure_affected_section(str(report), args)
         from ..services.asset_proof import (
@@ -514,6 +551,10 @@ def _submit_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
         out["root_cause_key"] = root_key
     if mining_path:
         out["mining_path"] = mining_path
+    if fact_node_id:
+        out["fact_node_id"] = fact_node_id
+    if evidence_path:
+        out["miner_dynamic_evidence_path"] = evidence_path
     out["config_premise"] = config_premise
     return out
 
@@ -748,7 +789,10 @@ def _finish_round(ctx, args: dict[str, Any]) -> dict[str, Any]:
         )
         path = assert_writable(ctx.project_id, rel)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(strip_followup_section(str(report)), encoding="utf-8")
+        report_text = strip_followup_section(str(report))
+        path.write_text(report_text, encoding="utf-8")
+        if unconstrained:
+            ctx.state["round_report"] = report_text
     ctx.state["round_finished"] = True
     ctx.state["finished_files_this_round"] = []
     return {"ok": True, "message": "本轮审计结束"}
@@ -872,6 +916,11 @@ def register_worker_tools() -> None:
                 "有回显（响应含目标正文）、外带内网信息（从攻击者信道读到目标侧内容，危害与有回显同级）"
                 "或仅响应差别（内网端口探测）；"
                 "不要把端口探测或空回调写成已获取云元数据凭据。"
+                "项目开启靶场动态/局部验证时，先按验证方式 overlay 用现有 Shell 或 RunCode 做有边界的动态取证，"
+                "再把实际结果放入 dynamic_evidence；明确否定不要 SubmitVuln，环境不可用可带 unavailable 证据提交。"
+                "Miner 只提交候选与证据，最终确认/误报由 Reviewer 独立判定。"
+                "无约束扫描形成漏洞事实后，SubmitVuln 须传 fact_node_id=对应 FigFact 返回的编号，"
+                "便于 Reviewer 误报时精准置伪原事实。"
             ),
             parameters={
                 "type": "object",
@@ -910,6 +959,41 @@ def register_worker_tools() -> None:
                         "type": "string",
                         "description": POC_CODE_TOOL_DESCRIPTION,
                     },
+                    "dynamic_evidence": {
+                        "type": "object",
+                        "description": (
+                            "可选。Miner 用现有 Shell（靶场）或 RunCode（局部验证）取得的真实动态结果。"
+                            "只记录候选证据，不代表最终确认；Reviewer 会独立复核并决定是否复用。"
+                        ),
+                        "properties": {
+                            "mode": {"type": "string", "description": "lab|harness，须与项目验证方式一致"},
+                            "outcome": {
+                                "type": "string",
+                                "description": "reproduced|not_reproduced|inconclusive|unavailable",
+                            },
+                            "summary": {"type": "string", "description": "实际观察到的候选证据与危害"},
+                            "environment": {"type": "string", "description": "默认配置、账号/权限与环境偏差"},
+                            "negative_control": {"type": "string", "description": "无 payload/无权限/修复版本对照结果"},
+                            "limitations": {"type": "string", "description": "未覆盖路径、mock 边界或其它限制"},
+                            "ok": {"type": "boolean", "description": "脚本是否正常退出并打出预期冲击"},
+                            "timed_out": {"type": "boolean"},
+                            "skipped": {"type": "boolean"},
+                            "exit_code": {"type": "integer"},
+                            "target_url": {"type": "string"},
+                            "stdout": {"type": "string"},
+                            "stderr": {"type": "string"},
+                            "error": {"type": "string"},
+                            "failure_class": {"type": "string"},
+                            "harness_depth": {"type": "string", "description": "sink|module；Miner 不提交 integration"},
+                            "language": {"type": "string", "description": "harness 语言，默认 python"},
+                        },
+                        "required": ["mode", "outcome", "summary", "environment"],
+                    },
+                    "harness_code": {
+                        "type": "string",
+                        "description": "提交 Miner 局部验证动态证据时必填；须与 RunCode 实际执行的源码一致",
+                    },
+                    "harness_language": {"type": "string", "description": "harness_code 的语言，默认 python"},
                     "expected_evidence": {
                         "type": "string",
                         "description": (
@@ -923,6 +1007,13 @@ def register_worker_tools() -> None:
                     "root_cause_key": {
                         "type": "string",
                         "description": "同根因合并键，格式 类型:稳定锚点，如 idor:SysCommentController",
+                    },
+                    "fact_node_id": {
+                        "type": "string",
+                        "description": (
+                            "仅无约束扫描使用：对应 FigFact 返回的漏洞事实编号，如 F003；"
+                            "该节点必须活跃且已标 vuln=true。"
+                        ),
                     },
                     "confirm_not_duplicate": {
                         "type": "boolean",

@@ -51,7 +51,7 @@ source→sink 可达只是候选，**不是**漏洞。必须同时满足才 Subm
 
 **认证绕过 + 后台漏洞利用的完整链属于前台漏洞**：攻击者从无账号 / 未认证状态出发，先证明认证绕过成立，再利用后台功能或后台 sink 打出有害冲击。提交时在 `auth_premise` 和报告「触发条件」写清绕过点、绕过后的权限、后台利用过程与证据；不要因最终 sink 在后台就放弃或改写成需要已有账号。认证绕过未证明、仍须有效账号 / 管理员会话的，不适用此条。
 
-若项目开启靶场动态验证，Docker 靶场由 Reviewer 在独立环境轮搭建（`docs/lab.md`）；开启局部验证时不搭靶场。未开启时 Reviewer 只做静态审核。不要把「禁止制造利用条件」理解成不要 docker。Worker 不负责搭环境。
+若项目开启靶场动态验证，Docker 靶场由独立环境轮搭建（`docs/lab.md`）；开启局部验证时不搭靶场。未开启时 Reviewer 只做静态审核。Worker 不负责搭环境，但项目开启动态验证时须按验证方式 overlay 用现有 Shell / RunCode 先做有边界的候选取证，再把真实结果随 SubmitVuln 提交。
 
 以下**不要提交**（写入本轮「已排除」，全量模式也不要交、不要指望 Reviewer 标 `low_impact`）：
 - 仅不安全拼接/`Path.resolve`/`../` 逃逸，但 sink 只解析固定子目录+固定后缀，默认请求只有 404 或与正常页相同。
@@ -100,8 +100,8 @@ SSRF 能发到内网 ≠ 能读云元数据。提交前必须在报告「漏洞�
 - 真正要扫全仓（极少见）才显式传 `glob=**/*` 并调大 `max_total_bytes`，并把 `stats.skipped_*` 当成已知代价接受。
 
 ## PoC 要求
-- 有 HTTP 利用面时，poc_code 必须是可运行的 Python，目标由 CLI 传入（-u/--url），并必须提供 `--proxy`（空则直连）且接到全部 HTTP 请求；有 `--proxy` 时访问 `127.0.0.1`/`localhost` 也必须强制走代理（覆盖 `proxy_bypass`，不要本机旁路）。HTTPS 须默认跳过证书校验并在 `https://` 目标打印告警（可选 `--strict-ssl`）。不要写死靶场地址或代理。这是给 Reviewer / Verifier 换目标复测的**静态草案**；有靶场时由 Reviewer 收口，不要指望自己能动态调通。
-- **纯库洞**：不要交未使用的 `-u/--proxy`，不要把内联/mock harness 抄进 poc.py。仅当安装真实包后能 import 公开 API 并打出冲击时才写最小 poc.py；无 HTTP 面且无安装面时省略 poc_code，http_request 写 API 调用配方。局部验证证据由 Reviewer 写入 harness.py。
+- 有 HTTP 利用面时，poc_code 必须是可运行的 Python，目标由 CLI 传入（-u/--url），并必须提供 `--proxy`（空则直连）且接到全部 HTTP 请求；有 `--proxy` 时访问 `127.0.0.1`/`localhost` 也必须强制走代理（覆盖 `proxy_bypass`，不要本机旁路）。HTTPS 须默认跳过证书校验并在 `https://` 目标打印告警（可选 `--strict-ssl`）。不要写死靶场地址或代理。靶场动态模式下先用现有 Shell 对当前靶场运行同一份脚本，再把真实输出随 dynamic_evidence 提交；Reviewer 仍负责独立复核与最终收口。
+- **纯库洞**：不要交未使用的 `-u/--proxy`，不要把内联/mock harness 抄进 poc.py。仅当安装真实包后能 import 公开 API 并打出冲击时才写最小 poc.py；无 HTTP 面且无安装面时省略 poc_code，http_request 写 API 调用配方。局部验证模式下 Miner 先用 RunCode 执行 harness，并把同一份 harness_code 与真实结果随 SubmitVuln 提交；Reviewer 独立复核，必要时复跑。
 - 漏洞参数也走 CLI：RCE / 命令注入必须支持 `-c/--cmd` 执行自定义命令，**有回显则把命令输出打印到 stdout**；文件读 `-f/--file`、SSRF `--ssrf-url`（有回显打印目标正文，外带则打印从攻击者信道取回的内网内容，仅差别则打印通/不通对照）、需登录 `--cookie`/`--token` 等同理，并给安全默认值，使只传 `-u` 也能打出代表证据。脚本输出（标签、状态、告警、判定）须中英双语：默认英语，必须提供 `--zh` 切中文；`--help` 以及注释 / docstring 仍用英语；目标回显原文不要翻译。
 - http_request 为完整 HTTP 请求包；组件库无 HTTP 面时写 API 调用配方。
 - PoC 必须按静态分析证明默认部署上的有害冲击；仅 404、模板不存在、或与未带 payload 的正常响应相同，不算漏洞证据。同根因多方法只需一份代表 PoC。
@@ -113,4 +113,4 @@ SSRF 能发到内网 ≠ 能读云元数据。提交前必须在报告「漏洞�
 - FOFA / X 情报社区语句由系统写入报告；逻辑连接只允许 `&&` 与括号，禁止 `||`。
 
 ## 打回修复（Fix）
-若本线程是 Fix：只按打回原因补 **分析债务**（纠正错误的入口 / sink / 根因），完成后 FinishFix，不要认领新文件。不要去改 CLI 形态、指纹或把 PoC「调到能跑」——Reviewer 才可能有靶场。
+若本线程是 Fix：只按打回原因补 **分析债务**（纠正错误的入口 / sink / 根因），完成后 FinishFix，不要认领新文件。不要把 Fix 扩成动态取证轮，也不要去改 CLI 形态、指纹或把 PoC「调到能跑」。

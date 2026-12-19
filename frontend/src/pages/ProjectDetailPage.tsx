@@ -1,14 +1,23 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { NetworkIcon } from 'lucide-react'
-import { api, formatApiError, withAccessTokenParam, type LogEvent, type Project, type Vuln } from '../api'
+import {
+  api,
+  formatApiError,
+  type ConversationActivity,
+  type ConversationState,
+  type LogRoundKind,
+  type Project,
+  type Vuln,
+} from '../api'
 import { DeleteProjectButton } from '../components/DeleteProjectButton'
 import { ResetProgressButton } from '../components/ResetProgressButton'
 import { ConversationComposer } from '../components/ConversationComposer'
 import { CodeGraphExplorer } from '../components/CodeGraphExplorer'
 import { GithubLink } from '../components/GithubLink'
 import { LabControlPanel } from '../components/LabControlPanel'
-import LiveLogPanel, { eventMatchesPhase } from '../components/LiveLogPanel'
+import LiveLogPanel from '../components/LiveLogPanel'
+import { UnconstrainedLogPanels } from '../components/UnconstrainedLogPanels'
 import { ProjectSettingsButton } from '../components/ProjectSettingsDialog'
 import { ProjectDetailLayout, ProjectDetailNav, ProjectDetailNavItem } from '../components/ProjectDetailLayout'
 import PhaseFlow from '../components/PhaseFlow'
@@ -47,6 +56,7 @@ import {
   writeJsonCache,
 } from '../lib/listCache'
 import { startVisibilityPoll } from '../lib/visibilityPoll'
+import { useProjectLogWindow } from '../lib/useProjectLogWindow'
 
 const PhaseReportsPanel = lazy(() => import('../components/PhaseReportsPanel'))
 
@@ -114,11 +124,6 @@ function logNavigation(project: Project, t: (key: string) => string) {
   })
 }
 
-function isSessionStart(ev: LogEvent): boolean {
-  if (ev.session_start) return true
-  return ev.kind === 'system' && (ev.text || '').includes('新开对话')
-}
-
 function controlPhaseOf(logPhase: string): 'recon' | 'code-intel' | 'worker' | 'reviewer' | 'verifier' | 'attack_chain' | 'vuln_dedup' {
   if (logPhase === 'verifier') return 'verifier'
   if (logPhase === 'attack_chain' || logPhase === 'attack-chain') return 'attack_chain'
@@ -173,7 +178,10 @@ export default function ProjectDetailPage() {
   const [project, setProject] = useState<Project | null>(initial?.project ?? null)
   const [detailReady, setDetailReady] = useState(() => Boolean(initial && !initial.partial))
   const [metaReady, setMetaReady] = useState(() => Boolean(initial))
-  const [events, setEvents] = useState<LogEvent[]>([])
+  const [unconstrainedActivity, setUnconstrainedActivity] = useState<ConversationActivity>('normal')
+  const [unconstrainedRoundKind, setUnconstrainedRoundKind] = useState<LogRoundKind | null>(null)
+  const [unconstrainedCompression, setUnconstrainedCompression] = useState(false)
+  const [unconstrainedConversation, setUnconstrainedConversation] = useState<ConversationState | null>(null)
   const [vulns, setVulns] = useState<Vuln[]>([])
   const [vulnsLoading, setVulnsLoading] = useState(false)
   const [selectedVulnIds, setSelectedVulnIds] = useState<number[]>([])
@@ -182,13 +190,6 @@ export default function ProjectDetailPage() {
   const [phaseFilter, setPhaseFilter] = useState(() =>
     initial?.project ? defaultPhaseTab(initial.project.phase, initial.project.status) : 'recon',
   )
-  const [hasOlder, setHasOlder] = useState(false)
-  const [loadingOlder, setLoadingOlder] = useState(false)
-  const [revealLimit, setRevealLimit] = useState(LOG_PAGE)
-  const [streamFrom, setStreamFrom] = useState<number | null>(null)
-  const [logSession, setLogSession] = useState<number | null>(null)
-  const [displaySession, setDisplaySession] = useState(1)
-  const [sessionCount, setSessionCount] = useState(1)
   const [phaseRunning, setPhaseRunning] = useState<boolean | null>(null)
   const [actionError, setActionError] = useState('')
   const [graphOpen, setGraphOpen] = useState(false)
@@ -196,22 +197,90 @@ export default function ProjectDetailPage() {
   const [ciBusy, setCiBusy] = useState(false)
   const [dedupBusy, setDedupBusy] = useState(false)
   const [loadError, setLoadError] = useState('')
-  const oldestRef = useRef(0)
-  const fileEndRef = useRef(0)
-  const phaseRef = useRef(phaseFilter)
   const syncedPhase = useRef(Boolean(initial))
   const etagRef = useRef(initial && !initial.partial ? initial.project.etag || '' : '')
-  const loadingOlderRef = useRef(false)
-  const atTopRef = useRef(false)
-  const followLiveRef = useRef(true)
-  const displaySessionRef = useRef(1)
-  const sessionCountRef = useRef(1)
   const batchVulnIds = useMemo(() => {
     const allIds = vulns.map(({ id }) => id)
     const checked = new Set(selectedVulnIds)
     const checkedIds = allIds.filter((id) => checked.has(id))
     return checkedIds.length ? checkedIds : allIds
   }, [vulns, selectedVulnIds])
+
+  const isUnconstrainedLog = phaseFilter === 'unconstrained' || phaseFilter === 'unconstrained-worker'
+
+  const handleStreamStatus = useCallback((status: string, phase: string) => {
+    setProject((current) => {
+      if (!current || (!status && !phase)) return current
+      const next = {
+        ...current,
+        status: status || current.status,
+        phase: phase || current.phase,
+      }
+      rememberProjectRun(next)
+      return next
+    })
+  }, [])
+
+  const planLogWindow = useProjectLogWindow({
+    projectId: Number.isFinite(projectId) ? projectId : 0,
+    phase: phaseFilter,
+    enabled: metaReady && isUnconstrainedLog,
+    aggregate: true,
+    pageSize: LOG_PAGE,
+    roundKind: 'plan',
+  })
+  const miningLogWindow = useProjectLogWindow({
+    projectId: Number.isFinite(projectId) ? projectId : 0,
+    phase: phaseFilter,
+    enabled: metaReady,
+    aggregate: false,
+    pageSize: LOG_PAGE,
+    roundKind: isUnconstrainedLog ? 'audit' : undefined,
+    fallbackToUnfiltered: isUnconstrainedLog,
+    onStatus: handleStreamStatus,
+  })
+  const {
+    events,
+    hasOlder,
+    loadingOlder,
+    revealLimit,
+    loadOlder,
+    atTopRef,
+    session: displaySession,
+    sessionCount,
+    selectSession,
+    fallbackActive: legacyFallback,
+  } = miningLogWindow
+
+  const latestUnconstrainedEvent = useMemo(() => {
+    const planEvents = planLogWindow.events
+    const miningEvents = displaySession >= sessionCount ? miningLogWindow.events : []
+    const candidates = [
+      planEvents[planEvents.length - 1],
+      miningEvents[miningEvents.length - 1],
+    ].filter((ev) => ev != null)
+    let latest: (typeof planEvents)[number] | undefined
+    for (const ev of candidates) {
+      if (!ev) continue
+      if (!latest || (ev.seq ?? 0) >= (latest.seq ?? 0)) latest = ev
+    }
+    return latest
+  }, [displaySession, miningLogWindow.events, planLogWindow.events, sessionCount])
+
+  useEffect(() => {
+    if (!isUnconstrainedLog) return
+    const latest = latestUnconstrainedEvent
+    if (!latest) return
+    if (latest.round_kind === 'plan' || latest.round_kind === 'audit') {
+      setUnconstrainedRoundKind(latest.round_kind)
+    }
+    setUnconstrainedCompression(latest.activity === 'compression')
+  }, [isUnconstrainedLog, latestUnconstrainedEvent])
+
+  const handleConversationState = useCallback((state: ConversationState | null) => {
+    setUnconstrainedConversation(state)
+    if (state?.activity) setUnconstrainedActivity(state.activity)
+  }, [])
 
   const applyProject = (next: Project) => {
     setProject(next)
@@ -229,18 +298,8 @@ export default function ProjectDetailPage() {
   const selectPhase = (p: string) => {
     if (p === phaseFilter) return
     setPhaseFilter(p)
-    followLiveRef.current = true
-    displaySessionRef.current = 1
-    sessionCountRef.current = 1
-    setDisplaySession(1)
-    setSessionCount(1)
-    setLogSession(null)
     setPhaseRunning(null)
   }
-
-  useEffect(() => {
-    phaseRef.current = phaseFilter
-  }, [phaseFilter])
 
   useEffect(() => {
     const snap = cachedProject(projectId)
@@ -250,22 +309,14 @@ export default function ProjectDetailPage() {
     syncedPhase.current = Boolean(snap)
     etagRef.current = snap && !snap.partial ? snap.project.etag || '' : ''
     setPhaseFilter(snap?.project ? defaultPhaseTab(snap.project.phase, snap.project.status) : 'recon')
-    fileEndRef.current = 0
-    oldestRef.current = 0
-    followLiveRef.current = true
-    displaySessionRef.current = 1
-    sessionCountRef.current = 1
-    setStreamFrom(null)
-    setEvents([])
     setVulns([])
     setSelectedVulnIds([])
     setDetailVulnId(null)
-    setHasOlder(false)
-    setRevealLimit(LOG_PAGE)
-    setLogSession(null)
-    setDisplaySession(1)
-    setSessionCount(1)
     setPhaseRunning(null)
+    setUnconstrainedConversation(null)
+    setUnconstrainedActivity('normal')
+    setUnconstrainedRoundKind(null)
+    setUnconstrainedCompression(false)
     setLoadError('')
   }, [projectId])
 
@@ -324,171 +375,6 @@ export default function ProjectDetailPage() {
       stop()
     }
   }, [projectId, tab])
-
-  useEffect(() => {
-    if (!projectId || !metaReady) return
-    let alive = true
-    oldestRef.current = 0
-    setHasOlder(false)
-    setRevealLimit(LOG_PAGE)
-    setEvents([])
-    api
-      .events(projectId, {
-        tail: true,
-        limit: LOG_PAGE,
-        phase: phaseFilter,
-        session: logSession ?? undefined,
-      })
-      .then((d) => {
-        if (!alive) return
-        setEvents(d.events)
-        oldestRef.current = d.oldest
-        setHasOlder(d.has_older)
-        fileEndRef.current = d.file_end
-        setStreamFrom(d.file_end)
-        const count = d.session_count || 1
-        const sess = d.session || 1
-        sessionCountRef.current = count
-        displaySessionRef.current = sess
-        setSessionCount(count)
-        setDisplaySession(sess)
-      })
-      .catch(() => undefined)
-    return () => {
-      alive = false
-    }
-  }, [projectId, phaseFilter, logSession, metaReady])
-
-  useEffect(() => {
-    if (!projectId || streamFrom == null) return
-    let mounted = true
-    let source: EventSource | null = null
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
-    let backoffMs = 800
-
-    const connect = () => {
-      source?.close()
-      const from = Math.max(fileEndRef.current, streamFrom)
-      const params = new URLSearchParams({ from_offset: String(from) })
-      if (phaseRef.current) params.set('phase', phaseRef.current)
-      if (logSession != null) params.set('session', String(logSession))
-      source = new EventSource(`/api/projects/${projectId}/stream?${withAccessTokenParam(params).toString()}`)
-      source.onmessage = (event) => {
-        if (!mounted) return
-        backoffMs = 800
-        let data: Record<string, unknown>
-        try {
-          data = JSON.parse(event.data)
-        } catch {
-          return
-        }
-        if (data.type === 'status') {
-          const nextStatus = typeof data.status === 'string' ? data.status : undefined
-          const nextPhase = typeof data.phase === 'string' ? data.phase : undefined
-          if (nextStatus || nextPhase) {
-            setProject((cur) => {
-              if (!cur) return cur
-              const next = {
-                ...cur,
-                status: nextStatus ?? cur.status,
-                phase: nextPhase ?? cur.phase,
-              }
-              rememberProjectRun(next)
-              return next
-            })
-          }
-          return
-        }
-        if (data.type === 'event' || data.kind) {
-          const { type: _t, ...ev } = data
-          if (!ev.kind) return
-          const seq = typeof ev.seq === 'number' ? ev.seq : undefined
-          if (seq != null) fileEndRef.current = Math.max(fileEndRef.current, seq + 1)
-          const evSession = typeof ev.session === 'number' ? ev.session : undefined
-          if (eventMatchesPhase(ev as LogEvent, phaseRef.current)) {
-            const started =
-              (evSession != null && evSession > sessionCountRef.current) ||
-              (isSessionStart(ev as LogEvent) && evSession == null)
-            if (started) {
-              const next = evSession ?? sessionCountRef.current + 1
-              sessionCountRef.current = Math.max(sessionCountRef.current, next)
-              setSessionCount(sessionCountRef.current)
-              if (followLiveRef.current) {
-                displaySessionRef.current = next
-                setDisplaySession(next)
-                oldestRef.current = seq ?? 0
-                setHasOlder(false)
-                setRevealLimit(LOG_PAGE)
-                setEvents([ev as LogEvent])
-                return
-              }
-            }
-          }
-          if (!eventMatchesPhase(ev as LogEvent, phaseRef.current)) return
-          if (evSession != null && evSession !== displaySessionRef.current) return
-          // 已追平后的历史重放（seq 早于当前窗口）直接丢掉，避免早期日志灌进「最近 100」。
-          if (seq != null && oldestRef.current > 0 && seq < oldestRef.current) return
-          setEvents((prev) => {
-            if (seq != null && prev.some((x) => x.seq === seq)) return prev
-            return [...prev, ev as LogEvent]
-          })
-        }
-      }
-      source.onerror = () => {
-        source?.close()
-        if (mounted) scheduleReconnect()
-      }
-    }
-
-    const scheduleReconnect = () => {
-      if (!mounted || reconnectTimer) return
-      const wait = backoffMs
-      backoffMs = Math.min(Math.round(backoffMs * 1.8), 8000)
-      reconnectTimer = setTimeout(() => {
-        reconnectTimer = null
-        if (mounted) connect()
-      }, wait)
-    }
-
-    const start = window.setTimeout(connect, 0)
-    return () => {
-      mounted = false
-      window.clearTimeout(start)
-      if (reconnectTimer) clearTimeout(reconnectTimer)
-      source?.close()
-    }
-  }, [projectId, streamFrom, phaseFilter, logSession])
-
-  const loadOlder = () => {
-    if (!projectId || loadingOlderRef.current || !hasOlder) return
-    loadingOlderRef.current = true
-    setLoadingOlder(true)
-    const before = oldestRef.current
-    api
-      .events(projectId, {
-        before,
-        limit: LOG_PAGE,
-        phase: phaseFilter,
-        session: logSession ?? displaySession,
-      })
-      .then((d) => {
-        if (!atTopRef.current) return
-        setEvents((prev) => {
-          const seen = new Set(prev.map((e) => e.seq).filter((x): x is number => x != null))
-          const older = d.events.filter((e) => e.seq == null || !seen.has(e.seq))
-          return [...older, ...prev]
-        })
-        const added = d.events.length
-        if (added) setRevealLimit((n) => n + added)
-        oldestRef.current = d.oldest
-        setHasOlder(d.has_older)
-      })
-      .catch(() => undefined)
-      .finally(() => {
-        loadingOlderRef.current = false
-        setLoadingOlder(false)
-      })
-  }
 
   if (!project) {
     return (
@@ -555,6 +441,9 @@ export default function ProjectDetailPage() {
               unconstrainedDone={project.unconstrained_done}
               unconstrainedRunning={project.unconstrained_running}
               unconstrainedRounds={project.unconstrained_rounds}
+              unconstrainedActivity={unconstrainedActivity}
+              unconstrainedRoundId={unconstrainedConversation?.round_id ?? undefined}
+              unconstrainedCompression={unconstrainedCompression}
               heuristicStopped={project.heuristic_stopped}
               fastStopped={project.fast_stopped}
               bypassStopped={project.bypass_stopped}
@@ -796,26 +685,31 @@ export default function ProjectDetailPage() {
               ) : null}
             </div>
             <CardContent className="p-3">
-              <LiveLogPanel
-                events={events}
-                autoScroll
-                phaseFilter={phaseFilter}
-                hasOlder={hasOlder}
-                loadingOlder={loadingOlder}
-                revealLimit={revealLimit}
-                onLoadOlder={loadOlder}
-                atTopRef={atTopRef}
-                session={displaySession}
-                sessionCount={sessionCount}
-                phaseRunning={phaseRunning}
-                onSessionChange={(n) => {
-                  followLiveRef.current = n == null || n >= sessionCountRef.current
-                  const next = n ?? sessionCountRef.current
-                  displaySessionRef.current = next
-                  setDisplaySession(next)
-                  setLogSession(n)
-                }}
-              />
+              {isUnconstrainedLog ? (
+                <UnconstrainedLogPanels
+                  plan={planLogWindow}
+                  mining={miningLogWindow}
+                  phaseFilter={phaseFilter}
+                  phaseRunning={phaseRunning}
+                  miningRunning={latestUnconstrainedEvent?.round_kind === 'audit'}
+                  legacyFallback={legacyFallback}
+                />
+              ) : (
+                <LiveLogPanel
+                  events={events}
+                  autoScroll
+                  phaseFilter={phaseFilter}
+                  hasOlder={hasOlder}
+                  loadingOlder={loadingOlder}
+                  revealLimit={revealLimit}
+                  onLoadOlder={loadOlder}
+                  atTopRef={atTopRef}
+                  session={displaySession}
+                  sessionCount={sessionCount}
+                  phaseRunning={phaseRunning}
+                  onSessionChange={selectSession}
+                />
+              )}
               {isCodeLog ? (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {project.code_intel_enabled !== true ? (
@@ -893,12 +787,13 @@ export default function ProjectDetailPage() {
                   session={displaySession}
                   sessionCount={sessionCount}
                   projectStatus={project.status}
+                  roundKind={isUnconstrainedLog ? unconstrainedRoundKind ?? undefined : undefined}
+                  compressionActive={isUnconstrainedLog && unconstrainedCompression}
+                  viewingHistory={isUnconstrainedLog ? false : undefined}
+                  onStateChange={isUnconstrainedLog ? handleConversationState : undefined}
                   onRunningChange={setPhaseRunning}
                   onSent={() => {
-                    followLiveRef.current = true
-                    displaySessionRef.current = sessionCountRef.current
-                    setDisplaySession(sessionCountRef.current)
-                    setLogSession(null)
+                    selectSession(null)
                     void api
                       .getProject(projectId)
                       .then((fresh) => {

@@ -11,7 +11,9 @@ from app.agent.checkpoint import (
     checkpoint_exists,
     clear_checkpoint,
     load_checkpoint,
+    load_thread_checkpoint,
     save_checkpoint,
+    save_thread_checkpoint,
 )
 from app.agent.loop import INTERRUPT_RESUME, TRANSIENT_RESUME, AgentLoop, TransientError
 from app.models import utcnow
@@ -490,3 +492,122 @@ def test_run_loop_sqlite_lock_keeps_round_alive(tmp_env, project, monkeypatch):
     result = loop._run_loop()
     assert result.cancelled is True
     assert result.stop_reason == "db_locked"
+
+
+def test_thread_checkpoint_survives_physical_run_finish(tmp_env, project):
+    run_id = pipeline._new_phase_run(
+        project,
+        "unconstrained-worker",
+        "unconstrained_worker",
+        round_id=1,
+        round_kind="plan",
+        thread_id="unconstrained-planner",
+    )
+    cp = LoopCheckpoint(
+        project_id=project,
+        phase_run_id=run_id,
+        role="unconstrained_worker",
+        phase="unconstrained-worker",
+        system_prompt="sys",
+        user_prompt="plan",
+        messages=_sample_messages(),
+        state={
+            "round_id": 1,
+            "unconstrained_round_kind": "plan",
+            "unconstrained_thread_id": "unconstrained-planner",
+        },
+    )
+    save_checkpoint(cp, status="running")
+    save_thread_checkpoint(cp, "unconstrained-planner")
+    pipeline._finish_phase_run(run_id, "completed")
+
+    assert load_checkpoint(project, run_id) is None
+    loaded = load_thread_checkpoint(project, "unconstrained-planner")
+    assert loaded is not None
+    assert loaded.messages[2]["content"] == "I was looking at login"
+    assert loaded.state["unconstrained_thread_id"] == "unconstrained-planner"
+
+
+def test_unconstrained_compression_injects_summary_without_writing_document(tmp_env, project):
+    from app.services.paths import summaries_dir
+
+    loop = AgentLoop(
+        project_id=project,
+        role="unconstrained_worker",
+        phase="unconstrained-worker",
+        system_prompt="sys",
+        user_prompt="plan",
+        persist_summary=False,
+    )
+    loop.state["round_id"] = 1
+    loop.state["unconstrained_round_kind"] = "plan"
+    loop.state["unconstrained_thread_id"] = "unconstrained-planner"
+    messages = _sample_messages()
+    compressed = loop._compress(messages, force_summary="INLINE-SUMMARY")
+
+    assert any("INLINE-SUMMARY" in str(message.get("content") or "") for message in compressed)
+    assert loop.state["compress_count"] == 1
+    assert not list(summaries_dir(project).glob("unconstrained*.md"))
+
+
+def test_unconstrained_finish_round_keeps_report_in_state(tmp_env, project):
+    from app.tools import ToolContext, registry
+
+    state = {"round_id": 1, "unconstrained_round_kind": "audit"}
+    ctx = ToolContext(
+        project_id=project,
+        role="unconstrained_worker",
+        phase="unconstrained-worker",
+        state=state,
+    )
+    report = (
+        "## 本轮结论\n无\n\n## 静态发现\n无\n\n## 排除项\n无\n\n"
+        "## 未验证项\n无\n\n## 图维护\n无需整理\n\n## 下一步\n无"
+    )
+    result = registry.dispatch(ctx, "FinishRound", {"report": report})
+    assert result["ok"] is True
+    assert state["round_finished"] is True
+    assert "## 图维护" in state["round_report"]
+
+
+def test_thread_archive_keeps_latest_alias_and_exact_lookup(tmp_env, project):
+    from app.services.conversation_archive import has_archived, load_archived
+
+    run_id = pipeline._new_phase_run(
+        project,
+        "unconstrained-worker",
+        "unconstrained_worker",
+        round_id=2,
+        round_kind="audit",
+        thread_id="miner-2",
+    )
+    cp = LoopCheckpoint(
+        project_id=project,
+        phase_run_id=run_id,
+        role="unconstrained_worker",
+        phase="unconstrained-worker",
+        system_prompt="sys",
+        user_prompt="audit",
+        messages=_sample_messages(),
+        state={
+            "round_id": 2,
+            "unconstrained_round_kind": "audit",
+            "unconstrained_thread_id": "miner-2",
+        },
+    )
+    from app.services.conversation_archive import archive_checkpoint
+
+    archive_checkpoint(project, "unconstrained-worker", cp)
+    pipeline._finish_phase_run(run_id, "completed")
+    assert has_archived(project, "unconstrained", "miner-2") is True
+    assert has_archived(project, "unconstrained", "miner-999") is False
+    assert has_archived(project, "unconstrained") is True
+    assert load_archived(project, "unconstrained", "miner-2") is not None
+    assert load_archived(project, "unconstrained") is not None
+
+    from app.services.conversation import get_conversation_state
+
+    state = get_conversation_state(project, "unconstrained", "miner-2")
+    assert state["can_continue"] is True
+    assert state["thread_id"] == "miner-2"
+    assert state["activity"] == "mining"

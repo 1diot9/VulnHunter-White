@@ -1,4 +1,5 @@
 import { Fragment, type ReactElement, type ReactNode } from 'react'
+import type { ConversationActivity } from '../api'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
@@ -87,6 +88,9 @@ type FlowState = {
   unconstrainedDone?: boolean
   unconstrainedRunning?: boolean
   unconstrainedRounds?: number
+  unconstrainedActivity?: ConversationActivity
+  unconstrainedRoundId?: number | null
+  unconstrainedCompression?: boolean
   heuristicStopped?: boolean
   fastStopped?: boolean
   bypassStopped?: boolean
@@ -165,7 +169,7 @@ function unconstrainedTone(s: FlowState): Tone {
   if (s.unconstrainedEnabled !== true) return 'neutral'
   if (unconstrainedFinished(s)) return 'success'
   if (s.status === 'paused') return 'neutral'
-  if (s.unconstrainedRunning === true && (s.unconstrainedRounds ?? 0) > 0) return 'info'
+  if (s.unconstrainedRunning === true) return 'info'
   return 'neutral'
 }
 
@@ -327,6 +331,9 @@ export default function PhaseFlow({
   unconstrainedDone,
   unconstrainedRunning,
   unconstrainedRounds,
+  unconstrainedActivity,
+  unconstrainedRoundId,
+  unconstrainedCompression,
   heuristicStopped,
   fastStopped,
   bypassStopped,
@@ -370,6 +377,9 @@ export default function PhaseFlow({
     unconstrainedDone,
     unconstrainedRunning,
     unconstrainedRounds,
+    unconstrainedActivity,
+    unconstrainedRoundId,
+    unconstrainedCompression,
     heuristicStopped,
     fastStopped,
     bypassStopped,
@@ -447,16 +457,24 @@ export default function PhaseFlow({
         let status = ''
         if (done) status = ' ✓'
         else if (state.status === 'paused') status = t('flow.badge.paused')
+        else if (state.unconstrainedCompression) status = t('flow.badge.compression')
+        else if (state.unconstrainedActivity === 'planning') status = t('flow.badge.planning')
+        else if (state.unconstrainedActivity === 'mining') status = t('flow.badge.mining')
         else if (running && rounds === 0) status = t('flow.badge.waitingFirstRound')
         else if (running) status = t('flow.badge.mining')
         else if (rounds > 0) status = t('flow.badge.resumable')
         else status = t('flow.badge.notStarted')
+        const roundSummary = state.unconstrainedRoundId
+          ? t('flow.badge.currentRound', { round: state.unconstrainedRoundId })
+          : ''
         items.push({
           id: 'unconstrained',
           node: (
             <Badge variant={badgeVariant(unconstrainedTone(state))}>
               {t('mining.unconstrained')}
+              {t('flow.badge.auditRounds', { rounds })}
               {status}
+              {roundSummary}
             </Badge>
           ),
         })

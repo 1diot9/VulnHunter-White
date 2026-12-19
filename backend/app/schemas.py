@@ -335,6 +335,9 @@ class ConversationBody(BaseModel):
     log_phase: str = Field(..., min_length=1, max_length=64)
     action: Literal["steer", "continue", "new", "stop", "start"]
     message: str = Field(default="", max_length=WORKER_HINT_MAX)
+    thread_id: str | None = Field(default=None, max_length=128)
+    round_id: int | None = None
+    activity: str | None = Field(default=None, max_length=32)
 
 
 class ConversationStateOut(BaseModel):
@@ -349,6 +352,9 @@ class ConversationStateOut(BaseModel):
     can_start: bool = False
     unconstrained_done: bool = False
     path_stopped: bool = False
+    activity: str | None = None
+    round_id: int | None = None
+    thread_id: str | None = None
 
 
 class LabSetupRetryBody(BaseModel):
@@ -881,6 +887,9 @@ class PhaseRunOut(BaseModel):
     role: str
     status: str
     worker_id: str | None = None
+    round_id: int | None = None
+    round_kind: str | None = None
+    thread_id: str | None = None
     vuln_id: int | None = None
     error: str | None = None
     tokens_input: int = 0
@@ -925,6 +934,10 @@ class LogEvent(BaseModel):
     traceback: str | None = None
     duration_ms: float | None = None
     phase_run_id: int | None = None
+    round_id: int | None = None
+    round_kind: str | None = None
+    activity: Literal["normal", "compression", "round_summary"] | None = None
+    thread_id: str | None = None
     session: int | None = None
     session_start: bool | None = None
 

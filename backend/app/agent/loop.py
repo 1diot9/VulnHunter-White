@@ -15,7 +15,7 @@ from sqlalchemy.exc import OperationalError
 from ..config import ROOT_DIR, settings
 from ..models import PhaseRun, SessionLocal, TokenUsage, utcnow
 from ..services.http_client import chat_http_client, chat_http_timeout, conclude_http_timeout
-from ..services.live_log import live_log
+from ..services.live_log import bind_log_metadata, live_log
 from ..services.llm_gate import llm_gate, llm_slot, resolve_min_request_interval_sec
 from ..services.llm_thread import SlotHandle, llm_thread_limiter
 from ..services.llm_settings import (
@@ -33,7 +33,7 @@ from ..services.paths import (
 )
 from ..tools import SHELL_TOOLS, ToolContext, registry, tools_allowed_for_role
 from ..tools.common import load_todos
-from .checkpoint import LoopCheckpoint, save_checkpoint
+from .checkpoint import LoopCheckpoint, save_checkpoint, save_thread_checkpoint
 from .anthropic_compat import (
     anthropic_headers,
     anthropic_message_to_openai,
@@ -291,6 +291,7 @@ class AgentLoop:
         workspace_root: Path | str | None = None,
         max_turns: int | None = None,
         summary_dir: Path | str | None = None,
+        persist_summary: bool = True,
         finish_on_text: bool = False,
         message_source: Callable[[], list[str]] | None = None,
     ) -> None:
@@ -310,6 +311,7 @@ class AgentLoop:
         self.workspace_root = str(workspace_root) if workspace_root else None
         self.max_turns = int(max_turns) if max_turns else None
         self.summary_dir = Path(summary_dir) if summary_dir else None
+        self.persist_summary = bool(persist_summary)
         self.finish_on_text = bool(finish_on_text)
         self.message_source = message_source
         self._live_messages: list[dict[str, Any]] = []
@@ -447,6 +449,7 @@ class AgentLoop:
         timeout_sec: int | None = None,
         llm: ResolvedLlm | None = None,
         resumed: bool = True,
+        persist_summary: bool = True,
     ) -> AgentLoop:
         loop = cls(
             project_id=cp.project_id,
@@ -466,6 +469,7 @@ class AgentLoop:
             messages=list(cp.messages),
             resumed=resumed,
             file_path=cp.file_path,
+            persist_summary=persist_summary,
         )
         loop.state = dict(cp.state or {})
         loop.watchdog = AgentWatchdog.restore(cp.watchdog)
@@ -558,29 +562,38 @@ class AgentLoop:
 
         try:
             with app_db_write():
-                save_checkpoint(
-                    LoopCheckpoint(
-                        project_id=self.project_id,
-                        phase_run_id=self.phase_run_id,
-                        role=self.role,
-                        phase=self.phase,
-                        system_prompt=self.system_prompt,
-                        user_prompt=self.user_prompt,
-                        messages=list(messages),
-                        state=dict(self.state),
-                        worker_id=self.worker_id,
-                        vuln_id=self.vuln_id,
-                        file_path=self.file_path,
-                        watchdog=self.watchdog.snapshot(),
-                        last_prompt_tokens=self._last_prompt_tokens,
-                        timeout_sec=self.timeout_sec,
-                        rate_limit_retries=self._rate_limit_retries,
-                        transient_retries=self._transient_retries,
-                        llm_endpoint_id=self._sticky_endpoint,
-                        llm_model=self._sticky_model,
-                    ),
-                    status=status,
+                cp = LoopCheckpoint(
+                    project_id=self.project_id,
+                    phase_run_id=self.phase_run_id,
+                    role=self.role,
+                    phase=self.phase,
+                    system_prompt=self.system_prompt,
+                    user_prompt=self.user_prompt,
+                    messages=list(messages),
+                    state=dict(self.state),
+                    worker_id=self.worker_id,
+                    vuln_id=self.vuln_id,
+                    file_path=self.file_path,
+                    watchdog=self.watchdog.snapshot(),
+                    last_prompt_tokens=self._last_prompt_tokens,
+                    timeout_sec=self.timeout_sec,
+                    rate_limit_retries=self._rate_limit_retries,
+                    transient_retries=self._transient_retries,
+                    llm_endpoint_id=self._sticky_endpoint,
+                    llm_model=self._sticky_model,
                 )
+                save_checkpoint(cp, status=status)
+                thread_id = str(self.state.get("unconstrained_thread_id") or "").strip()
+                if thread_id:
+                    try:
+                        save_thread_checkpoint(cp, thread_id)
+                    except Exception as exc:  # noqa: BLE001
+                        self._live.error(
+                            self.project_id,
+                            f"稳定线程检查点保存失败（物理检查点已保存）: {exc}",
+                            phase=self.phase,
+                            role=self.role,
+                        )
         except Exception as e:  # noqa: BLE001
             try:
                 self._live.system(
@@ -633,7 +646,15 @@ class AgentLoop:
                 result.stop_reason = "cancelled"
                 return result
             try:
-                result = self._run_loop()
+                meta: dict[str, Any] = {}
+                if self._is_unconstrained():
+                    meta = {
+                        "round_id": self.state.get("round_id"),
+                        "round_kind": self.state.get("unconstrained_round_kind"),
+                        "thread_id": self.state.get("unconstrained_thread_id"),
+                    }
+                with bind_log_metadata(**meta):
+                    result = self._run_loop()
                 if self.finish_on_text and not (result.final_text or "").strip():
                     result.final_text = _last_assistant_text(self._live_messages)
                 return result
@@ -1143,7 +1164,7 @@ class AgentLoop:
                         result=tr if isinstance(tr, dict) else {},
                         vuln_id=self.vuln_id,
                     )
-                if call["name"] == "RunCode" and isinstance(tr, dict):
+                if self.phase == "reviewer" and call["name"] == "RunCode" and isinstance(tr, dict):
                     from ..services.runcode_feedback import note_runcode_result
 
                     if note_runcode_result(
@@ -1754,6 +1775,8 @@ class AgentLoop:
             pass
 
     def _store_summary(self, name: str, summary: str) -> str:
+        if not self.persist_summary:
+            return ""
         if self.summary_dir is not None:
             self.summary_dir.mkdir(parents=True, exist_ok=True)
             filename = "conclude.md" if "rescue" in name or name == "conclude" else f"{name}.md"
@@ -1953,13 +1976,19 @@ class AgentLoop:
         ):
             return
         est = estimate_tokens(messages, tools)
+        suffix = (
+            "，摘要已注入并保存检查点"
+            if not self.persist_summary
+            else "，已落盘并新开上下文"
+        )
         self._live.system(
             self.project_id,
             (
                 f"上下文压缩：估计 {est} token / 窗口 {self.context_window}"
-                f"（上回 API prompt {self._last_prompt_tokens}），已落盘并新开上下文"
+                f"（上回 API prompt {self._last_prompt_tokens}）{suffix}"
             ),
             phase=self.phase,
+            activity="compression",
         )
         messages[:] = self._compress(messages)
         self._live_messages = messages
@@ -1970,9 +1999,27 @@ class AgentLoop:
         # Ask model briefly, or synthesize
         summary = self._attach_current_todos(force_summary or self._request_summary(messages))
         path = self._store_summary("compress" if self.silent else self.phase, summary)
-        self._live.system(self.project_id, f"总结已落盘: {path}", phase=self.phase)
+        if path:
+            self._live.system(self.project_id, f"总结已落盘: {path}", phase=self.phase)
+        else:
+            self._live.system(
+                self.project_id,
+                "压缩摘要已注入本轮上下文，不生成总结文档",
+                phase=self.phase,
+                activity="compression",
+            )
         self.state["compress_count"] = int(self.state.get("compress_count") or 0) + 1
-        bootstrap = self.user_prompt[:4000]
+        if self._is_unconstrained():
+            round_id = self.state.get("round_id")
+            kind = self.state.get("unconstrained_round_kind") or "audit"
+            intent_id = self.state.get("active_intent_id") or ""
+            bootstrap = (
+                "无约束扫描续接：以事实-意图图作为跨轮记忆，先 FigShow 查看活跃事实、"
+                "开放意图和待激活意图。不要重复已排除方向；只完成当前轮次职责。"
+                f" round_id={round_id or '?'} round_kind={kind} active_intent={intent_id or '-'}。"
+            )
+        else:
+            bootstrap = self.user_prompt[:4000]
         return build_compressed_messages(self.system_prompt, summary, bootstrap, messages)
 
     def _summary_system_prompt(self) -> str:
@@ -2016,6 +2063,7 @@ class AgentLoop:
                     "正在压缩上下文",
                     phase=self.phase,
                     role=self.role,
+                    activity="compression",
                 )
             except Exception:  # noqa: BLE001
                 pass
@@ -2070,6 +2118,19 @@ class AgentLoop:
     def _conclude_round(self, messages: list[dict[str, Any]]) -> tuple[str | None, str | None]:
         """Compress finished worker round for next-round handoff."""
         try:
+            if self._is_unconstrained():
+                summary = str(self.state.get("round_report") or "").strip()
+                if not summary:
+                    summary = self._request_summary(messages)
+                self.state["round_summary_inline"] = summary
+                self._persist(messages)
+                self._live.system(
+                    self.project_id,
+                    "本轮报告已保存到检查点，未生成压缩总结文档",
+                    phase=self.phase,
+                    activity="round_summary",
+                )
+                return "", summary
             summary = self._request_summary(messages)
             prefix = "unconstrained-round" if self.phase == "unconstrained-worker" else "worker-round"
             path = self._store_summary("conclude" if self.silent else prefix, summary)
@@ -2082,10 +2143,17 @@ class AgentLoop:
     def _rescue_conclude(self, messages: list[dict[str, Any]]) -> None:
         try:
             summary = self._request_summary(messages, rescue=True)
+            if not self.persist_summary:
+                self.state["rescue_summary"] = summary
+                self._persist(messages)
+                self._live.system(self.project_id, "失败摘要已保存到检查点，未生成总结文档", phase=self.phase)
+                return
             self._store_summary("conclude" if self.silent else f"{self.phase}-rescue", summary)
             self._live.system(self.project_id, "失败后已执行 conclude 抢救落盘", phase=self.phase)
         except Exception as e:  # noqa: BLE001
             self._live.error(self.project_id, f"conclude 抢救失败: {e}", phase=self.phase)
+            if not self.persist_summary:
+                return
             try:
                 fallback = json.dumps(clip_messages_for_summary(messages), ensure_ascii=False)
                 self._store_summary(

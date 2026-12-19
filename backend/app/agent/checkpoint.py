@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from ..models import PhaseRun, SessionLocal
@@ -85,14 +87,16 @@ def checkpoint_path(project_id: int, phase_run_id: int):
     return checkpoints_dir(project_id) / f"{phase_run_id}.json"
 
 
-def checkpoint_exists(project_id: int, phase_run_id: int) -> bool:
-    return checkpoint_path(project_id, phase_run_id).is_file()
+def thread_checkpoint_path(project_id: int, thread_id: str):
+    """Stable checkpoint path for a logical Agent thread across physical runs."""
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(thread_id or "")).strip("._-")
+    return checkpoints_dir(project_id) / f"thread-{safe or 'unknown'}.json"
 
 
-def save_checkpoint(cp: LoopCheckpoint, *, status: str = "running") -> None:
-    path = checkpoint_path(cp.project_id, cp.phase_run_id)
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(cp.to_dict(), ensure_ascii=False), encoding="utf-8")
+def _write_json_atomic(path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     last_err: OSError | None = None
     for attempt in range(4):
         try:
@@ -108,11 +112,43 @@ def save_checkpoint(cp: LoopCheckpoint, *, status: str = "running") -> None:
             tmp.unlink(missing_ok=True)
         except OSError:
             raise last_err from None
+
+
+def checkpoint_exists(project_id: int, phase_run_id: int) -> bool:
+    return checkpoint_path(project_id, phase_run_id).is_file()
+
+
+def save_checkpoint(cp: LoopCheckpoint, *, status: str = "running") -> None:
+    _write_json_atomic(checkpoint_path(cp.project_id, cp.phase_run_id), cp.to_dict())
     _touch_phase_run(cp, status=status)
+
+
+def save_thread_checkpoint(cp: LoopCheckpoint, thread_id: str) -> Path:
+    """Persist a logical thread without touching the physical PhaseRun status."""
+    path = thread_checkpoint_path(cp.project_id, thread_id)
+    payload = cp.to_dict()
+    state = dict(payload.get("state") or {})
+    state["unconstrained_thread_id"] = thread_id
+    payload["state"] = state
+    _write_json_atomic(path, payload)
+    return path
 
 
 def load_checkpoint(project_id: int, phase_run_id: int) -> LoopCheckpoint | None:
     path = checkpoint_path(project_id, phase_run_id)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict) or not data.get("messages"):
+        return None
+    return LoopCheckpoint.from_dict(data)
+
+
+def load_thread_checkpoint(project_id: int, thread_id: str) -> LoopCheckpoint | None:
+    path = thread_checkpoint_path(project_id, thread_id)
     if not path.is_file():
         return None
     try:

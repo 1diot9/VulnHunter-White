@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type WheelEvent } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type WheelEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import type { LogEvent } from '../api'
@@ -20,8 +20,15 @@ type Props = {
   session?: number
   sessionCount?: number
   onSessionChange?: (session: number | null) => void
+  /** 聚合轮次内部仍保留会话分页能力，但默认由逻辑轮次标题承担导航。 */
+  showSessionPager?: boolean
+  /** 规划线程跨接续会话时，在组内标出会话边界。 */
+  showSessionMarkers?: boolean
   /** 当前小阶段是否仍有 Agent 在跑；最新一轮仅在此时显示「运行中」。 */
   phaseRunning?: boolean | null
+  /** 面板标题；无约束扫描用于区分规划与挖掘。 */
+  title?: string
+  emptyText?: string
 }
 
 function phaseLabelMap(): Record<string, string> {
@@ -182,10 +189,9 @@ function logEventKey(ev: LogEvent, index: number): string {
   return ev.seq != null ? `s${ev.seq}` : `${ev.ts || index}-${ev.kind}-${index}`
 }
 
-function groupLogEvents(events: LogEvent[]): LogListItem[] {
+function groupLogEvents(events: LogEvent[], breakOnSession = false): LogListItem[] {
   const items: LogListItem[] = []
   let run: IndexedLogEvent[] = []
-  let runStart = 0
 
   const flush = () => {
     if (!run.length) return
@@ -200,7 +206,7 @@ function groupLogEvents(events: LogEvent[]): LogListItem[] {
 
   events.forEach((ev, index) => {
     if (isToolLogEvent(ev)) {
-      if (!run.length) runStart = index
+      if (breakOnSession && run.length && run[run.length - 1].ev.session !== ev.session) flush()
       run.push({ ev, key: logEventKey(ev, index) })
     } else {
       flush()
@@ -295,6 +301,13 @@ function LogLine({
         {tag}
       </span>
       {label ? <span className="vh-log-phase">{label}</span> : null}
+      {ev.activity === 'compression' || ev.activity === 'round_summary' ? (
+        <span className={'vh-log-activity ' + ev.activity}>
+          {ev.activity === 'compression'
+            ? translate('flow.log.activity.compression')
+            : translate('flow.log.activity.summary')}
+        </span>
+      ) : null}
       {k === 'tokens' ? (
         <span className="vh-log-body inline-flex flex-col leading-tight">
           <span>{typeof ev.cost_usd === 'number' ? formatUsd(ev.cost_usd) : '—'}</span>
@@ -394,7 +407,11 @@ export default function LiveLogPanel({
   session = 1,
   sessionCount = 1,
   onSessionChange,
+  showSessionPager = true,
+  showSessionMarkers = false,
   phaseRunning = null,
+  title,
+  emptyText,
 }: Props) {
   const { t } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
@@ -422,7 +439,20 @@ export default function LiveLogPanel({
     () => windowSlice(filtered, revealLimit, following, headSeq),
     [filtered, revealLimit, following, headSeq],
   )
-  const groupedVisible = useMemo(() => groupLogEvents(visible), [visible])
+  const groupedVisible = useMemo(() => groupLogEvents(visible, showSessionMarkers), [visible, showSessionMarkers])
+  const groupedRows = useMemo(() => {
+    let previousSession: number | undefined
+    let boundary = 0
+    return groupedVisible.map((item) => {
+      const ev = item.type === 'event' ? item.ev : item.events[0]?.ev
+      const session = ev?.session
+      const marker = showSessionMarkers && session != null && session !== previousSession
+      if (session != null) previousSession = session
+      const row = { item, marker, continued: marker && boundary > 0, session: session ?? 1 }
+      if (marker) boundary += 1
+      return row
+    })
+  }, [groupedVisible, showSessionMarkers])
   const moreHidden = filtered.length > visible.length || hasOlder
 
   useLayoutEffect(() => {
@@ -566,8 +596,9 @@ export default function LiveLogPanel({
   return (
     <div className="vh-task-log" data-log-window="100">
       <div className="vh-log-bar">
-        <span className="vh-log-bar-label">{t('flow.log.title')}</span>
-        <span className="vh-log-pager">
+        <span className="vh-log-bar-label">{title ?? t('flow.log.title')}</span>
+        {showSessionPager ? (
+          <span className="vh-log-pager">
           <Button
             type="button"
             variant="outline"
@@ -629,8 +660,9 @@ export default function LiveLogPanel({
           >
             ›
           </Button>
-        </span>
-        <span className="vh-log-count">
+          </span>
+        ) : null}
+        <span className={'vh-log-count' + (showSessionPager ? '' : ' vh-log-count-alone')}>
           {t('flow.log.recent', { n: visible.length })}
           {moreHidden ? t('flow.log.loadOlder') : ''}
           {loadingOlder ? t('flow.log.loading') : ''}
@@ -645,27 +677,34 @@ export default function LiveLogPanel({
           style={{ minHeight, maxHeight: Math.max(minHeight, 560) }}
         >
           {visible.length === 0 ? (
-            <div className="vh-log-empty">{t('flow.log.empty')}</div>
+            <div className="vh-log-empty">{emptyText ?? t('flow.log.empty')}</div>
           ) : (
-            groupedVisible.map((item) =>
-              item.type === 'tool-group' ? (
-                <ToolCallGroup
-                  key={item.key}
-                  events={item.events}
-                  expanded={expandedToolGroups.has(item.key)}
-                  onToggle={() => toggleToolGroup(item.key)}
-                  expandedEvents={expandedToolEvents}
-                  onToggleEvent={toggleToolEvent}
-                />
-              ) : (
-                <LogLine
-                  key={item.key}
-                  ev={item.ev}
-                  expanded={isToolLogEvent(item.ev) ? expandedToolEvents.has(item.key) : undefined}
-                  onToggle={isToolLogEvent(item.ev) ? () => toggleToolEvent(item.key) : undefined}
-                />
-              ),
-            )
+            groupedRows.map(({ item, marker, continued, session }) => (
+              <Fragment key={item.key}>
+                {marker ? (
+                  <div className="vh-session-marker">
+                    {continued
+                      ? t('flow.log.sessionContinue', { session })
+                      : t('flow.log.sessionMarker', { session })}
+                  </div>
+                ) : null}
+                {item.type === 'tool-group' ? (
+                  <ToolCallGroup
+                    events={item.events}
+                    expanded={expandedToolGroups.has(item.key)}
+                    onToggle={() => toggleToolGroup(item.key)}
+                    expandedEvents={expandedToolEvents}
+                    onToggleEvent={toggleToolEvent}
+                  />
+                ) : (
+                  <LogLine
+                    ev={item.ev}
+                    expanded={isToolLogEvent(item.ev) ? expandedToolEvents.has(item.key) : undefined}
+                    onToggle={isToolLogEvent(item.ev) ? () => toggleToolEvent(item.key) : undefined}
+                  />
+                )}
+              </Fragment>
+            ))
           )}
         </div>
         {showJump ? (

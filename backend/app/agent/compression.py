@@ -429,10 +429,18 @@ def _cited_summary_block(project_id: int) -> str:
     return "\n".join(parts)
 
 
-def inject_unconstrained_prior_block(project_id: int) -> str:
+def inject_unconstrained_prior_block(project_id: int, *, include_recon: bool = True) -> str:
     """Recon docs, the fact-intent digest, and summaries the graph itself cites."""
     parts: list[str] = []
-    _append_recon_doc_parts(project_id, parts, worker_detail=True)
+    if include_recon:
+        _append_recon_doc_parts(project_id, parts, worker_detail=True)
+    else:
+        parts.append(
+            "## 图驱动上下文\n"
+            "本轮不重复注入完整侦察文档。以事实-意图图、当前意图和图中引用证据为准；"
+            "确需核对地图、鉴权或攻击面细节时，再按路径 Read docs/code-map.md、"
+            "docs/auth.md 或 docs/attack-surface.md。\n"
+        )
     try:
         from ..fact_intent.store import digest_text
 

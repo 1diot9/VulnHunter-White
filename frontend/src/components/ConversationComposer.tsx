@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { api, formatApiError, type ConversationState } from '../api'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { api, formatApiError, type ConversationState, type LogRoundKind } from '../api'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { useI18n } from '@/i18n'
@@ -18,6 +18,10 @@ type ConversationComposerProps = {
   session: number
   sessionCount: number
   projectStatus: string
+  roundKind?: LogRoundKind | null
+  compressionActive?: boolean
+  viewingHistory?: boolean
+  onStateChange?: (state: ConversationState | null) => void
   onSent?: () => void
   onRunningChange?: (running: boolean) => void
 }
@@ -56,6 +60,10 @@ export function ConversationComposer({
   session,
   sessionCount,
   projectStatus,
+  roundKind,
+  compressionActive = false,
+  viewingHistory: viewingHistoryProp,
+  onStateChange,
   onSent,
   onRunningChange,
 }: ConversationComposerProps) {
@@ -66,9 +74,10 @@ export function ConversationComposer({
   const [error, setError] = useState('')
   const [confirmNew, setConfirmNew] = useState(false)
   const [confirmStop, setConfirmStop] = useState(false)
+  const refreshRequestRef = useRef(0)
 
   const blocked = ['cancelled', 'ingesting', 'error'].includes(projectStatus)
-  const viewingHistory = session < sessionCount
+  const viewingHistory = viewingHistoryProp ?? session < sessionCount
   const unconstrained = isUnconstrainedPhase(logPhase)
   const attackChain = isAttackChainPhase(logPhase)
   const mining = isMiningPhase(logPhase)
@@ -76,18 +85,26 @@ export function ConversationComposer({
   const pathLabel = miningPathLabel(logPhase, t)
 
   const refresh = useCallback(async () => {
+    const request = ++refreshRequestRef.current
     try {
       const s = await api.getConversationState(projectId, logPhase)
+      if (request !== refreshRequestRef.current) return
       setState(s)
+      onStateChange?.(s)
     } catch {
+      if (request !== refreshRequestRef.current) return
       setState(null)
+      onStateChange?.(null)
     }
-  }, [projectId, logPhase])
+  }, [logPhase, onStateChange, projectId])
 
   useEffect(() => {
     void refresh()
-    const t = window.setInterval(() => void refresh(), 4000)
-    return () => window.clearInterval(t)
+    const timer = window.setInterval(() => void refresh(), 4000)
+    return () => {
+      refreshRequestRef.current += 1
+      window.clearInterval(timer)
+    }
   }, [refresh])
 
   useEffect(() => {
@@ -112,6 +129,13 @@ export function ConversationComposer({
         log_phase: logPhase,
         action,
         message: message.trim(),
+        ...(unconstrained && state
+          ? {
+              thread_id: state.thread_id,
+              round_id: state.round_id,
+              activity: state.activity,
+            }
+          : {}),
       })
       setMessage('')
       setConfirmNew(false)
@@ -133,12 +157,44 @@ export function ConversationComposer({
   const canStart = Boolean(state?.can_start)
   const unconstrainedDone = Boolean(state?.unconstrained_done)
   const pathStopped = Boolean(state?.path_stopped) || (unconstrained && unconstrainedDone)
+  const targetKind = roundKind ?? (state?.activity === 'planning' ? 'plan' : state?.activity === 'mining' ? 'audit' : null)
+  const planning = unconstrained && (state?.activity === 'planning' || targetKind === 'plan')
+  const miningActivity =
+    unconstrained &&
+    !planning &&
+    (state?.activity === 'mining' || targetKind === 'audit' || state?.round_id != null)
+  const continueLabel = planning
+    ? t('flow.composer.continuePlanning')
+    : miningActivity
+      ? t('flow.composer.continueMining')
+      : t('flow.composer.continue')
+  const activityLabel = !unconstrained
+    ? ''
+    : compressionActive
+      ? t('flow.composer.activity.compression')
+      : planning
+        ? t('flow.composer.activity.planning')
+        : miningActivity
+          ? t('flow.composer.activity.mining')
+          : ''
+  const targetLabel = planning
+    ? t('flow.composer.target.plan')
+    : miningActivity
+      ? t('flow.composer.target.mining', { round: state?.round_id ?? '—' })
+      : t('flow.composer.target.latest')
+  const showTargetNote = unconstrained && Boolean(state?.activity || state?.round_id || state?.thread_id)
 
   let placeholder = t('flow.composer.ph.optional')
   if (pathControls && pathStopped) {
     placeholder = unconstrained ? t('flow.composer.ph.stopped') : t('flow.composer.ph.paused', { path: pathLabel })
+  } else if (compressionActive) {
+    placeholder = t('flow.composer.ph.compression')
   } else if (running) {
     placeholder = t('flow.composer.ph.steer')
+  } else if (planning) {
+    placeholder = t('flow.composer.ph.continuePlanning')
+  } else if (miningActivity) {
+    placeholder = t('flow.composer.ph.continueMining')
   } else if (unconstrained) {
     placeholder = t('flow.composer.ph.continue')
   }
@@ -146,6 +202,9 @@ export function ConversationComposer({
   let hint = running ? t('flow.composer.hint.run') : t('flow.composer.hint.idle')
   if (unconstrained) {
     if (pathStopped) hint = t('flow.composer.hint.uStopped')
+    else if (compressionActive) hint = t('flow.composer.hint.compression')
+    else if (planning) hint = running ? t('flow.composer.hint.uPlanningRun') : t('flow.composer.hint.uPlanningIdle')
+    else if (miningActivity) hint = running ? t('flow.composer.hint.uMiningRun') : t('flow.composer.hint.uMiningIdle')
     else if (running) hint = t('flow.composer.hint.uRun')
     else hint = t('flow.composer.hint.uIdle')
   } else if (pathControls) {
@@ -160,7 +219,11 @@ export function ConversationComposer({
   return (
     <div className="mt-3 space-y-2 border-t border-border pt-3">
       {viewingHistory ? (
-        <p className="text-xs text-muted-foreground">{t('flow.composer.historyNote')}</p>
+        <p className="text-xs text-muted-foreground">
+          {showTargetNote ? t('flow.composer.historyUnconstrained', { target: targetLabel }) : t('flow.composer.historyNote')}
+        </p>
+      ) : showTargetNote ? (
+        <p className="text-xs text-muted-foreground">{t('flow.composer.targetNote', { target: targetLabel })}</p>
       ) : null}
       {blocked ? (
         <p className="text-xs text-muted-foreground">{t('flow.composer.blocked')}</p>
@@ -170,11 +233,11 @@ export function ConversationComposer({
         onChange={(e) => setMessage(e.target.value)}
         placeholder={placeholder}
         rows={3}
-        disabled={busy || blocked || pathStopped}
+        disabled={busy || blocked || pathStopped || compressionActive}
         onKeyDown={(e) => {
           if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
             e.preventDefault()
-            if (running && canSteer) void submit('steer')
+            if (running && canSteer && !compressionActive) void submit('steer')
           }
         }}
       />
@@ -185,7 +248,7 @@ export function ConversationComposer({
             <Button
               type="button"
               size="sm"
-              disabled={busy || blocked || !canSteer || !message.trim()}
+              disabled={busy || blocked || compressionActive || !canSteer || !message.trim()}
               onClick={() => void submit('steer')}
             >
               {busy ? t('flow.composer.sending') : t('flow.composer.sendSteer')}
@@ -197,7 +260,7 @@ export function ConversationComposer({
               disabled={busy || blocked || !canContinue}
               onClick={() => void submit('continue')}
             >
-              {busy ? t('flow.composer.processing') : t('flow.composer.continue')}
+              {busy ? t('flow.composer.processing') : continueLabel}
             </Button>
           )
         ) : running ? (
@@ -205,7 +268,7 @@ export function ConversationComposer({
             <Button
               type="button"
               size="sm"
-              disabled={busy || blocked || !canSteer || !message.trim()}
+              disabled={busy || blocked || compressionActive || !canSteer || !message.trim()}
               onClick={() => void submit('steer')}
             >
               {busy ? t('flow.composer.sending') : t('flow.composer.sendSteer')}
@@ -241,6 +304,9 @@ export function ConversationComposer({
             </Button>
           </>
         )}
+        {activityLabel ? (
+          <span className={'vh-activity-tag' + (compressionActive ? ' compression' : '')}>{activityLabel}</span>
+        ) : null}
         <span className="text-[11px] text-muted-foreground">{hint}</span>
       </div>
       {pathControls ? (

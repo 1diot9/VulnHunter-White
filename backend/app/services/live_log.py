@@ -5,10 +5,12 @@ from __future__ import annotations
 import json
 import threading
 import time
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from .paths import iter_project_ids, live_events_path, project_dir
 
@@ -106,6 +108,9 @@ _session_used: dict[tuple[int, str], bool] = {}
 _hydrated_paths: set[str] = set()
 _event_cache: dict[str, _EventCache] = {}
 _seq_cache: dict[str, int] = {}
+_log_metadata_context: ContextVar[dict[str, Any]] = ContextVar(
+    "vulnhunter_log_metadata", default={}
+)
 _CMD_OUTPUT_LIMIT = 4000
 _CMD_ARGS_LIMIT = 1500
 
@@ -159,6 +164,52 @@ def format_tool_output(result: Any) -> str:
     except TypeError:
         text = str(result)
     return _clip(text, _CMD_OUTPUT_LIMIT)
+
+
+def _with_log_metadata(event: dict[str, Any], metadata: dict[str, Any]) -> dict[str, Any]:
+    """Merge context defaults and explicit fields without dropping unknown event data."""
+    ev = {**_log_metadata_context.get(), **event}
+    nested = metadata.get("log_meta")
+    if isinstance(nested, dict):
+        ev.update({key: value for key, value in nested.items() if value is not None})
+    ev.update({key: value for key, value in metadata.items() if key != "log_meta" and value is not None})
+    return ev
+
+
+@contextmanager
+def bind_log_metadata(**metadata: Any) -> Iterator[None]:
+    """Bind default structured fields for all live-log helpers in this context."""
+    merged = _with_log_metadata({}, metadata)
+    token = _log_metadata_context.set(merged)
+    try:
+        yield
+    finally:
+        _log_metadata_context.reset(token)
+
+
+def _tool_log_metadata(ctx: Any, name: str, metadata: dict[str, Any]) -> dict[str, Any]:
+    if ctx is None:
+        return metadata
+    state = getattr(ctx, "state", None)
+    if not isinstance(state, dict):
+        return metadata
+    derived: dict[str, Any] = {}
+    round_id = state.get("round_id")
+    if round_id is not None:
+        derived["round_id"] = round_id
+    round_kind = state.get("unconstrained_round_kind") or state.get("round_kind")
+    if round_kind:
+        derived["round_kind"] = round_kind
+    thread_id = state.get("unconstrained_thread_id") or state.get("thread_id")
+    if thread_id:
+        derived["thread_id"] = thread_id
+    if name == "FinishRound":
+        derived["activity"] = "round_summary"
+    nested = metadata.get("log_meta")
+    if isinstance(nested, dict):
+        derived.update(nested)
+    derived.update({key: value for key, value in metadata.items() if key != "log_meta"})
+    return derived
 
 
 class LiveLog:
@@ -268,6 +319,7 @@ class LiveLog:
         *,
         phase: str | None = None,
         role: str | None = None,
+        **metadata: Any,
     ) -> None:
         body = (text or "").strip()
         if not body:
@@ -275,7 +327,7 @@ class LiveLog:
         ev: dict[str, Any] = {"kind": "agent", "text": body, "phase": phase}
         if role:
             ev["role"] = role
-        self.emit(project_id, ev)
+        self.emit(project_id, _with_log_metadata(ev, metadata))
 
     def reasoning(
         self,
@@ -284,6 +336,7 @@ class LiveLog:
         *,
         phase: str | None = None,
         role: str | None = None,
+        **metadata: Any,
     ) -> None:
         body = (text or "").strip()
         if not body:
@@ -291,7 +344,7 @@ class LiveLog:
         ev: dict[str, Any] = {"kind": "reasoning", "text": body, "phase": phase}
         if role:
             ev["role"] = role
-        self.emit(project_id, ev)
+        self.emit(project_id, _with_log_metadata(ev, metadata))
 
     def system(
         self,
@@ -302,19 +355,28 @@ class LiveLog:
         phase: str | None = None,
         role: str | None = None,
         session_start: bool = False,
+        **metadata: Any,
     ) -> None:
         ev: dict[str, Any] = {"kind": "system", "text": text, "source": source, "phase": phase}
         if role:
             ev["role"] = role
         if session_start:
             ev["session_start"] = True
-        self.emit(project_id, ev)
+        self.emit(project_id, _with_log_metadata(ev, metadata))
 
-    def error(self, project_id: int, text: str, *, phase: str | None = None, role: str | None = None) -> None:
+    def error(
+        self,
+        project_id: int,
+        text: str,
+        *,
+        phase: str | None = None,
+        role: str | None = None,
+        **metadata: Any,
+    ) -> None:
         ev: dict[str, Any] = {"kind": "error", "text": text, "phase": phase}
         if role:
             ev["role"] = role
-        self.emit(project_id, ev)
+        self.emit(project_id, _with_log_metadata(ev, metadata))
 
     def cmd(
         self,
@@ -326,6 +388,7 @@ class LiveLog:
         phase: str | None = None,
         tool: str | None = None,
         role: str | None = None,
+        **metadata: Any,
     ) -> None:
         ev: dict[str, Any] = {
             "kind": "cmd",
@@ -338,7 +401,7 @@ class LiveLog:
             ev["tool"] = tool
         if role:
             ev["role"] = role
-        self.emit(project_id, ev)
+        self.emit(project_id, _with_log_metadata(ev, metadata))
 
     def tokens(
         self,
@@ -351,6 +414,7 @@ class LiveLog:
         cost_usd: float | None = None,
         phase: str | None = None,
         role: str | None = None,
+        **metadata: Any,
     ) -> None:
         ev: dict[str, Any] = {
             "kind": "tokens",
@@ -364,7 +428,7 @@ class LiveLog:
             ev["cost_usd"] = round(float(cost_usd), 6)
         if role:
             ev["role"] = role
-        self.emit(project_id, ev)
+        self.emit(project_id, _with_log_metadata(ev, metadata))
 
     def tool_exec_error(
         self,
@@ -377,6 +441,8 @@ class LiveLog:
         role: str | None = None,
         duration_ms: float | None = None,
         phase_run_id: int | None = None,
+        ctx: Any | None = None,
+        **metadata: Any,
     ) -> None:
         """Dedicated live event for local tool execution failures."""
         err = ""
@@ -401,7 +467,7 @@ class LiveLog:
             ev["phase_run_id"] = phase_run_id
         if tb:
             ev["traceback"] = _clip(tb, 2000)
-        self.emit(project_id, ev)
+        self.emit(project_id, _with_log_metadata(ev, _tool_log_metadata(ctx, name, metadata)))
 
     def tool(
         self,
@@ -413,11 +479,22 @@ class LiveLog:
         phase: str | None = None,
         role: str | None = None,
         started: bool = False,
+        ctx: Any | None = None,
+        **metadata: Any,
     ) -> None:
         """Log a tool invocation in AutoPoc cmd shape: command + output + exit_code."""
         command = format_tool_command(name, arguments)
+        metadata = _tool_log_metadata(ctx, name, metadata)
         if started:
-            self.cmd(project_id, command, output="", phase=phase, tool=name, role=role)
+            self.cmd(
+                project_id,
+                command,
+                output="",
+                phase=phase,
+                tool=name,
+                role=role,
+                **metadata,
+            )
             return
         ok = True
         if isinstance(result, dict) and "ok" in result:
@@ -430,6 +507,7 @@ class LiveLog:
             phase=phase,
             tool=name,
             role=role,
+            **metadata,
         )
 
     def read_events(
@@ -442,24 +520,60 @@ class LiveLog:
         before: int | None = None,
         phase: str | None = None,
         session: int | None = None,
+        all_sessions: bool = False,
+        round_id: int | None = None,
+        round_kind: str | None = None,
+        activity: str | None = None,
+        thread_id: str | None = None,
     ) -> EventsPage:
-        session_count = _session_count_for_filter(project_id, phase)
-        if phase:
+        session_count = 0 if all_sessions else _session_count_for_filter(project_id, phase)
+        structured_filter = any(value is not None for value in (round_id, round_kind, activity, thread_id))
+        if all_sessions:
+            all_events = _load_project_events(project_id, phase)
+        elif phase and not structured_filter:
             wanted = session_count if session is None else session
             all_events = _load_project_events(project_id, phase, wanted)
+        elif phase:
+            all_events = _load_project_events(project_id, phase)
+            wanted = session
         else:
             all_events = _load_project_events(project_id, phase)
             session_max = _annotate_sessions(all_events)
             session_count = max(session_max.values(), default=1)
             wanted = session
         if not all_events:
-            return EventsPage(session=wanted or session_count, session_count=session_count)
+            return EventsPage(
+                session=session or (0 if all_sessions else session_count),
+                session_count=session_count,
+            )
         session_max = _annotate_sessions(all_events)
         file_end = max((idx + 1 for idx, _ in all_events), default=0)
-        if not phase:
+        if not phase and not all_sessions:
             session_count = max(session_max.values(), default=session_count)
-        parsed = [(idx, ev) for idx, ev in all_events if event_matches_phase(ev, phase)]
-        if wanted is not None:
+        parsed = [
+            (idx, ev)
+            for idx, ev in all_events
+            if event_matches_phase(ev, phase)
+            and event_matches_log_meta(ev, round_id, round_kind, activity, thread_id)
+        ]
+        if all_sessions:
+            if session is not None:
+                parsed = [(idx, ev) for idx, ev in parsed if int(ev.get("session") or 0) == session]
+            session_count = len({_log_session_key(ev) for _, ev in parsed})
+            wanted = session or 1
+        elif structured_filter:
+            # Filtered pagination is ordinal: page 1 is the first session that
+            # actually contains matching events, so planning sessions do not leave
+            # blank pages in the mining log pager.
+            available = sorted({int(ev.get("session") or 1) for _, ev in parsed})
+            session_count = len(available)
+            wanted = min(max(int(session or session_count or 1), 1), session_count or 1)
+            if available:
+                actual_session = available[wanted - 1]
+                parsed = [(idx, ev) for idx, ev in parsed if int(ev.get("session") or 1) == actual_session]
+            else:
+                parsed = []
+        elif wanted is not None:
             parsed = [(idx, ev) for idx, ev in parsed if int(ev.get("session") or 0) == wanted]
         else:
             wanted = session_count
@@ -579,6 +693,35 @@ def event_matches_phase(ev: dict[str, Any], phase: str | None) -> bool:
     wanted = PHASE_GROUPS.get(phase, frozenset({phase}))
     p = str(ev.get("phase") or ev.get("role") or "").strip()
     return p in wanted
+
+
+def event_matches_log_meta(
+    ev: dict[str, Any],
+    round_id: int | None,
+    round_kind: str | None,
+    activity: str | None,
+    thread_id: str | None,
+) -> bool:
+    """Structured filters are exact; legacy events without a field do not match it."""
+    if round_id is not None and ev.get("round_id") != round_id:
+        return False
+    if round_kind is not None and ev.get("round_kind") != round_kind:
+        return False
+    if activity is not None and ev.get("activity") != activity:
+        return False
+    if thread_id is not None and ev.get("thread_id") != thread_id:
+        return False
+    return True
+
+
+def _log_session_key(ev: dict[str, Any]) -> tuple[str, int]:
+    phase = str(ev.get("phase") or ev.get("role") or "system")
+    log_phase = log_phase_of(phase) or phase
+    try:
+        session = int(ev.get("session") or 1)
+    except (TypeError, ValueError):
+        session = 1
+    return log_phase, session
 
 
 def log_phase_of(phase: str | None) -> str | None:

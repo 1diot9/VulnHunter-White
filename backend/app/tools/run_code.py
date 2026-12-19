@@ -1,4 +1,4 @@
-"""RunCode: execute a Reviewer-written harness in the sibling sandbox."""
+"""RunCode: execute a Reviewer or Miner harness in the sibling sandbox."""
 
 from __future__ import annotations
 
@@ -12,8 +12,9 @@ from . import ToolSpec, registry
 
 
 def _run_code(ctx, args: dict[str, Any]) -> dict[str, Any]:
-    if ctx.role != "reviewer" or not project_is_harness(ctx.project_id):
-        return {"ok": False, "error": "RunCode 仅在局部验证模式下的审核轮可用"}
+    miner_roles = {"worker", "fast_worker", "bypass_worker", "unconstrained_worker"}
+    if ctx.role not in ({"reviewer"} | miner_roles) or not project_is_harness(ctx.project_id):
+        return {"ok": False, "error": "RunCode 仅在局部验证模式下的审核轮或挖掘 Worker 可用"}
     code = str(args.get("code") or "").strip()
     if not code:
         return {"ok": False, "error": "缺少 code"}
@@ -51,8 +52,9 @@ def register_run_code_tool() -> None:
             name="RunCode",
             description=(
                 "在隔离沙箱中执行你编写的局部验证 harness（Python/PHP/JS/Ruby/Go/Java/Bash/C）。"
+                "Reviewer 用于独立复核；Miner 用于 SubmitVuln 前的低成本动态取证，结果须随 SubmitVuln 的 dynamic_evidence 提交。"
                 "C 用 language=c（gcc + glibc）。沙箱没有 rustc / g++：不要 language=rust/c++，也不要 Bash 探测 rustc；"
-                "静态已能证明则 ConfirmVuln(evidence_level=static_only)，不要据此误报。"
+                "静态已能证明则 Reviewer 用 ConfirmVuln(evidence_level=static_only)；Miner 不要为此编造动态证据。"
                 "仅局部验证模式可用。抽出目标函数、mock 依赖、用多种 payload 观察 stdout/stderr/退出码。"
                 "最终输出必须打印运行时实际数据（返回值、查询结果、命令回显、渲染结果、异常原文）；"
                 "禁止只打印固定 SUCCESS/CONFIRMED，禁止写死 success=True / {\"success\": true}，"
@@ -68,8 +70,8 @@ def register_run_code_tool() -> None:
                 "missing_dependency/runtime_error/timeout 等）、missing（缺的包/符号）、"
                 "signals、hint：按这些字段改 harness，不要只看 error 字符串。"
                 "unsupported_language 时按 hint 改 static_only，系统不会为此挂起「验证确认」。"
-                "其它失败连续多次后系统会 AskUser，等待用户在「验证确认」页决定继续或改为仅静态。"
-                "脚本写入 harness.py，不要把同一份 mock 写进 poc.py。"
+                "Reviewer 的其它失败连续多次后系统会 AskUser，等待用户在「验证确认」页决定继续或改为仅静态；Miner 失败只记录为 inconclusive/unavailable。"
+                "审核轮或已有 vuln_id 时脚本写入 harness.py；Miner 提交前执行时不落盘，须把同一份代码随 SubmitVuln 提交。不要把同一份 mock 写进 poc.py。"
             ),
             parameters={
                 "type": "object",

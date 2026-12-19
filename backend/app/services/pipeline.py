@@ -18,9 +18,11 @@ from ..agent.checkpoint import (
     clear_checkpoint,
     list_resumable_runs,
     load_checkpoint,
+    load_thread_checkpoint,
     resumable_file_paths,
     resumable_vuln_ids,
     save_checkpoint,
+    save_thread_checkpoint,
     set_phase_run_status,
     set_phase_run_worker,
 )
@@ -1801,6 +1803,9 @@ def _new_phase_run(
     worker_id: str | None = None,
     vuln_id: int | None = None,
     file_path: str | None = None,
+    round_id: int | None = None,
+    round_kind: str | None = None,
+    thread_id: str | None = None,
 ) -> int:
     from sqlalchemy.exc import OperationalError
 
@@ -1817,6 +1822,9 @@ def _new_phase_run(
                     worker_id=worker_id,
                     vuln_id=vuln_id,
                     file_path=file_path,
+                    round_id=round_id,
+                    round_kind=round_kind,
+                    thread_id=thread_id,
                 )
                 db.add(pr)
                 db.commit()
@@ -1828,6 +1836,23 @@ def _new_phase_run(
                 continue
             raise
     raise RuntimeError("无法创建 phase_run")
+
+
+def _set_phase_run_unconstrained_meta(
+    run_id: int,
+    *,
+    round_id: int,
+    round_kind: str,
+    thread_id: str,
+) -> None:
+    with SessionLocal() as db:
+        pr = db.get(PhaseRun, run_id)
+        if not pr:
+            return
+        pr.round_id = int(round_id)
+        pr.round_kind = str(round_kind)
+        pr.thread_id = str(thread_id)
+        db.commit()
 
 
 def _finish_phase_run(run_id: int, status: str, error: str | None = None) -> None:
@@ -1844,6 +1869,17 @@ def _finish_phase_run(run_id: int, status: str, error: str | None = None) -> Non
             db.commit()
     if project_id is not None and phase:
         cp = load_checkpoint(project_id, run_id)
+        if cp and phase == "unconstrained-worker":
+            thread_id = str((cp.state or {}).get("unconstrained_thread_id") or "").strip()
+            if thread_id:
+                try:
+                    save_thread_checkpoint(cp, thread_id)
+                except Exception as exc:  # noqa: BLE001
+                    live_log.error(
+                        project_id,
+                        f"稳定线程检查点保存失败: {exc}",
+                        phase=phase,
+                    )
         if cp and cp.messages and status in ("completed", "failed", "cancelled"):
             from .conversation_archive import archive_checkpoint
 
@@ -2273,7 +2309,8 @@ _STATIC_REVIEW_NOTE = (
 )
 
 _LAB_VERIFY_GATE = (
-    "动态验证先跑当前 poc.py；靶场可用时 ConfirmVuln 会系统再跑一遍落盘脚本，"
+    "先读 Miner 动态证据并针对性质疑（换文件/URL/命令/对象），证据强且新鲜一致时 ConfirmVuln "
+    "传 reuse_miner_dynamic_evidence=true，不要原样重跑。靶场可用但未复用证据时 ConfirmVuln 会系统再跑一遍落盘脚本，"
     "退出码非 0 则拒绝确认，不要用 static_only 跳过。"
     "缺失/跑不通且需改写时才用 debug MCP 动态调试，不要一上来就挂 MCP。"
 )
@@ -2284,8 +2321,10 @@ _STATIC_VERIFY_GATE = (
     "也不要重复通读报告。"
 )
 _HARNESS_VERIFY_GATE = (
+    "先读 Miner 动态证据并针对性质疑（换文件/URL/命令/对象），证据强且新鲜一致时 ConfirmVuln "
+    "传 reuse_miner_dynamic_evidence=true，不要原样重跑。"
     "本轮局部验证（L1/L2）：不要对 Docker target_url 发请求或手工跑 poc.py，不要 debug MCP。"
-    "用 RunCode 写 harness；打通后 ConfirmVuln(harness_depth=sink|module, evidence_level=harness)。"
+    "需要复跑时用 RunCode 写 harness；打通后 ConfirmVuln(harness_depth=sink|module, evidence_level=harness)。"
     "L3 integration：ConfirmVuln(harness_depth=integration, integration_start=...) 由系统于 integration 沙箱起服务并跑 poc，通过 → dynamic。"
     "组件公开入口本身吃 HTTP/请求对象时，对 src/ 公开 API 做同进程请求级加强验证，禁止只拷内部 sink；"
     "YAML/编解码等无请求面 API 不要包 HTTP。"
@@ -2293,7 +2332,8 @@ _HARNESS_VERIFY_GATE = (
 )
 
 _HARNESS_REVIEW_NOTE = (
-    "本项目为局部验证：不要搭建 Docker 靶场。"
+    "本项目为局部验证：不要搭建 Docker 靶场。先读 Miner 动态证据，强证据且新鲜一致时复用，"
+    "只对可疑点改 payload 用 RunCode 复跑。"
     "L1/L2：RunCode 写 mock/harness，ConfirmVuln(harness_depth=sink|module, evidence_level=harness)。"
     "L3 integration：须有 poc.py 与报告「### 局部验证」；ConfirmVuln(harness_depth=integration, integration_start=...) "
     "由系统在 integration 沙箱内临时装依赖、起 127.0.0.1 服务并跑 poc，通过 → evidence_level=dynamic。"
@@ -2483,6 +2523,9 @@ def _vuln_categories_overlay(project_id: int, name: str) -> str:
     return vuln_categories_section(_read_vuln_categories(project_id), role=role).strip()
 
 
+_MINER_PROMPT_PHASES = frozenset(
+    {"worker.md", "fast_worker.md", "bypass_worker.md", "worker-unconstrained.md"}
+)
 _POC_PROMPT_PHASES = frozenset(
     {"worker.md", "fast_worker.md", "bypass_worker.md", "worker-unconstrained.md", "reviewer.md", "verifier.md"}
 )
@@ -2501,6 +2544,17 @@ _RECON_HINT_PHASES = frozenset(
     }
 )
 _LAB_HINT_PHASES = frozenset({"reviewer-lab"})
+
+
+def _miner_verify_overlay(project_id: int, name: str) -> str:
+    if name not in _MINER_PROMPT_PHASES:
+        return ""
+    mode = _read_dynamic_verify_mode(project_id)
+    if mode == VERIFY_MODE_LAB:
+        return load_prompt("verify/miner-lab.md").strip()
+    if mode == VERIFY_MODE_HARNESS:
+        return load_prompt("verify/miner-harness.md").strip()
+    return ""
 
 
 def _phase_system_prompt(
@@ -2524,6 +2578,7 @@ def _phase_system_prompt(
         round_overlay = load_prompt(f"unconstrained-{kind}.md").strip()
         parts = [round_overlay, base]
         parts.extend([overlay, _target_kind_overlay(project_id), categories])
+        parts.append(_miner_verify_overlay(project_id, name))
         if name in _POC_PROMPT_PHASES:
             parts.append(load_prompt("poc.md").strip())
         if name in _REPORT_FORMAT_PHASES:
@@ -2542,6 +2597,7 @@ def _phase_system_prompt(
     else:
         overlay = load_prompt(f"modes/{mode}.md").strip()
     parts = [base, overlay, _target_kind_overlay(project_id), categories]
+    parts.append(_miner_verify_overlay(project_id, name))
     if name in _POC_PROMPT_PHASES:
         parts.append(load_prompt("poc.md").strip())
     if name in _REPORT_FORMAT_PHASES:
@@ -2602,6 +2658,28 @@ def _give_up_exhausted_review(project_id: int, vuln_id: int | None) -> bool:
         phase="reviewer",
     )
     return True
+
+
+def _miner_dynamic_evidence_note(
+    project_id: int, vuln_id: int, *, force_static: bool = False
+) -> str:
+    from .miner_dynamic import load_miner_dynamic_evidence
+
+    evidence = load_miner_dynamic_evidence(project_id, vuln_id)
+    if not evidence:
+        return ""
+    path = f"vulns/{vuln_id}/miner-dynamic-evidence.json"
+    if force_static:
+        return (
+            f"\n\n本条有 Miner 动态证据 {path}，但本轮已强制仅静态审核；不要复用或执行动态验证。"
+        )
+    return (
+        f"\n\nMiner 已采集动态候选证据：{path}。请先 Read 该文件，核对 outcome、原始 stdout/stderr、"
+        "对照实验、环境说明、源码指纹与脚本哈希。优先复用强证据，只对可疑点改一个攻击参数复跑"
+        "（换预先存在的文件、URL host/port/path、命令或对象），不要原样重跑或重复完整审计。"
+        "证据强且环境一致时可 ConfirmVuln(reuse_miner_dynamic_evidence=true)；有疑点、高风险、"
+        "证据不足、环境不一致或脚本已改时独立复跑。最终成立性、范围、等级与报告仍由你判定。"
+    )
 
 
 def _reviewer_round_verify(
@@ -2737,28 +2815,71 @@ def _append_continue_user_message(cp: LoopCheckpoint, message: str) -> None:
     cp.messages = list(cp.messages) + [{"role": "user", "content": content}]
 
 
-def request_conversation_continue(project_id: int, log_phase: str, message: str = "") -> dict[str, Any]:
+def request_conversation_continue(
+    project_id: int,
+    log_phase: str,
+    message: str = "",
+    thread_id: str | None = None,
+    round_id: int | None = None,
+) -> dict[str, Any]:
     """Resume the latest conversation for a log sub-phase from checkpoint or archive."""
     from .conversation_archive import load_archived, log_phase_to_db_phases, normalize_log_phase
 
     lp = normalize_log_phase(log_phase)
+    unconstrained = lp in ("unconstrained", "unconstrained-worker")
     cp: LoopCheckpoint | None = None
     run_id: int | None = None
     for db_phase in log_phase_to_db_phases(lp):
         for pr in list_resumable_runs(project_id, db_phase):
+            if unconstrained and thread_id and str(getattr(pr, "thread_id", "") or "") != thread_id:
+                continue
+            if unconstrained and round_id is not None and int(getattr(pr, "round_id", 0) or 0) != int(round_id):
+                continue
             loaded = load_checkpoint(project_id, pr.id)
-            if loaded and loaded.messages:
-                cp = loaded
-                run_id = pr.id
-                break
+            if not loaded or not loaded.messages:
+                continue
+            cp_thread = str((loaded.state or {}).get("unconstrained_thread_id") or "")
+            if unconstrained and thread_id and cp_thread and cp_thread != thread_id:
+                continue
+            if unconstrained and round_id is not None and int((loaded.state or {}).get("round_id") or 0) != int(round_id):
+                continue
+            cp = loaded
+            run_id = pr.id
+            break
         if cp:
             break
     from_archive = False
+    if not cp and unconstrained and thread_id:
+        if thread_id == "unconstrained-planner":
+            cp = load_thread_checkpoint(project_id, thread_id)
+        else:
+            cp = load_archived(project_id, lp, thread_id)
+        from_archive = cp is not None
+    if not cp and unconstrained and round_id is not None and not thread_id:
+        cp = load_archived(project_id, lp, f"miner-{int(round_id)}")
+        from_archive = cp is not None
+        if cp is not None:
+            thread_id = f"miner-{int(round_id)}"
     if not cp:
         cp = load_archived(project_id, lp)
         from_archive = cp is not None
     if not cp:
         raise ValueError("没有可接续的对话")
+
+    if unconstrained:
+        state = cp.state
+        kind = str(state.get("unconstrained_round_kind") or "audit").strip().lower()
+        state["unconstrained_thread_id"] = (
+            thread_id
+            or str(state.get("unconstrained_thread_id") or "").strip()
+            or ("unconstrained-planner" if kind == "plan" else f"miner-{state.get('round_id') or 0}")
+        )
+        if state.get("round_report"):
+            state["last_round_report"] = state["round_report"]
+        state["round_report"] = ""
+        state["round_finished"] = False
+        state["finished_files_this_round"] = []
+        state["unconstrained_needs_new_round"] = bool(from_archive)
 
     _append_continue_user_message(cp, message)
     if from_archive:
@@ -2769,12 +2890,17 @@ def request_conversation_continue(project_id: int, log_phase: str, message: str 
             worker_id=cp.worker_id,
             vuln_id=cp.vuln_id,
             file_path=cp.file_path,
+            round_id=int(cp.state.get("round_id") or 0) or None,
+            round_kind=str(cp.state.get("unconstrained_round_kind") or "") or None,
+            thread_id=str(cp.state.get("unconstrained_thread_id") or "") or None,
         )
         cp.phase_run_id = run_id
     else:
         assert run_id is not None
         cp.phase_run_id = run_id
     save_checkpoint(cp, status="running")
+    if unconstrained and cp.state.get("unconstrained_thread_id") == "unconstrained-planner":
+        save_thread_checkpoint(cp, "unconstrained-planner")
     set_phase_run_status(run_id, "running")
 
     if lp in ("vuln_dedup", "vuln-dedup"):
@@ -2802,7 +2928,21 @@ def request_conversation_continue(project_id: int, log_phase: str, message: str 
                 _phase_pause_event(project_id, p).set()
     _set_project_running(project_id)
 
-    live_log.system(project_id, f"用户接续对话（{lp}）", phase=cp.phase, role=cp.role)
+    live_log.system(
+        project_id,
+        f"用户接续对话（{lp}）",
+        phase=cp.phase,
+        role=cp.role,
+        **(
+            {
+                "round_id": (cp.state or {}).get("round_id"),
+                "round_kind": (cp.state or {}).get("unconstrained_round_kind"),
+                "thread_id": (cp.state or {}).get("unconstrained_thread_id"),
+            }
+            if unconstrained
+            else {}
+        ),
+    )
     start_audit(project_id)
     return {"ok": True, "action": "continue", "log_phase": lp, **get_phase_states(project_id)}
 
@@ -3358,6 +3498,7 @@ def _prompt_with_summary(
     *,
     for_file: bool = False,
     vuln_id: int | None = None,
+    include_recon: bool = True,
 ) -> str:
     hit = None
     if phase in VULN_SCOPED_SUMMARY_PHASES:
@@ -3380,7 +3521,7 @@ def _prompt_with_summary(
         if prior:
             text = f"{prior}{text}"
     if phase == "unconstrained-worker":
-        prior = inject_unconstrained_prior_block(project_id)
+        prior = inject_unconstrained_prior_block(project_id, include_recon=include_recon)
         if prior:
             text = f"{prior}{text}"
     if phase == "reviewer":
@@ -3437,10 +3578,18 @@ def _adopt_resumable(
             set_phase_run_worker(pr.id, worker_id, file_path=cp.file_path)
             cp.worker_id = worker_id
         set_phase_run_status(pr.id, "running")
+        meta = {}
+        if phase == "unconstrained-worker":
+            meta = {
+                "round_id": (cp.state or {}).get("round_id"),
+                "round_kind": (cp.state or {}).get("unconstrained_round_kind"),
+                "thread_id": (cp.state or {}).get("unconstrained_thread_id"),
+            }
         live_log.system(
             project_id,
             f"从检查点接续上下文 phase={phase} run={pr.id}",
             phase=phase,
+            **meta,
         )
         return cp
     return None
@@ -5521,12 +5670,14 @@ def _run_worker_loop_inner(
 def _unconstrained_round_duty(round_kind: str) -> str:
     if str(round_kind or "").strip().lower() == "plan":
         return (
-            "本轮是规划轮：只用 FigFact/FigIntend 确认必要事实并声明要审计的问题，"
-            "不执行刚声明的意图，不深挖 RCE sink，不 SubmitVuln；声明完成后立即 FinishRound。"
+            "本轮是规划轮：先查看最新图增量，优先审核待激活意图，用 FigActivate 激活、"
+            "FigMerge/FigPrune 整理，或用 FigIntend 补充方向；不执行刚声明的意图，"
+            "不深挖 RCE sink，不 SubmitVuln；处理完成后立即 FinishRound。"
         )
     return (
-        "本轮是审计轮：从已有开放意图出发审计入口→sink→防护，并用 FigFact 写出静/负事实；"
-        "未形成漏洞是正常结论，不要为了凑漏洞持续扩查。完成本轮所选意图的事实产出后即可 FinishRound。"
+        "本轮是审计轮：只处理系统指定的一条开放意图，沿入口→sink→防护审计并写对应 FigFact；"
+        "新分支只用 FigPropose 记录，不切换、不立即展开。未形成漏洞是正常结论，"
+        "当前意图确认、排除或阻塞后立即 FinishRound。"
     )
 
 
@@ -5542,6 +5693,8 @@ def _next_unconstrained_round_id(project_id: int) -> int:
 
         graph = read_graph(project_id)
         if graph.rounds and graph.round >= 0:
+            if not graph.round_end:
+                return int(graph.round)
             n_graph = graph.round
     except Exception:  # noqa: BLE001
         n_graph = 0
@@ -5612,6 +5765,57 @@ def _refresh_unconstrained_checkpoint(loop) -> None:
     loop._initial_messages = messages
 
 
+_UNCONSTRAINED_PLANNER_THREAD = "unconstrained-planner"
+
+
+def _unconstrained_next_action(project_id: int) -> tuple[str, dict | None]:
+    from ..fact_intent.store import open_intents, proposed_intents, read_graph
+
+    graph = read_graph(project_id)
+    if proposed_intents(graph):
+        return "plan", None
+    opened = open_intents(graph)
+    if not opened:
+        return "plan", None
+    return "audit", opened[0]
+
+
+def _unconstrained_planner_seed(project_id: int) -> LoopCheckpoint | None:
+    from .conversation_archive import load_archived
+
+    cp = load_thread_checkpoint(project_id, _UNCONSTRAINED_PLANNER_THREAD)
+    if cp is not None:
+        return cp
+    archived = load_archived(project_id, "unconstrained", _UNCONSTRAINED_PLANNER_THREAD)
+    if archived is not None:
+        return archived
+    legacy = load_archived(project_id, "unconstrained")
+    if legacy is not None and str((legacy.state or {}).get("unconstrained_round_kind") or "") == "plan":
+        return legacy
+    return None
+
+
+def _prepare_unconstrained_round_state(
+    cp: LoopCheckpoint,
+    *,
+    round_id: int,
+    round_kind: str,
+    thread_id: str,
+    active_intent_id: str = "",
+) -> None:
+    state = cp.state
+    if state.get("round_report"):
+        state["last_round_report"] = state["round_report"]
+    state["round_id"] = int(round_id)
+    state["unconstrained_round_kind"] = round_kind
+    state["unconstrained_thread_id"] = thread_id
+    state["active_intent_id"] = active_intent_id
+    state["round_finished"] = False
+    state["unconstrained_needs_new_round"] = False
+    state["finished_files_this_round"] = []
+    state["round_report"] = ""
+
+
 def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
     loop_cancel = _unconstrained_loop_cancel(project_id)
     current_run_id: int | None = None
@@ -5633,10 +5837,10 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
                     recon_ready = bool(proj.recon_done)
                 path_done = unconstrained_complete(project_id)
             except OperationalError as e:
-                if _is_sqlite_locked(e):
-                    loop_cancel.wait(timeout=_DB_LOCK_RETRY_SECONDS)
-                    continue
-                raise
+                if not _is_sqlite_locked(e):
+                    raise
+                loop_cancel.wait(timeout=_DB_LOCK_RETRY_SECONDS)
+                continue
             if not unconstrained_on:
                 return
             if not recon_ready:
@@ -5655,6 +5859,47 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
             if cp:
                 current_run_id = cp.phase_run_id
                 try:
+                    state = cp.state
+                    round_kind = str(state.get("unconstrained_round_kind") or "audit").strip().lower()
+                    if round_kind not in ("plan", "audit"):
+                        round_kind = "audit"
+                    thread_id = str(state.get("unconstrained_thread_id") or "").strip()
+                    if not thread_id:
+                        thread_id = (
+                            _UNCONSTRAINED_PLANNER_THREAD
+                            if round_kind == "plan"
+                            else f"miner-{state.get('round_id') or 0}"
+                        )
+                    if state.get("unconstrained_needs_new_round"):
+                        from ..fact_intent.store import open_round
+
+                        round_id = _next_unconstrained_round_id(project_id)
+                        active_intent_id = str(state.get("active_intent_id") or "")
+                        if round_kind == "audit" and not active_intent_id:
+                            _, intent = _unconstrained_next_action(project_id)
+                            active_intent_id = str((intent or {}).get("id") or "")
+                        opened = open_round(
+                            project_id,
+                            round_id,
+                            request_kind=round_kind,
+                            intent_id=active_intent_id or None,
+                        )
+                        _prepare_unconstrained_round_state(
+                            cp,
+                            round_id=round_id,
+                            round_kind=round_kind,
+                            thread_id=thread_id,
+                            active_intent_id=active_intent_id,
+                        )
+                        _set_phase_run_unconstrained_meta(
+                            cp.phase_run_id,
+                            round_id=round_id,
+                            round_kind=round_kind,
+                            thread_id=thread_id,
+                        )
+                        save_checkpoint(cp, status="running")
+                        if thread_id == _UNCONSTRAINED_PLANNER_THREAD:
+                            save_thread_checkpoint(cp, thread_id)
                     _start_log_session(project_id, "unconstrained-worker", extra="接续")
                     loop = _loop_from_checkpoint(
                         cp,
@@ -5663,6 +5908,7 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
                         timeout_sec=settings.timeout_worker_round,
                     )
                     loop.worker_id = worker_id
+                    loop.persist_summary = False
                     _refresh_unconstrained_checkpoint(loop)
                     try:
                         result = loop.run()
@@ -5691,39 +5937,72 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
             if path_done:
                 return
 
+            from ..fact_intent.store import open_round, read_graph
+
+            graph_before = read_graph(project_id)
+            first_unconstrained = not bool(graph_before.rounds)
+            requested_kind, active_intent = _unconstrained_next_action(project_id)
             round_id = _next_unconstrained_round_id(project_id)
+            thread_id = (
+                _UNCONSTRAINED_PLANNER_THREAD
+                if requested_kind == "plan"
+                else f"miner-{round_id}"
+            )
+            active_intent_id = str((active_intent or {}).get("id") or "")
+            planner_cp = _unconstrained_planner_seed(project_id) if requested_kind == "plan" else None
             run_id = _new_phase_run(
-                project_id, "unconstrained-worker", "unconstrained_worker", worker_id=worker_id
+                project_id,
+                "unconstrained-worker",
+                "unconstrained_worker",
+                worker_id=worker_id,
+                round_id=round_id,
+                round_kind=requested_kind,
+                thread_id=thread_id,
             )
 
             current_run_id = run_id
             _consume_force_new(project_id, "worker")
-            _start_log_session(project_id, "unconstrained-worker", extra="自主巡航")
+            session_extra = "规划续接" if planner_cp is not None else ("规划" if requested_kind == "plan" else "挖掘")
+            _start_log_session(project_id, "unconstrained-worker", extra=session_extra)
             live_log.system(
                 project_id,
-                f"无约束扫描第 {round_id} 轮开始（自主巡航）",
+                f"无约束扫描第 {round_id} 轮开始（{session_extra}）",
                 phase="unconstrained-worker",
+                round_id=round_id,
+                round_kind=requested_kind,
+                thread_id=thread_id,
+                activity="normal",
             )
-            round_kind = "audit"
             try:
-                from ..fact_intent.store import open_round
-
-                opened = open_round(project_id, round_id)
-                round_kind = str(opened.get("kind") or "audit").strip().lower()
+                opened = open_round(
+                    project_id,
+                    round_id,
+                    request_kind=requested_kind,
+                    intent_id=active_intent_id or None,
+                )
+                round_kind = str(opened.get("kind") or requested_kind).strip().lower()
                 if round_kind not in ("plan", "audit"):
-                    round_kind = "audit"
+                    round_kind = requested_kind
                 kind_label = {"plan": "规划轮", "audit": "审计轮"}[round_kind]
                 live_log.system(
                     project_id,
                     f"事实意图图{'续接' if opened.get('reused') else '开轮'}：{kind_label}",
                     phase="unconstrained-worker",
+                    round_id=round_id,
+                    round_kind=round_kind,
+                    thread_id=thread_id,
+                    activity="normal",
                 )
             except Exception as exc:  # noqa: BLE001
+                _finish_phase_run(run_id, "failed", str(exc))
+                current_run_id = None
                 live_log.error(
                     project_id,
                     f"事实意图图开轮失败: {exc}",
                     phase="unconstrained-worker",
                 )
+                continue
+
             system = _phase_system_prompt(
                 project_id,
                 "worker-unconstrained.md",
@@ -5739,7 +6018,33 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
                 round_duty=_unconstrained_round_duty(round_kind),
                 **_agent_prompt_vars(project_id),
             )
-            user = _prompt_with_summary("unconstrained-worker", project_id, body)
+            if round_kind == "plan":
+                if planner_cp is not None:
+                    body = (
+                        "继续同一个规划线程：先查看最新图增量与待激活意图，再决定激活、合并、剪除或补充方向。"
+                        "不要重复读取已确认的代码或侦察文档；只有图确实缺少依据时才做定向核对。\n\n"
+                        + body
+                    )
+                else:
+                    body = "这是首个规划线程。先建立全局方向，声明后立即结束，不在同一轮执行意图。\n\n" + body
+            else:
+                intent_text = str((active_intent or {}).get("text") or "")
+                body = (
+                    f"本轮唯一活跃意图：{active_intent_id} {intent_text}\n"
+                    "只完成这一条意图；新分支用 FigPropose 记录，不切换、不立即展开。"
+                    "达到确认、排除或阻塞后立即 FinishRound。\n\n"
+                    + body
+                )
+            user = _prompt_with_summary(
+                "unconstrained-worker",
+                project_id,
+                body,
+                include_recon=first_unconstrained,
+            )
+            messages = None
+            if planner_cp is not None:
+                messages = list(planner_cp.messages)
+                messages.append({"role": "user", "content": user})
             loop = AgentLoop(
                 project_id=project_id,
                 role="unconstrained_worker",
@@ -5753,9 +6058,27 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
                 timeout_sec=settings.timeout_worker_round,
                 context_window=_context_window(),
                 stop_when=lambda st: bool(st.get("round_finished")),
+                messages=messages,
+                resumed=planner_cp is not None,
+                persist_summary=False,
             )
+            if planner_cp is not None:
+                loop.state = dict(planner_cp.state or {})
             loop.state["round_id"] = round_id
             loop.state["unconstrained_round_kind"] = round_kind
+            loop.state["unconstrained_thread_id"] = thread_id
+            loop.state["active_intent_id"] = active_intent_id
+            loop.state["round_finished"] = False
+            loop.state["unconstrained_needs_new_round"] = False
+            loop.state["finished_files_this_round"] = []
+            _set_phase_run_unconstrained_meta(
+                run_id,
+                round_id=round_id,
+                round_kind=round_kind,
+                thread_id=thread_id,
+            )
+            if planner_cp is not None:
+                _refresh_unconstrained_checkpoint(loop)
             try:
                 result = loop.run()
             except OperationalError as e:
@@ -5783,7 +6106,7 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
                 _finish_phase_run(current_run_id, "failed", str(e))
         except Exception:  # noqa: BLE001
             pass
-    except Exception as e:  # noqa: BLE001
+    except Exception as e:
         if _is_sqlite_locked(e):
             raise
         live_log.error(project_id, f"无约束 Worker={worker_id} 异常: {e}", phase="unconstrained-worker")
@@ -5792,6 +6115,7 @@ def _run_unconstrained_worker_loop(project_id: int, worker_id: str) -> None:
                 _finish_phase_run(current_run_id, "failed", str(e))
         except Exception:  # noqa: BLE001
             pass
+
 
 
 def _indexed_extensions(project_id: int) -> list[str]:
@@ -6755,6 +7079,7 @@ def _run_reviewer_once(project_id: int) -> None:
             unconstrained_note=unconstrained_note,
             **_agent_prompt_vars(project_id),
         )
+        body += _miner_dynamic_evidence_note(project_id, vuln_id, force_static=force_static)
         user = _prompt_with_summary("reviewer", project_id, body, vuln_id=vuln_id)
         run_id = _new_phase_run(project_id, "reviewer", "reviewer", vuln_id=vuln_id)
         _consume_force_new(project_id, "reviewer")

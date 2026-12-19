@@ -327,6 +327,8 @@ class Vuln(Base):
     submission_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     # heuristic | fast | bypass | unconstrained — SubmitVuln 时按 Worker 角色写入
     mining_path: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # 无约束扫描提交时关联的 FigFact 节点编号，用于 Reviewer 误报后精准置伪
+    fact_node_id: Mapped[str | None] = mapped_column(String(16), nullable=True)
     # Reviewer：本条是否达成前台 RCE 效果（无约束扫描结束条件由 Reviewer 判定）
     rce_effect: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     root_cause_key: Mapped[str | None] = mapped_column(String(256), nullable=True)
@@ -398,6 +400,9 @@ class PhaseRun(Base):
     status: Mapped[str] = mapped_column(String(64), default="running")
     # running | completed | failed | cancelled | paused | awaiting_user
     worker_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    round_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    round_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    thread_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     vuln_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
     file_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -547,7 +552,12 @@ def _ensure_columns() -> None:
             "audit_attempts": "INTEGER DEFAULT 0",
         },
         "tool_logs": {"error_class": "VARCHAR(32)"},
-        "phase_runs": {"file_path": "VARCHAR(1024)"},
+        "phase_runs": {
+            "file_path": "VARCHAR(1024)",
+            "round_id": "INTEGER",
+            "round_kind": "VARCHAR(16)",
+            "thread_id": "VARCHAR(128)",
+        },
         "token_usages": {"model": "VARCHAR(256)"},
         "projects": {
             "audit_mode": "VARCHAR(32) DEFAULT 'bounty'",
@@ -607,6 +617,7 @@ def _ensure_columns() -> None:
             "submission_tier": "VARCHAR(64)",
             "submission_reason": "TEXT",
             "mining_path": "VARCHAR(32)",
+            "fact_node_id": "VARCHAR(16)",
             "rce_effect": "BOOLEAN",
             "config_premise": "VARCHAR(32)",
             "root_cause_key": "VARCHAR(256)",

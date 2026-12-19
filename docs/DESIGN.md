@@ -23,7 +23,7 @@ VulnHunter-White 的特点：
 - 独立且始终启用的**攻击面梳理**：在地图/鉴权后、扩展名前产出 `docs/attack-surface.md`，须写齐 12 节并调用 `FinishAttackSurface` 校验章节。文档是可复用的概览与统计基线，不穷举接口或参数，也不是完整性约束；下游 Worker 与 Reviewer 可核验、扩展或重新探索
 - 设置页提供 **Agent / 工具目录**：查看模型槽、工具 ACL、参数与提示词共享关系，并覆盖或恢复基础系统提示词
 - 模型商端点可覆盖全局上下文窗口（K 单位，默认 300K），统一压缩触发百分比默认 75%；故障换路后按新端点重新估算
-- 支持**靶场动态**、**局部 harness**、**纯静态**三种审核验证方式
+- 支持**靶场动态**、**局部 harness**、**纯静态**三种验证方式；动态证据由 Miner 就近采集，Reviewer 保留独立最终判定权
 - 可选 **FOFA 互联网验证**与 **Human-in-the-loop** 确认
 - 挖掘与审核结束后可选**攻击链串联**
 - 设置页可配**模型商池**（多 Base URL、同轮同模型优先、会话粘滞、端点故障换路）
@@ -128,7 +128,7 @@ VulnHunter-White 的特点：
 | SearchGitHubIssues | 查本仓库未关闭 Issues |
 | ReadCveRecord | 读取本条漏洞的 CVE 5.2 JSON 填表状态 |
 | SetCveRecordField | 按字段写入 `cve.json`；未知填 `VULNHUNTER_PENDING`，不要整文件覆盖 |
-| RunCode | 局部验证沙箱执行 harness（Python/PHP/JS/Ruby/Go/Java/Bash/C；仅 harness 审核轮注入） |
+| RunCode | 局部验证沙箱执行 harness（Python/PHP/JS/Ruby/Go/Java/Bash/C；harness 模式下注入 Miner 与 Reviewer） |
 | SearchTools | 检索 `tools/cli` 已索引的用户 CLI（审核轮） |
 | FinishIndex | CLI 静默索引轮写入口与描述后结束 |
 | Shell | Agent 直接运行 `javap` 与内置 CFR，按类/包反编译；详见 [java-decompile.md](./java-decompile.md) |
@@ -360,21 +360,38 @@ Recon **不读**代码库产物。代码库与侦察并列，见 4.5 节开头�
 | AppendAffectedLocations | 追加同根因受影响点 |
 | Agent | 派出最多 2 个隔离只读子 Agent，立即返回 `agent_id` 并在后台运行 |
 | MessageAgent | 给运行中子 Agent 追加引导，或要求它停止扩查并尽快返回已有线索 |
-| FinishRound | 结束本轮；不再要求上下文压缩满 2 次后才注入 |
+| FigShow / FigFact | 读取活跃图；FACT 只写一句话结论，长证据外置 |
+| FigIntend / FigActivate | 规划轮新增开放意图，或激活 Miner 提出的待激活意图 |
+| FigPropose | 审计轮把新发现记录为待激活意图，不在本轮执行 |
+| FigMerge / FigPrune | 轮末合并重复/过时节点，剪除低价值意图；负事实保留 |
+| FinishRound | 结束本轮；不要求上下文压缩满 2 次后才注入 |
 
-与启发式隔离：只注入 `docs/code-map.md`、`docs/auth.md` 与 `docs/attack-surface.md`，不派发定权焦点。固定并发 1。Recon 完成后启动。Submit/Confirm 始终走赏金闸门。路径结束由 Reviewer 对前台产出标 `rce_effect=true` 决定，不看 `vuln_type` 是否为 rce；当前轮仍跑完。用户可在无约束日志输入框停止或再启动；停止会打断当前轮，若其他阶段已结束则项目完成。无 `FinishFile`。子 Agent 运行期间主 Worker 可继续工作；子 Agent 完成后，结果自动注入主 Worker 下一轮对话。子 Agent 优先使用设置页的独立优先端点池，优先池未配置或并发不足时立即回退默认模型商池。
+与启发式隔离：首个规划轮注入 `docs/code-map.md`、`docs/auth.md` 与 `docs/attack-surface.md`；后续轮次只注入活跃图摘要、当前/待激活意图、图中引用证据和人工提示，需要侦察细节时按路径 Read。不派发定权焦点，固定并发 1。Recon 完成后启动。Submit/Confirm 始终走赏金闸门。路径结束由 Reviewer 对前台产出标 `rce_effect=true` 决定，不看 `vuln_type` 是否为 rce；当前轮仍跑完。用户可在无约束日志输入框停止或再启动；停止会打断当前轮，若其他阶段已结束则项目完成。无 `FinishFile`。子 Agent 运行期间主 Worker 可继续工作；子 Agent 完成后，结果自动注入主 Worker 下一轮对话。子 Agent 优先使用设置页的独立优先端点池，优先池未配置或并发不足时立即回退默认模型商池。
 
-轮次策略：目标须默认配置可达且有实际危害，优先考虑匿名前台 RCE，其次考虑其他无需认证即可匿名利用、默认配置可达且能造成实际危害的高危前台漏洞。RCE 只是优先级，不限制规划轮提出意图，也不限制审计轮围绕开放意图产出事实；不得为了结束路径硬写 `vuln_type=rce`，最终类型由 Reviewer 审核确定。
+轮次策略：Planner 是一个稳定逻辑线程，多次物理续接仍恢复同一检查点；每次续接显式开设规划 ROUND，在 UI 中聚合为一个规划组。有待激活意图时优先规划，否则审计最早的一条开放意图。审计轮只处理一条意图，新分支用 `FigPropose` 排队，当前意图确认、排除或阻塞后立即结束。目标须默认配置可达且有实际危害，优先考虑匿名前台 RCE，其次考虑其他无需认证即可匿名利用、默认配置可达且能造成实际危害的高危前台漏洞。RCE 只是优先级，不限制规划轮提出意图，也不限制审计轮围绕开放意图产出事实；不得为了结束路径硬写 `vuln_type=rce`，最终类型由 Reviewer 审核确定。
 
-事实标签支持 `静`（静态确认）、`动`（确有动态验证证据）和 `负`（已排除）；已形成并提交的漏洞事实可额外标记 `洞`，在事实-意图图中显示红框。
+事实标签支持 `静`（静态确认）、`动`（确有动态验证证据）和 `负`（已排除）；已形成并提交的漏洞事实可额外标记 `洞`，在事实-意图图中显示红框。FACT 保持一句话增量，完整链路、PoC 和动态输出写入 `workspace/fact-intent/evidence/` 并用 `see` 引用；轮末主动 MERGE/PRUNE，保持活跃图可读。无约束压缩摘要直接注入消息并随线程检查点持久化，不再生成 `docs/summaries` 文档；旧项目已引用的总结仍可读取。
 
 #### 4.5.5 报告修复（fix）
 
 Reviewer 仅在入口 / sink / 根因分析错误时 `ReturnToWorker`；PoC 与报告包装由 Reviewer 收口，一般不打回 Worker 改 PoC。Fix Worker 用于纠正分析债务，工具含 `SearchOldVuln`、`SubmitVuln`、`ReadCveRecord` / `SetCveRecordField`、`AppendAffectedLocations`、`FinishFix`。
 
+### 4.5.6 Miner 动态取证
+
+项目开启**靶场动态**或**局部验证**时，Miner 在静态候选通过基本闸门后、`SubmitVuln` 前做一次有边界的动态取证：
+
+- **靶场动态**：用现有 `Write` + `Bash`/`PowerShell` 把最终 `poc_code` 原样写到 runtime temp，对 `env/env.json` / `docs/lab.md` 的当前 `target_url` 执行；不搭建或重建靶场，不扫互联网。
+- **局部验证**：用现有 `RunCode` 在隔离沙箱执行最终 `harness_code`，Miner 只做 `sink`/`module`，`integration` 留给 Reviewer。
+- 真实 stdout/stderr、退出码、对照实验、环境说明与限制随 `SubmitVuln.dynamic_evidence` 提交，系统写入 `vulns/{id}/miner-dynamic-evidence.json`，并记录源码指纹、环境指纹与脚本 SHA-256。
+- Miner 不调用 `ConfirmVuln` / `MarkFalsePositive`，不决定范围、等级或路径结束；失败写入排除项，环境不可用可带 `unavailable` 证据提交。
+
+为减少误报与 token 浪费，取证时至少改一个攻击参数验证广度：任意文件读换读另一个**预先存在**的敏感文件（不能自己种文件），任意 URL 换 host/port/path，RCE 换无害命令，越权换对象/用户。
+
 ### 4.6 审核阶段
 
 Reviewer 审核时读取 `docs/attack-surface.md`，结合代码地图与鉴权文档核对入口和攻击面前提，并可按需扩展或重新探索。创建项目时三选一：**纯静态（默认）**、**靶场动态**、**局部验证（harness）**。
+
+Reviewer 优先读取 Miner 动态证据，独立核验根因、默认配置、鉴权前提、实际危害与环境一致性。证据强且源码、环境、脚本哈希均未变化时，`ConfirmVuln(reuse_miner_dynamic_evidence=true)` 可复用，避免原样重跑；有疑点、高风险、证据不足或环境不一致时，修改 payload 独立复跑。动态验证无误且前提成立时按真实漏洞处理，不重复完整审计；重点拦截“任意文件读实际只读 Agent 自造文件”这类危害夸大。
 
 #### 4.6.1 靶场搭建（reviewer_lab）
 
@@ -396,11 +413,12 @@ Reviewer 审核时读取 `docs/attack-surface.md`，结合代码地图与鉴权�
 | SearchTools | 搜索已索引的用户 CLI |
 | SearchGHSA / SearchOldVuln | 查公告与已提交报告 |
 | ReadCveRecord / SetCveRecordField | 收口 CVE JSON（`descriptions` 须含入口→sink、漏洞代码路径与原文、HTTP/API PoC） |
-| RunCode | 仅局部验证轮：在沙箱跑 harness（含 C / gcc；无 rustc） |
+| RunCode | 局部验证轮在沙箱跑 harness（含 C / gcc；无 rustc）；Miner 也可在提交前取证 |
 
 要点：
 
-- 靶场可用时 **ConfirmVuln 会系统再执行落盘 `poc.py`**（`python poc.py -u <target_url>`，默认英语输出），退出码非 0 则拒绝确认。`poc.py` / `harness.py` 的标签、状态、告警、判定须中英双语：默认英语，`--zh` 切中文。
+- 先读 `vulns/{id}/miner-dynamic-evidence.json`。证据强且源码、环境、脚本哈希一致时，`ConfirmVuln(reuse_miner_dynamic_evidence=true)` 复用，避免原样重跑；否则靶场可用时 **ConfirmVuln 会系统再执行落盘 `poc.py`**（`python poc.py -u <target_url>`，默认英语输出），退出码非 0 则拒绝确认。`poc.py` / `harness.py` 的标签、状态、告警、判定须中英双语：默认英语，`--zh` 切中文。
+- Reviewer 重点做针对性质疑：任意文件读换读另一个预先存在的敏感文件（不能是 Agent 自造文件），任意 URL 换 host/port/path，RCE 换无害命令，越权换对象/用户。动态验证无误且前提成立时按真实漏洞处理，不重复完整审计。
 - PoC 由 Reviewer 收口；缺失或跑不通且需改写时才用 **Java / Node / Python debug MCP**。
 - `SearchTools` 检索 `tools/cli` 下用户放置的 CLI（如 JNDI、恶意 JDBC 服务），按绝对路径 Shell 执行。后台静默索引轮（`cli_indexer`）用 `FinishIndex` 写入入口与描述；内容变了才重索引。
 - 需要看无源码的 class/jar 时用 Shell 直接运行 `javap` 或内置 CFR，按类/包处理并写入本轮 runtime temp；强制仅静态轮按规则不提供 Shell。路径约定见 [java-decompile.md](./java-decompile.md)。
@@ -468,7 +486,7 @@ Reviewer 复核数据流是否用户可控、防护是否有效、权限标注�
 | 项目范围配置 | 审计对象、挖掘模式、漏洞类别、代码库、侦察选项和挖掘路径可在运行中修改，当前轮继续，下一轮生效。新建项目默认仅前台漏洞且必须包含前台，可追加后台；NULL 旧项目按两类处理。认证绕过 + 后台漏洞利用的完整链按前台处理，须证明无账号起点、绕过点与后台利用过程 |
 | Agent 运行时目录 | 角色私有 temp / workdir；轮末和启动时清理 temp，Java 字节码等临时产物不进入持久报告或 FileWeight |
 | 项目费用上限 | `max_llm_spend_usd`（默认 0 不限制）按各模型输入/输出/缓存单价把本项目全部 Agent 用量折成美元，到达后默认自动暂停；可开启 `continue_review_on_budget_exhausted`，只继续处理已有待审 / 返修漏洞，队列清空后暂停。提高上限或改为 0 后可继续完整审计。单价在设置页维护，并写入 `data/model_prices.json` |
-| 接续对话 | 阶段日志 SSE 下方按当前小阶段（含攻击面梳理）：**引导**（进行中下一轮注入）、**接续**（用最新一轮完整消息继续）、**新开**（放弃检查点再跑一轮）。无约束扫描改为 **停止 / 启动**（无新开）；停止后若其他阶段已结束则项目完成。轮结束后检查点归档到 `workspace/last-conversation/` |
+| 接续对话 | 阶段日志 SSE 下方按当前小阶段（含攻击面梳理）：**引导**（进行中下一轮注入）、**接续**（用最新一轮完整消息继续）、**新开**（放弃检查点再跑一轮）。无约束扫描改为 **停止 / 启动**（无新开）；Planner 使用稳定线程检查点，挖掘按 `round_id` 分轮；前端在无约束 Tab 顶部通过“规划 / 挖掘”按钮切换日志，规划跨会话聚合展示，挖掘保留会话翻页，不按轮次拆成多个日志块。停止后若其他阶段已结束则项目完成。轮结束后检查点归档到 `workspace/last-conversation/` |
 | 重置启发式进度 | 暂停或终态可用；清 `audited`/认领/启发式轮次摘要与 Worker 检查点。快速扫描 Sink 队列与绕过进度不重置；漏洞产出与侦察文档保留 |
 | GitHub 发现仓库 | 可填用户提示词，由模型优先按意图构造 GitHub 搜索并筛选候选；留空则从公开 GHSA 筛星标与活跃度达标的仓库。排除官方演示、示例工程和学习用项目。关键词粗分后再用模型单轮复核 `target_kind`。已创建与可创建分开列出，可单条或一键移除候选使其不再出现。搜索默认 600 秒，超过 5 个时每多 1 个加 60 秒；超时返回原因并保留已入库候选 |
 | 产出日历 | 漏洞产出页按日统计已确认与误报 |

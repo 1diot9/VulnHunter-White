@@ -41,6 +41,7 @@ tbody td:nth-child(2){white-space:nowrap;color:#666}
     <span class="chip" style="border-color:#78909c;background:#eceff1">负 已排除</span>
     <span class="chip" style="border-color:#d32f2f;background:#fff;border-width:2px">洞 已收录漏洞</span>
     <span class="chip" style="border-color:#d4a017;background:#fffbe6;border-style:dashed">虚线框 开放意图</span>
+    <span class="chip" style="border-color:#6366f1;background:#eef2ff;border-style:dotted">点线框 待激活意图</span>
   </div>
   <div class="tools">
     <input id="q" placeholder="搜索编号或文字，回车定位到第一个结果">
@@ -61,6 +62,7 @@ __TABLES__
 "use strict";
 const D = __DATA__;
 const KIND = { goal: "目标", fact: "事实", intent: "意图" };
+const STATENAME = { open: "开放", proposed: "待激活", done: "已结论" };
 const TAGNAME = { "静": "静态确认", "动": "动态确认", "负": "已排除" };
 const FILL = {
   "": ["#e3ecfb", "#3f6bb5", "#1f3a5f"],
@@ -81,13 +83,15 @@ const nodes = [{ data: { id: "G0", kind: "goal", text: D.goal, time: D.goal_time
                           label: "G0 目标 · " + tshort(D.goal_time) + "\n" + short(D.goal, 60) } }];
 const edges = [];
 for (const f of D.facts) {
-  nodes.push({ classes: f.vuln ? "vuln" : "", data: { id: f.id, kind: "fact", tag: f.tag, vuln: !!f.vuln, text: f.text, see: f.see, href: f.href, round: f.round, time: f.time,
-                       label: f.id + (f.tag ? " · " + f.tag : "") + (f.vuln ? " · 洞" : "") + " · " + tshort(f.time) + "\n" + short(f.text, 60) } });
+  nodes.push({ classes: f.vuln ? "vuln" : "", data: { id: f.id, kind: "fact", tag: f.tag, vuln: !!f.vuln, refuted: !!f.refuted,
+                       refuted_by_vuln_id: f.refuted_by_vuln_id, refute_reason: f.refute_reason || "",
+                       text: f.text, see: f.see, href: f.href, round: f.round, time: f.time,
+                       label: f.id + (f.tag ? " · " + f.tag : "") + (f.vuln ? " · 洞" : "") + (f.refuted ? " · 已证伪" : "") + " · " + tshort(f.time) + "\n" + short(f.text, 60) } });
   if (f.src === "G0") edges.push({ data: { source: "G0", target: f.id } });   // 起点事实直接从目标长出
 }
 for (const i of D.intents) {
   nodes.push({ data: { id: i.id, kind: "intent", state: i.state, text: i.text, see: i.see || "", round: i.round, time: i.time,
-                       label: i.id + (i.state === "open" ? "（开放）" : "") + " · " + tshort(i.time) + "\n" + short(i.text, 60) } });
+                       label: i.id + (STATENAME[i.state] ? "（" + STATENAME[i.state] + "）" : "") + " · " + tshort(i.time) + "\n" + short(i.text, 60) } });
   i.src.forEach((s, k) => edges.push({ data: { source: s, target: i.id, secondary: k ? "1" : "0" } }));
   if (i.state === "done") edges.push({ data: { source: i.id, target: i.to } });
 }
@@ -111,6 +115,8 @@ const cy = cytoscape({
         "border-width": 1.5, "color": "#333" } },
     { selector: 'node[kind="intent"][state="open"]', style: { "background-color": "#fffbe6", "border-color": "#d4a017",
         "border-width": 2.5, "border-style": "dashed", "border-dash-pattern": [7, 5], "color": "#6b4e00" } },
+    { selector: 'node[kind="intent"][state="proposed"]', style: { "background-color": "#eef2ff", "border-color": "#6366f1",
+        "border-width": 2, "border-style": "dotted", "border-dash-pattern": [2, 4], "color": "#3730a3" } },
     { selector: "edge", style: { "width": 1.6, "line-color": "#aab3bf", "target-arrow-color": "#8e9aaf",
         "target-arrow-shape": "triangle", "arrow-scale": 0.9, "curve-style": "bezier" } },
     { selector: 'edge[secondary="1"]', style: { "line-style": "dashed", "line-dash-pattern": [4, 4],
@@ -156,7 +162,9 @@ function show(id) {
   if (d.round !== undefined) h += '<div><span class="k">轮次</span> 第 ' + d.round + " 轮</div>";
   if (d.kind === "fact") h += '<div><span class="k">标签</span> ' + (d.tag ? d.tag + "（" + TAGNAME[d.tag] + "）" : "无") + "</div>";
   if (d.kind === "fact" && d.vuln) h += '<div><span class="k" style="color:#c62828">漏洞标记</span> 洞（红框，已收录漏洞）</div>';
-  if (d.kind === "intent") h += '<div><span class="k">状态</span> ' + (d.state === "open" ? "开放，还没有结论" : "已结论") + "</div>";
+  if (d.kind === "fact" && d.refuted) h += '<div><span class="k">审核置伪</span> 漏洞 #' + d.refuted_by_vuln_id + "：" + esc(d.refute_reason) + "</div>";
+  if (d.kind === "intent") h += '<div><span class="k">状态</span> ' +
+    (d.state === "open" ? "开放，还没有结论" : d.state === "proposed" ? "待激活，不能作为事实来源" : "已结论") + "</div>";
   h += '<div class="text">' + esc(d.text) + "</div>";
   if (d.kind === "intent") {
     h += '<div><span class="k">出发事实</span> ' + d.src.map(link).join("、") + "</div>";
@@ -165,7 +173,7 @@ function show(id) {
     if (d.kind === "fact" && d.src !== "G0") h += '<div><span class="k">来源</span> 意图 ' + link(d.src) + "</div>";
     const out = D.intents.filter(i => i.src.includes(id));
     if (out.length) h += '<div><span class="k">从它出发的意图</span> ' +
-      out.map(i => link(i.id) + (i.state === "open" ? "（开放）" : " → " + i.to)).join("、") + "</div>";
+      out.map(i => link(i.id) + (i.state === "open" ? "（开放）" : i.state === "proposed" ? "（待激活）" : " → " + i.to)).join("、") + "</div>";
   }
   if (d.see) {
     h += '<div><span class="k">见</span> ' + (d.href
@@ -176,8 +184,9 @@ function show(id) {
 }
 function showIntro() {
   document.getElementById("panel").innerHTML = "<h2>怎么看这张图</h2>" +
-    "<div>从 <b>G0 目标</b> 出发，<b>事实 → 意图 → 事实</b> 交替生长；虚线框是还没有结论的意图。</div>" +
-    "<div><b style=\"color:#c62828\">红框</b>表示已收录漏洞对应的事实，<b style=\"color:#2e7d32\">绿色背景</b>表示动态确认。</div>" +
+    "<div>从 <b>G0 目标</b> 出发，<b>事实 → 意图 → 事实</b> 交替生长；虚线框是开放意图，点线框是待激活意图。</div>" +
+    "<div>待激活意图由审计轮提出，须在规划轮激活后才能用 FigFact 写结论。</div>" +
+    "<div><b style=\"color:#c62828\">红框</b>表示已收录漏洞对应的事实，<b style=\"color:#2e7d32\">绿色背景</b>表示动态确认；<b>已证伪</b>事实会保留为负事实，避免重复探索。</div>" +
     '<div class="text">' + esc(D.goal) + "</div>" +
     "<div>点击任意节点：高亮它的全部上游（凭什么得出）和下游（从它长出了什么），这里显示全文。</div>" +
     "<div>节点上的时间是东八区的实际写入时间：事实是结论时间，意图是声明时间。</div>";

@@ -174,8 +174,8 @@ sh stop.sh
 ```text
 导入仓库
   → Recon：代码地图 / 鉴权 → 攻击面梳理 → 扩展名 / 历史漏洞 / 文件定权
-  → 挖掘：启发式 / 快速扫描 / 历史漏洞绕过 / 无约束扫描
-  → Reviewer：静态复核，或靶场动态 / 局部验证
+  → 挖掘：启发式 / 快速扫描 / 历史漏洞绕过 / 无约束扫描（开启动态验证时同步取证）
+  → Reviewer：独立复核动态证据，或静态 / 靶场动态 / 局部验证
   → 可选：Verifier 互联网复测、攻击链串联
   → 漏洞报告、PoC、Advisory、CVE JSON
 ```
@@ -212,11 +212,11 @@ sh stop.sh
 
 | 方式 | 说明 |
 | --- | --- |
-| 关闭 | Reviewer 仅静态复核，确认证据为 `static_only` |
-| 靶场动态 | Reviewer 使用当前源码搭建 Docker 靶场并运行 PoC |
-| 局部验证 | 在隔离沙箱中运行 mock / harness；适合组件库和轻量验证 |
+| 关闭 | Miner 静态审计，Reviewer 静态复核，确认证据为 `static_only` |
+| 靶场动态 | Miner 用现有 Shell 对已就绪靶场运行 PoC 取证；Reviewer 优先复用强证据，只对可疑点改 payload 复跑 |
+| 局部验证 | Miner 先用 `RunCode` 在隔离沙箱运行 harness；Reviewer 独立复核并在有疑点时复跑 |
 
-靶场动态需要 Docker 已启动；局部验证需要先构建沙箱镜像，见下方“可选组件”。
+动态证据随 `SubmitVuln` 写入 `vulns/{id}/miner-dynamic-evidence.json`。Miner 只提交候选与证据，`ConfirmVuln` / `MarkFalsePositive` 仍由 Reviewer 独立决定；证据的源码、环境或脚本发生变化时不能复用。靶场动态需要 Docker 已启动；局部验证需要先构建沙箱镜像，见下方“可选组件”。
 
 ### 代码库、Verifier 与攻击链
 

@@ -41,7 +41,7 @@ def html_page(graph: Graph, project_id: int) -> str:
     facts = sorted((fact for fact in graph.facts.values() if fact["state"] == "active"), key=lambda fact: fact["id"])
     facts = [dict(fact, href=evidence_href(project_id, fact["see"])) for fact in facts]
     intents = sorted(
-        (it for it in graph.intents.values() if it["state"] in ("open", "done")),
+        (it for it in graph.intents.values() if it["state"] in ("open", "proposed", "done")),
         key=lambda it: it["id"],
     )
     data = json.dumps(
@@ -49,6 +49,7 @@ def html_page(graph: Graph, project_id: int) -> str:
         ensure_ascii=False,
     ).replace("<", "\\u003c")
     opened = [it for it in intents if it["state"] == "open"]
+    proposed = [it for it in intents if it["state"] == "proposed"]
     tables = "\n".join(
         [
             f"<h3>开放意图（{len(opened)}）</h3>",
@@ -65,6 +66,20 @@ def html_page(graph: Graph, project_id: int) -> str:
                     for it in opened
                 ],
             ),
+            f"<h3>待激活意图（{len(proposed)}）</h3>",
+            _table(
+                ["意图", "时间", "轮次", "从哪些事实出发", "意图"],
+                [
+                    [
+                        it["id"],
+                        full_ts(it["time"]),
+                        f"r{it['round']}",
+                        _esc(", ".join(it["src"])),
+                        _esc(it["text"] + (f" 见={it['see']}" if it.get("see") else "")),
+                    ]
+                    for it in proposed
+                ],
+            ),
             f"<h3>活跃事实（{len(facts)}）</h3>",
             _table(
                 ["事实", "时间", "轮次", "标签", "标记", "来源", "事实", "见"],
@@ -74,9 +89,17 @@ def html_page(graph: Graph, project_id: int) -> str:
                         full_ts(fact["time"]),
                         f"r{fact['round']}",
                         fact["tag"],
-                        '<span style="color:#c62828;font-weight:600">洞</span>' if fact.get("vuln") else "—",
+                        (
+                            '<span style="color:#c62828;font-weight:600">洞</span>'
+                            if fact.get("vuln")
+                            else (
+                                f'<span style="color:#6b7280">已证伪（漏洞 #{fact["refuted_by_vuln_id"]}）</span>'
+                                if fact.get("refuted")
+                                else "—"
+                            )
+                        ),
                         fact["src"],
-                        _esc(fact["text"]),
+                        _esc(fact["text"] + (f"（已证伪：{fact['refute_reason']}）" if fact.get("refuted") else "")),
                         _esc(fact["see"]),
                     ]
                     for fact in facts

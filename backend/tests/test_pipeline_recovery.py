@@ -636,6 +636,212 @@ def test_bind_worker_round_id_resume_keeps_unwritten_round(tmp_env, project):
     assert loop.state["round_id"] == 3
 
 
+def test_unconstrained_next_action_reviews_proposals_before_open_intents(tmp_env, project):
+    from app.fact_intent.store import (
+        add_fact,
+        add_intent,
+        add_proposed_intent,
+        close_round,
+        open_round,
+    )
+
+    open_round(project, 1, request_kind="plan")
+    add_fact(project, "G0", "存在公开入口。", "静")
+    add_intent(project, ["F001"], "公开入口是否存在匿名 RCE？")
+    close_round(project)
+    open_round(project, 2, request_kind="audit", intent_id="I001")
+    add_proposed_intent(project, ["F001"], "是否存在第二条独立入口？")
+    close_round(project)
+
+    kind, intent = pipeline._unconstrained_next_action(project)
+    assert kind == "plan"
+    assert intent is None
+
+
+def test_unconstrained_later_prompt_uses_graph_not_full_recon(tmp_env, project):
+    from app.fact_intent.store import add_fact, open_round
+
+    _write_recon_docs(project)
+    open_round(project, 1, request_kind="plan")
+    add_fact(project, "G0", "GRAPH-ONLY-MARKER：存在公开入口。", "静")
+    text = pipeline._prompt_with_summary(
+        "unconstrained-worker",
+        project,
+        "BODY-MARKER",
+        include_recon=False,
+    )
+    assert "GRAPH-ONLY-MARKER" in text
+    assert "BODY-MARKER" in text
+    assert "图驱动上下文" in text
+    assert "入口在 Main.java" not in text
+    assert "JWT 过滤器" not in text
+
+
+def test_prepare_unconstrained_round_state_resets_finished_flags(tmp_env, project):
+    cp = pipeline.LoopCheckpoint(
+        project_id=project,
+        phase_run_id=1,
+        role="unconstrained_worker",
+        phase="unconstrained-worker",
+        system_prompt="s",
+        user_prompt="u",
+        messages=[{"role": "user", "content": "hi"}],
+        state={
+            "round_finished": True,
+            "round_report": "old report",
+            "unconstrained_needs_new_round": True,
+        },
+    )
+    pipeline._prepare_unconstrained_round_state(
+        cp,
+        round_id=4,
+        round_kind="plan",
+        thread_id="unconstrained-planner",
+    )
+    assert cp.state["round_finished"] is False
+    assert cp.state["unconstrained_needs_new_round"] is False
+    assert cp.state["last_round_report"] == "old report"
+    assert cp.state["round_report"] == ""
+    assert cp.state["round_id"] == 4
+
+
+def test_continue_planner_uses_stable_thread_checkpoint(tmp_env, project, monkeypatch):
+    from app.agent.checkpoint import LoopCheckpoint, load_checkpoint, save_thread_checkpoint
+    from app.models import PhaseRun, Project, SessionLocal
+
+    with SessionLocal() as db:
+        proj = db.get(Project, project)
+        proj.status = "auditing"
+        proj.phase = "worker"
+        proj.recon_done = True
+        proj.unconstrained_enabled = True
+        proj.unconstrained_done = False
+        db.commit()
+
+    old_run = pipeline._new_phase_run(
+        project,
+        "unconstrained-worker",
+        "unconstrained_worker",
+        round_id=1,
+        round_kind="plan",
+        thread_id="unconstrained-planner",
+    )
+    cp = LoopCheckpoint(
+        project_id=project,
+        phase_run_id=old_run,
+        role="unconstrained_worker",
+        phase="unconstrained-worker",
+        system_prompt="sys",
+        user_prompt="plan",
+        messages=[{"role": "user", "content": "old planner context"}],
+        state={
+            "round_id": 1,
+            "unconstrained_round_kind": "plan",
+            "unconstrained_thread_id": "unconstrained-planner",
+            "round_finished": True,
+            "round_report": "old report",
+        },
+    )
+    save_thread_checkpoint(cp, "unconstrained-planner")
+    monkeypatch.setattr(pipeline, "start_audit", lambda pid: None)
+    monkeypatch.setattr(pipeline, "_should_sync_source_on_restart", lambda pid: False)
+
+    result = pipeline.request_conversation_continue(
+        project,
+        "unconstrained",
+        "继续规划",
+        thread_id="unconstrained-planner",
+    )
+    assert result["ok"] is True
+    with SessionLocal() as db:
+        run = (
+            db.query(PhaseRun)
+            .filter(PhaseRun.project_id == project, PhaseRun.phase == "unconstrained-worker")
+            .order_by(PhaseRun.id.desc())
+            .first()
+        )
+        assert run is not None
+        assert run.id != old_run
+        assert run.thread_id == "unconstrained-planner"
+        resumed = load_checkpoint(project, run.id)
+    assert resumed is not None
+    assert resumed.state["round_finished"] is False
+    assert resumed.state["unconstrained_needs_new_round"] is True
+    assert resumed.state["last_round_report"] == "old report"
+    assert resumed.messages[-1]["role"] == "user"
+    assert "继续规划" in resumed.messages[-1]["content"]
+
+
+def test_unconstrained_scheduler_runs_plan_audit_plan_audit(tmp_env, project, monkeypatch):
+    import threading
+
+    from app.agent.loop import LoopResult
+    from app.fact_intent.store import (
+        activate_intent,
+        add_fact,
+        add_intent,
+        add_proposed_intent,
+        open_intents,
+        proposed_intents,
+        read_graph,
+    )
+    from app.models import Project, SessionLocal
+
+    with SessionLocal() as db:
+        proj = db.get(Project, project)
+        proj.recon_done = True
+        proj.status = "auditing"
+        proj.phase = "worker"
+        proj.heuristic_enabled = False
+        proj.fast_enabled = False
+        proj.bypass_enabled = False
+        proj.unconstrained_enabled = True
+        proj.unconstrained_done = False
+        proj.code_intel_enabled = False
+        db.commit()
+
+    captured: list[tuple[str, str]] = []
+
+    class FakeLoop:
+        def __init__(self, **kwargs):  # noqa: ANN003
+            self.state = dict(kwargs.get("state") or {})
+
+        def run(self) -> LoopResult:
+            kind = self.state["unconstrained_round_kind"]
+            active = self.state.get("active_intent_id") or ""
+            captured.append((kind, active))
+            if kind == "plan" and not active:
+                if not read_graph(project).intents:
+                    add_fact(project, "G0", "存在公开入口。", "静")
+                    add_intent(project, ["F001"], "公开入口是否存在匿名 RCE？")
+                else:
+                    pending = proposed_intents(read_graph(project))
+                    assert len(pending) == 1
+                    activate_intent(project, pending[0]["id"])
+            else:
+                add_fact(project, active, f"意图 {active} 已审计。", "负")
+                if active == "I001":
+                    add_proposed_intent(project, ["F002"], "是否存在第二条独立入口？")
+            self.state["round_finished"] = True
+            if active == "I002":
+                with SessionLocal() as db:
+                    proj = db.get(Project, project)
+                    proj.unconstrained_done = True
+                    db.commit()
+            return LoopResult(ok=True, stop_reason="round_finished", state=self.state)
+
+    monkeypatch.setattr(pipeline, "_unconstrained_loop_cancel", lambda pid: threading.Event())
+    monkeypatch.setattr(pipeline, "AgentLoop", FakeLoop)
+    pipeline._run_unconstrained_worker_loop(project, "unconstrained-test")
+
+    assert captured == [("plan", ""), ("audit", "I001"), ("plan", ""), ("audit", "I002")]
+    graph = read_graph(project)
+    assert open_intents(graph) == []
+    assert proposed_intents(graph) == []
+    assert graph.intents["I001"]["state"] == "done"
+    assert graph.intents["I002"]["state"] == "done"
+
+
 def test_bind_worker_round_id_resume_avoids_overwrite(tmp_env, project):
     for n in range(1, 4):
         _write_round_report(project, n, f"old-{n}")

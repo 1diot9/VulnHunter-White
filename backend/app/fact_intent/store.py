@@ -10,6 +10,7 @@ from ..services.paths import src_dir, summaries_dir, workspace_dir
 from .graph import (
     TAGS,
     VULNERABILITY_TAG,
+    STATE,
     Graph,
     clean,
     fact_line,
@@ -20,6 +21,7 @@ from .graph import (
     next_id,
     now_ts,
     open_intents,
+    proposed_intents,
     tree_lines,
 )
 from .render import EMPTY_HTML, html_page
@@ -33,6 +35,8 @@ MAX_OPEN_INTENTS = 8
 ROUND_PLAN = "plan"
 ROUND_AUDIT = "audit"
 _KIND_RE = re.compile(r"\bkind=(plan|audit)\b")
+_INTENT_ID_RE = re.compile(r"^I\d+$")
+_FACT_ID_RE = re.compile(r"^F\d+$")
 _DIGEST_CHARS = 6000
 _SHOW_CHARS = 16000
 
@@ -211,8 +215,20 @@ def check_see(project_id: int, see: str) -> str:
     return text
 
 
-def open_round(project_id: int, round_id: int) -> dict:
+def open_round(
+    project_id: int,
+    round_id: int,
+    *,
+    request_kind: str | None = None,
+    intent_id: str | None = None,
+) -> dict:
     """Declare GOAL once, then append ROUND for a newly started unconstrained round."""
+    requested = (request_kind or "").strip().lower()
+    if requested and requested not in (ROUND_PLAN, ROUND_AUDIT):
+        raise FigError("轮次类型只能是 plan 或 audit")
+    selected_intent = (intent_id or "").strip().upper()
+    if selected_intent and not _INTENT_ID_RE.fullmatch(selected_intent):
+        raise FigError("intent_id 必须是 I 开头的意图编号")
     with _lock(project_id):
         graph = read_graph(project_id)
         _require_clean(graph)
@@ -221,16 +237,24 @@ def open_round(project_id: int, round_id: int) -> dict:
             graph = read_graph(project_id)
             _require_clean(graph)
         if graph.rounds and graph.rounds[-1][0] == int(round_id) and not graph.round_end:
-            return {
+            result = {
                 "ok": True,
                 "round": int(round_id),
                 "reused": True,
                 "kind": round_kind(graph),
             }
-        kind = ROUND_PLAN if not open_intents(graph) else ROUND_AUDIT
+            if selected_intent:
+                result["intent_id"] = selected_intent
+            return result
+        kind = requested or (ROUND_PLAN if not open_intents(graph) else ROUND_AUDIT)
         note = clean(_snapshot_note(project_id, int(round_id), kind))
+        if selected_intent:
+            note += f" intent_id={selected_intent}"
         _commit_unlocked(project_id, f"ROUND @{now_ts()} {int(round_id)} {note}")
-        return {"ok": True, "round": int(round_id), "reused": False, "kind": kind}
+        result = {"ok": True, "round": int(round_id), "reused": False, "kind": kind}
+        if selected_intent:
+            result["intent_id"] = selected_intent
+        return result
 
 
 def close_round(project_id: int, note: str = "本轮结束") -> dict:
@@ -246,10 +270,7 @@ def close_round(project_id: int, note: str = "本轮结束") -> dict:
         return {"ok": True, "closed": True, "round": graph.round}
 
 
-def add_intent(project_id: int, sources: list[str], text: str, see: str = "") -> dict:
-    body = clean(text)
-    if not body:
-        raise FigError("意图文本为空")
+def _intent_sources(sources: list[str]) -> list[str]:
     srcs = []
     for raw in sources:
         for part in str(raw).replace("，", ",").split(","):
@@ -258,6 +279,14 @@ def add_intent(project_id: int, sources: list[str], text: str, see: str = "") ->
                 srcs.append(item)
     if not srcs:
         raise FigError("意图至少要从一条事实出发")
+    return srcs
+
+
+def add_intent(project_id: int, sources: list[str], text: str, see: str = "") -> dict:
+    body = clean(text)
+    if not body:
+        raise FigError("意图文本为空")
+    srcs = _intent_sources(sources)
     seen = check_see(project_id, see)
     with _lock(project_id):
         graph = read_graph(project_id)
@@ -277,6 +306,58 @@ def add_intent(project_id: int, sources: list[str], text: str, see: str = "") ->
         line += f" {body}"
         _commit_unlocked(project_id, line)
         return {"ok": True, "id": iid, "sources": srcs, "see": seen, "text": body}
+
+
+def add_proposed_intent(project_id: int, sources: list[str], text: str, see: str = "") -> dict:
+    body = clean(text)
+    if not body:
+        raise FigError("意图文本为空")
+    srcs = _intent_sources(sources)
+    seen = check_see(project_id, see)
+    with _lock(project_id):
+        graph = read_graph(project_id)
+        _require_clean(graph)
+        _require_open_round(graph)
+        if round_kind(graph) != ROUND_AUDIT:
+            raise FigError("FigPropose 只在审计轮可用。当前是规划轮，请用 FigIntend 声明开放意图。")
+        declared = intents_declared_in_round(graph, graph.round)
+        if len(declared) >= MAX_NEW_INTENTS_PER_ROUND:
+            raise FigError(f"本轮新意图已有 {len(declared)} 条，最多 {MAX_NEW_INTENTS_PER_ROUND} 条")
+        iid = next_id(graph.intents, "I")
+        line = f"PROPOSE @{now_ts()} {iid} <- {','.join(srcs)}"
+        if seen:
+            line += f" 见={seen}"
+        line += f" {body}"
+        _commit_unlocked(project_id, line)
+        return {"ok": True, "id": iid, "sources": srcs, "see": seen, "text": body, "state": "proposed"}
+
+
+def activate_intent(project_id: int, intent_id: str, note: str = "") -> dict:
+    iid = (intent_id or "").strip().upper()
+    if not _INTENT_ID_RE.fullmatch(iid):
+        raise FigError("intent_id 必须是 I 开头的意图编号")
+    body = clean(note)
+    with _lock(project_id):
+        graph = read_graph(project_id)
+        _require_clean(graph)
+        _require_open_round(graph)
+        if round_kind(graph) != ROUND_PLAN:
+            raise FigError("FigActivate 只在规划轮可用。当前是审计轮，请下一轮再激活意图。")
+        intent = graph.intents.get(iid)
+        if intent is None:
+            raise FigError(f"意图 {iid} 不存在")
+        if intent["state"] != "proposed":
+            raise FigError(f"意图 {iid} 不是待激活状态（{STATE[intent['state']]}）")
+        bad = [src for src in intent["src"] if not graph.active(src)]
+        if not intent["src"] or bad:
+            raise FigError(f"意图 {iid} 的来源事实不存在或已失效：{' '.join(bad) or '（空）'}")
+        if len(open_intents(graph)) >= MAX_OPEN_INTENTS:
+            raise FigError(f"开放意图已有 {MAX_OPEN_INTENTS} 条，先结论、合并或剪除再激活")
+        line = f"ACTIVATE @{now_ts()} {iid}"
+        if body:
+            line += f" {body}"
+        _commit_unlocked(project_id, line)
+        return {"ok": True, "id": iid, "state": "open", "note": body}
 
 
 def add_fact(project_id: int, source: str, text: str, tag: str, see: str = "", vuln: bool = False) -> dict:
@@ -300,6 +381,9 @@ def add_fact(project_id: int, source: str, text: str, tag: str, see: str = "", v
         _require_open_round(graph)
         if round_kind(graph) == ROUND_AUDIT and src == "G0":
             raise FigError("审计轮只能用 FigFact 给已有开放意图写结论，不能从 G0 新增事实")
+        intent = graph.intents.get(src)
+        if intent is not None and intent["state"] != "open":
+            raise FigError(f"事实的来源意图 {src} 不是开放状态（{STATE[intent['state']]}）")
         fid = next_id(graph.facts, "F")
         line = fact_line(now_ts(), fid, src, label, seen, body, vuln)
         _commit_unlocked(project_id, line)
@@ -311,6 +395,57 @@ def add_fact(project_id: int, source: str, text: str, tag: str, see: str = "", v
             "vuln": vuln,
             "see": seen,
             "text": body,
+        }
+
+
+def refute_fact(project_id: int, fact_id: str, vuln_id: int, reason: str, see: str = "") -> dict:
+    """Mark a submitted vulnerability fact as false while keeping it active."""
+    fid = (fact_id or "").strip().upper()
+    if not _FACT_ID_RE.fullmatch(fid):
+        raise FigError("fact_id 必须是 F 开头的事实编号")
+    try:
+        vid = int(vuln_id)
+    except (TypeError, ValueError) as exc:
+        raise FigError("vuln_id 必须是正整数") from exc
+    if vid <= 0:
+        raise FigError("vuln_id 必须是正整数")
+    body = clean(reason)
+    if not body:
+        raise FigError("置伪必须附带原因")
+    seen = check_see(project_id, see)
+    with _lock(project_id):
+        graph = read_graph(project_id)
+        _require_clean(graph)
+        fact = graph.facts.get(fid)
+        if fact is None or fact["state"] != "active":
+            raise FigError(f"事实 {fid} 不存在或已失效，无法置伪")
+        if fact.get("refuted"):
+            if fact["refuted_by_vuln_id"] == vid:
+                return {
+                    "ok": True,
+                    "id": fid,
+                    "vuln_id": vid,
+                    "already_refuted": True,
+                    "tag": "负",
+                    "state": "active",
+                }
+            raise FigError(f"事实 {fid} 已被漏洞 #{fact['refuted_by_vuln_id']} 置伪")
+        if not fact.get("vuln"):
+            raise FigError(f"事实 {fid} 不是漏洞事实，无法按误报置伪")
+        line = f"REFUTE @{now_ts()} {fid} vuln={vid}"
+        if seen:
+            line += f" 见={seen}"
+        line += f" {body}"
+        _commit_unlocked(project_id, line)
+        return {
+            "ok": True,
+            "id": fid,
+            "vuln_id": vid,
+            "already_refuted": False,
+            "tag": "负",
+            "state": "active",
+            "reason": body,
+            "see": seen,
         }
 
 
@@ -355,6 +490,14 @@ def format_show(graph: Graph) -> str:
         for it in opened:
             cited = f" 见={it['see']}" if it.get("see") else ""
             lines.append(f"{it['id']} <- {','.join(it['src'])}{cited} {it['text']}")
+    lines.extend(["", "待激活意图"])
+    proposed = proposed_intents(graph)
+    if not proposed:
+        lines.append("（无）")
+    else:
+        for it in proposed:
+            cited = f" 见={it['see']}" if it.get("see") else ""
+            lines.append(f"{it['id']} <- {','.join(it['src'])}{cited} {it['text']}")
     lines.extend(["", "生长树", *tree_lines(graph)])
     text = "\n".join(lines)
     if len(text) > _SHOW_CHARS:
@@ -367,11 +510,20 @@ def format_digest(graph: Graph) -> str:
         return ""
     kind = round_kind_label(round_kind(graph))
     if kind == "规划轮":
-        duty = "本轮是规划轮：用 FigIntend 声明要查的问题。没有出发点时先 FigFact，source=G0。"
+        duty = (
+            "本轮是规划轮：用 FigIntend 声明要查的问题，或用 FigActivate 激活一条待激活意图。"
+            "没有出发点时先 FigFact，source=G0。"
+        )
     elif kind == "审计轮":
-        duty = "本轮是审计轮：FigIntend 不可用。用 FigFact 给下面的开放意图写结论。"
+        duty = (
+            "本轮是审计轮：FigIntend/FigActivate 不可用。用 FigFact 给下面的开放意图写结论；"
+            "后续方向用 FigPropose 留待下一规划轮激活。"
+        )
     else:
-        duty = "开轮先读这张图。没有开放意图时下一轮是规划轮，已有开放意图时是审计轮。"
+        duty = (
+            "开轮先读这张图。没有开放意图时下一轮是规划轮，已有开放意图时是审计轮；"
+            "待激活意图只在规划轮用 FigActivate 开放。"
+        )
     lines = [
         "## 事实-意图图",
         duty,
@@ -385,6 +537,13 @@ def format_digest(graph: Graph) -> str:
         lines.append("- （无）")
     else:
         for it in opened:
+            lines.append(f"- {it['id']} <- {','.join(it['src'])} {it['text']}")
+    lines.append("待激活意图：")
+    proposed = proposed_intents(graph)
+    if not proposed:
+        lines.append("- （无）")
+    else:
+        for it in proposed:
             lines.append(f"- {it['id']} <- {','.join(it['src'])} {it['text']}")
     active = sorted((fact for fact in graph.facts.values() if fact["state"] == "active"), key=lambda fact: fact["id"])
     lines.append("近期事实：")
@@ -401,7 +560,8 @@ def format_digest(graph: Graph) -> str:
         lines.append("- （无）")
     else:
         for fact in negatives:
-            lines.append(f"- {fact['id']} {fact['text'][:240]}")
+            suffix = f"（已证伪：{fact['refute_reason']}）" if fact.get("refuted") else ""
+            lines.append(f"- {fact['id']} {fact['text'][:240]}{suffix}")
     text = "\n".join(lines).strip()
     if len(text) > _DIGEST_CHARS:
         return text[:_DIGEST_CHARS] + "\n…（图摘要已截断，用 FigShow 读全图）"
@@ -417,7 +577,7 @@ def is_summary_see(see: str) -> bool:
 
 
 def summary_citations(project_id: int) -> list[tuple[str, str]]:
-    """Active facts and still-visible intents whose 见= names a summary document."""
+    """Active facts and visible open/proposed/done intents whose 见= names a summary."""
     graph = read_graph(project_id)
     if graph.errors:
         return []
@@ -431,7 +591,7 @@ def summary_citations(project_id: int) -> list[tuple[str, str]]:
         if is_summary_see(see):
             rows.append((fact["id"], see))
     intents = sorted(
-        (it for it in graph.intents.values() if it["state"] in ("open", "done")),
+        (it for it in graph.intents.values() if it["state"] in ("open", "proposed", "done")),
         key=lambda it: it["id"],
     )
     for it in intents:

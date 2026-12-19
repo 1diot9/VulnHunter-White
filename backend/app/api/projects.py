@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import re
 import tempfile
 from pathlib import Path
 
@@ -234,6 +235,58 @@ def _empty_project_summary() -> dict[str, int]:
     }
 
 
+_GRAPH_ROUND_RE = re.compile(r"^ROUND\s+@\S+\s+(\d+)(?:\s+(.*))?$")
+_GRAPH_ROUND_KIND_RE = re.compile(r"\bkind=(plan|audit)\b")
+
+
+def _graph_audit_round_ids(project_id: int) -> set[int] | None:
+    """Read audit round ids without creating or validating the fact-intent store."""
+    path = project_dir(project_id) / "workspace" / "fact-intent" / "graph.log"
+    audit_ids: set[int] = set()
+    seen_kind = False
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            for raw in handle:
+                matched = _GRAPH_ROUND_RE.match(raw.strip())
+                if not matched:
+                    continue
+                kind = _GRAPH_ROUND_KIND_RE.search(matched.group(2) or "")
+                if not kind:
+                    continue
+                seen_kind = True
+                if kind.group(1) == "audit":
+                    audit_ids.add(int(matched.group(1)))
+    except (OSError, UnicodeError):
+        return None
+    return audit_ids if seen_kind else None
+
+
+def _unconstrained_round_count(project_id: int, rows: list[tuple[int | None, str | None]]) -> int:
+    audit_ids: set[int] = set()
+    plan_ids: set[int] = set()
+    unknown_ids: set[int] = set()
+    legacy_rows = 0
+    for round_id, raw_kind in rows:
+        kind = str(raw_kind or "").strip().lower()
+        if round_id is None:
+            if kind != "plan":
+                legacy_rows += 1
+        elif kind == "audit":
+            audit_ids.add(int(round_id))
+        elif kind == "plan":
+            plan_ids.add(int(round_id))
+        else:
+            unknown_ids.add(int(round_id))
+
+    if not legacy_rows and not unknown_ids:
+        return len(audit_ids)
+    graph_ids = _graph_audit_round_ids(project_id)
+    if graph_ids is not None:
+        return len((audit_ids | graph_ids) - plan_ids)
+    # Old databases without a usable graph keep the previous row-based best effort.
+    return len(audit_ids | unknown_ids) + legacy_rows
+
+
 def _project_summaries(db, project_ids: list[int]) -> dict[int, dict[str, int]]:
     ids = list(dict.fromkeys(project_ids))
     summaries = {pid: _empty_project_summary() for pid in ids}
@@ -332,19 +385,24 @@ def _project_summaries(db, project_ids: list[int]) -> dict[int, dict[str, int]]:
         s["bypass_done"] = int(row[2] or 0)
 
     for row in (
-        db.query(
-            PhaseRun.project_id,
-            func.sum(case((PhaseRun.phase == "worker", 1), else_=0)),
-            func.sum(case((PhaseRun.phase == "unconstrained-worker", 1), else_=0)),
-        )
-        .filter(
-            PhaseRun.project_id.in_(ids),
-            PhaseRun.phase.in_(("worker", "unconstrained-worker")),
-        )
+        db.query(PhaseRun.project_id, func.count(PhaseRun.id))
+        .filter(PhaseRun.project_id.in_(ids), PhaseRun.phase == "worker")
         .group_by(PhaseRun.project_id)
     ):
         summaries[int(row[0])]["worker_rounds"] = int(row[1] or 0)
-        summaries[int(row[0])]["unconstrained_rounds"] = int(row[2] or 0)
+
+    unconstrained_rows: dict[int, list[tuple[int | None, str | None]]] = {}
+    for project_id, round_id, round_kind in (
+        db.query(PhaseRun.project_id, PhaseRun.round_id, PhaseRun.round_kind)
+        .filter(
+            PhaseRun.project_id.in_(ids),
+            PhaseRun.phase == "unconstrained-worker",
+        )
+        .order_by(PhaseRun.id)
+    ):
+        unconstrained_rows.setdefault(int(project_id), []).append((round_id, round_kind))
+    for pid, rows in unconstrained_rows.items():
+        summaries[pid]["unconstrained_rounds"] = _unconstrained_round_count(pid, rows)
 
     for row in (
         db.query(
@@ -1644,11 +1702,17 @@ def project_phase_state(project_id: int) -> dict:
 def get_project_conversation(
     project_id: int,
     log_phase: str = Query(..., min_length=1),
+    thread_id: str | None = Query(default=None, max_length=128),
+    round_id: int | None = None,
+    activity: str | None = Query(default=None, max_length=32),
 ) -> ConversationStateOut:
     with SessionLocal() as db:
         if not db.get(Project, project_id):
             raise HTTPException(404, "项目不存在")
-    return ConversationStateOut(**get_conversation_state(project_id, log_phase))
+    metadata = {"thread_id": thread_id, "round_id": round_id}
+    if activity is not None:
+        metadata["activity"] = activity
+    return ConversationStateOut(**get_conversation_state(project_id, log_phase, **metadata))
 
 
 @router.post("/{project_id}/conversation")
@@ -1657,7 +1721,15 @@ def post_project_conversation(project_id: int, body: ConversationBody) -> dict:
         if not db.get(Project, project_id):
             raise HTTPException(404, "项目不存在")
     try:
-        return request_conversation(project_id, body.log_phase, body.action, body.message)
+        return request_conversation(
+            project_id,
+            body.log_phase,
+            body.action,
+            body.message,
+            thread_id=body.thread_id,
+            round_id=body.round_id,
+            activity=body.activity,
+        )
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
 
@@ -1778,6 +1850,11 @@ def project_events(
     before: int | None = None,
     phase: str | None = None,
     session: int | None = None,
+    all_sessions: bool = False,
+    round_id: int | None = None,
+    round_kind: str | None = None,
+    activity: str | None = None,
+    thread_id: str | None = None,
 ) -> EventsChunk:
     page = live_log.read_events(
         project_id,
@@ -1787,6 +1864,11 @@ def project_events(
         before=before,
         phase=phase,
         session=session,
+        all_sessions=all_sessions,
+        round_id=round_id,
+        round_kind=round_kind,
+        activity=activity,
+        thread_id=thread_id,
     )
     return EventsChunk(
         events=page.events,
@@ -1802,7 +1884,17 @@ def project_events(
 
 
 @router.get("/{project_id}/stream")
-async def project_stream(project_id: int, from_offset: int = 0, phase: str | None = None, session: int | None = None):
+async def project_stream(
+    project_id: int,
+    from_offset: int = 0,
+    phase: str | None = None,
+    session: int | None = None,
+    all_sessions: bool = False,
+    round_id: int | None = None,
+    round_kind: str | None = None,
+    activity: str | None = None,
+    thread_id: str | None = None,
+):
     import json
 
     async def gen():
@@ -1812,7 +1904,18 @@ async def project_stream(project_id: int, from_offset: int = 0, phase: str | Non
             # Browser EventSource reconnects this quickly after reload.
             yield "retry: 800\n\n"
             while not is_shutting_down():
-                page = live_log.read_events(project_id, offset=offset, limit=200, phase=phase, session=session)
+                page = live_log.read_events(
+                    project_id,
+                    offset=offset,
+                    limit=200,
+                    phase=phase,
+                    session=session,
+                    all_sessions=all_sessions,
+                    round_id=round_id,
+                    round_kind=round_kind,
+                    activity=activity,
+                    thread_id=thread_id,
+                )
                 if page.events:
                     offset = page.offset
                 else:

@@ -815,7 +815,11 @@ def test_unconstrained_worker_prompts():
     assert "不深挖 RCE sink" in plan
     assert "声明完成后立即 `FinishRound`" in plan
     assert "不要标 `动` 或 `vuln=true`" in plan
-    assert "本轮从图中已有开放意图出发审计，不新开意图" in audit
+    assert "本轮从系统指定的一条开放意图出发审计，不新开意图、不切换意图" in audit
+    assert "FigPropose" in audit
+    assert "FigActivate" in plan
+    assert "一句话结论" in worker
+    assert "轮末主动整理图" in worker
     assert "目标须默认配置可达且有实际危害" in audit
     assert "确有动态验证证据" in audit
     assert "vuln=true" in audit

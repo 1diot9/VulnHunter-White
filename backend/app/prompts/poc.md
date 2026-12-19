@@ -31,7 +31,7 @@
    - 需登录：`--cookie` / `--token`，或 `-U/--user` `-P/--password`。
    - 越权 / 水平越权 / 提权：再提供受害者或高权账号 CLI（如 `--victim-user` / `--victim-password`，或 `--admin-user` / `--admin-password`）。默认值取靶场 `env.json` 的 `credentials.low`（攻击者）与 `credentials.high`（对照/受害者管理员），以便不传账号时 `python poc.py -u <target_url>` 仍能打靶场；换目标时用 CLI 覆盖，不要写死某台 FOFA 主机的口令。
    - 其它入口（path、id、filename 等）同样做成 CLI，不要写死本次样本。
-5. **打印结果**：打印 HTTP 状态、关键响应头、响应正文（过长可截断并注明）。RCE 有回显时单独打印命令输出。打出预期冲击退出码 0，否则非 0。靶场动态下 ConfirmVuln 会系统再跑一遍落盘脚本，非 0 则拒绝确认。
+5. **打印结果**：打印 HTTP 状态、关键响应头、响应正文（过长可截断并注明）。RCE 有回显时单独打印命令输出。打出预期冲击退出码 0，否则非 0。靶场动态下 Miner 先运行同一份脚本取证；Reviewer 可复用新鲜且一致的证据，否则 ConfirmVuln 会系统再执行一遍落盘脚本，非 0 则拒绝确认。
 6. **输出中英双语（`--zh`）**：`poc.py` / `harness.py`（及 `harness.*`、攻击链脚本）作者打印的 stdout/stderr 标签、状态、告警、成功/失败判定必须同时准备中英文。**默认英语**；传入 `--zh` 后改打中文。Python 用 `(en, zh)` **元组**对照表 + `msg(key, zh)`。**JavaScript 必须用数组 `[en, zh]`**：圆括号 `(en, zh)` 是逗号运算符，只会留下中文字符串；`const [en, zh_s] = MSGS[key]` 再按字符解构就会打成「步 / 骤」这种单字。PHP / Ruby 用数组，Go 用 `[2]string{en, zh}`，不要把 Python 元组语法原样粘贴。扫 argv / `process.argv` / `os.Args` 是否含 `--zh`。禁止只写死中文，也禁止默认输出中英混排。注释、docstring、`argparse` `--help` 仍用英语。目标回显（HTTP 正文、命令输出、文件内容、异常原文）原样打印，不要翻译。
 7. 不要写成 notebook 片段、伪代码，或依赖当前工作目录之外的文件。
 
@@ -150,11 +150,12 @@ python harness.py --zh
 node harness.js --zh
 ```
 
-## Reviewer / Verifier
-- 动态验证（Reviewer）：先跑 `python vulns/{id}/poc.py -u <该目标>`，按需加 `-c`、`--proxy` 等参数，不要把地址或代理写回脚本。
+## Miner / Reviewer / Verifier
+- **Miner 动态取证**：靶场动态用现有 Shell 跑最终 `poc_code`，局部验证用 `RunCode` 跑最终 `harness_code`；真实 stdout/stderr、退出码、对照实验与环境前提随 `SubmitVuln.dynamic_evidence` 提交。Miner 不确认漏洞。
+- **Reviewer 动态验证**：先读 `vulns/{id}/miner-dynamic-evidence.json`（若存在），独立核验后决定复用或复跑。复跑时先跑 `python vulns/{id}/poc.py -u <该目标>`，按需加 `-c`、`--proxy` 等参数，不要把地址或代理写回脚本。
 - **互联网复测（Verifier）**：先读报告和 PoC 理解利用本质（入口、sink、payload 机理、成功证据）。有可换目标的 `poc.py` 时优先跑 `poc.py -u <该目标>`；没有可用 HTTP PoC（缺失、仅 harness、不能换目标）时**不要跳过**，根据报告自行构造 HTTP payload。原 PoC 失效时按**同一条洞**调整利用方式（路径前缀、编码、header、参数名等）再打；不要覆盖已确认的 `poc.py`，不要换洞或换 sink，不要拿 `harness.py` 打互联网。FinishVerifier.poc 填实际发出的请求。
-- **靶场动态收口闸门**：ConfirmVuln 会系统再执行即将落盘的 `poc.py -u <target_url>`；退出码非 0 则拒绝确认。你仍须先自己跑一遍观察冲击。
-- **PoC 由 Reviewer 收口**：Worker 交静态草案。写死地址/参数、缺 CLI（含 `--proxy` / HTTPS 证书处理 / `--zh`）、有代理却让 `127.0.0.1` 旁路、HTTPS 因证书校验失败直接中断、默认输出写死中文或中英混排、同链 payload 细节不对，都由 Reviewer Write `poc.py` 并在 ConfirmVuln 传入 `poc_code`。不要为此 ReturnToWorker。
+- **靶场动态收口闸门**：ConfirmVuln 默认会系统再执行即将落盘的 `poc.py -u <target_url>`；退出码非 0 则拒绝确认。若 Worker 已提供强证据且源码、环境、脚本哈希均未变化，Reviewer 独立核验后可传 `reuse_miner_dynamic_evidence=true` 复用，避免无意义重跑；有疑点仍须复跑。
+- **PoC 由 Reviewer 最终收口**：Worker 已做动态取证时交候选脚本与真实证据。写死地址/参数、缺 CLI（含 `--proxy` / HTTPS 证书处理 / `--zh`）、有代理却让 `127.0.0.1` 旁路、HTTPS 因证书校验失败直接中断、默认输出写死中文或中英混排、同链 payload 细节不对，都由 Reviewer Write `poc.py` 并在 ConfirmVuln 传入 `poc_code`。不要为此 ReturnToWorker。
 - **debug MCP**：仅当 poc.py 缺失、跑不通或复现失败，且 Reviewer 需要自己改写/调试 PoC 时使用；不是首选验证方式。
 - **禁止**换一条利用链或换一个 sink 来让洞过关，也禁止改靶场替 Worker 圆谎。同一条链上的 payload 校准（编码、参数名、鉴权头）不算换链。
 

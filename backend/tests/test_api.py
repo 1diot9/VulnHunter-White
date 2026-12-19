@@ -610,6 +610,194 @@ def test_project_events_subphase_session_pages(tmp_env, project, monkeypatch, tm
         assert [e["text"] for e in mark_first.json()["events"]] == ["mark-1"]
 
 
+def test_project_events_structured_filters(tmp_env, project):
+    from app.main import app
+    from app.services.live_log import live_log
+
+    live_log.reset_runtime_state()
+    phase = "unconstrained-worker"
+    live_log.agent(project, "legacy", phase=phase)
+    live_log.agent(
+        project,
+        "audit-2",
+        phase=phase,
+        round_id=2,
+        round_kind="audit",
+        activity="normal",
+        thread_id="thread-a",
+    )
+    live_log.begin_session(project, phase)
+    live_log.agent(project, "plan-3", phase=phase, round_id=3, round_kind="plan", activity="normal")
+    live_log.agent(
+        project,
+        "audit-3",
+        phase=phase,
+        round_id=3,
+        round_kind="audit",
+        activity="normal",
+        thread_id="thread-a",
+    )
+
+    with TestClient(app) as client:
+        latest = client.get(f"/api/projects/{project}/events", params={"phase": phase, "tail": "true"})
+        assert latest.status_code == 200
+        assert [event["text"] for event in latest.json()["events"]] == ["plan-3", "audit-3"]
+
+        filtered = client.get(
+            f"/api/projects/{project}/events",
+            params={
+                "phase": phase,
+                "all_sessions": "true",
+                "round_id": 3,
+                "round_kind": "audit",
+                "activity": "normal",
+                "thread_id": "thread-a",
+            },
+        )
+        assert filtered.status_code == 200
+        assert [event["text"] for event in filtered.json()["events"]] == ["audit-3"]
+        assert filtered.json()["session_count"] == 1
+
+        audits = client.get(
+            f"/api/projects/{project}/events",
+            params={"phase": phase, "all_sessions": "true", "round_kind": "audit"},
+        )
+        assert [event["text"] for event in audits.json()["events"]] == ["audit-2", "audit-3"]
+        assert audits.json()["session_count"] == 2
+
+
+def test_project_stream_passes_structured_filters(tmp_env, project, monkeypatch):
+    from app.main import app
+    from app.services.live_log import EventsPage
+
+    captured = {}
+
+    def fake_read_events(project_id, offset=0, limit=500, **kwargs):
+        captured.update({"project_id": project_id, "offset": offset, "limit": limit, **kwargs})
+        return EventsPage()
+
+    async def stop_after_one_poll(_seconds):
+        return True
+
+    monkeypatch.setattr("app.api.projects.live_log.read_events", fake_read_events)
+    monkeypatch.setattr("app.api.projects.is_shutting_down", lambda: False)
+    monkeypatch.setattr("app.api.projects.wait_or_shutdown", stop_after_one_poll)
+
+    with TestClient(app) as client:
+        with client.stream(
+            "GET",
+            f"/api/projects/{project}/stream",
+            params={
+                "phase": "unconstrained-worker",
+                "all_sessions": "true",
+                "round_id": 3,
+                "round_kind": "audit",
+                "activity": "normal",
+                "thread_id": "thread-a",
+            },
+        ) as response:
+            assert response.status_code == 200
+            b"".join(response.iter_bytes())
+
+    assert captured == {
+        "project_id": project,
+        "offset": 0,
+        "limit": 200,
+        "phase": "unconstrained-worker",
+        "session": None,
+        "all_sessions": True,
+        "round_id": 3,
+        "round_kind": "audit",
+        "activity": "normal",
+        "thread_id": "thread-a",
+    }
+
+
+def test_conversation_contract_passes_structured_metadata(tmp_env, project, monkeypatch):
+    from app.main import app
+
+    captured = {}
+
+    def fake_request(project_id, log_phase, action, message, **kwargs):
+        captured.update(
+            {
+                "project_id": project_id,
+                "log_phase": log_phase,
+                "action": action,
+                "message": message,
+                **kwargs,
+            }
+        )
+        return {"ok": True}
+
+    monkeypatch.setattr("app.api.projects.request_conversation", fake_request)
+    with TestClient(app) as client:
+        response = client.post(
+            f"/api/projects/{project}/conversation",
+            json={
+                "log_phase": "unconstrained-worker",
+                "action": "steer",
+                "message": "continue",
+                "thread_id": "thread-a",
+                "round_id": 3,
+                "activity": "normal",
+            },
+        )
+        assert response.status_code == 200
+    assert captured == {
+        "project_id": project,
+        "log_phase": "unconstrained-worker",
+        "action": "steer",
+        "message": "continue",
+        "thread_id": "thread-a",
+        "round_id": 3,
+        "activity": "normal",
+    }
+
+
+def test_get_conversation_passes_structured_query_metadata(tmp_env, project, monkeypatch):
+    from app.main import app
+
+    captured = {}
+
+    def fake_state(project_id, log_phase, **kwargs):
+        captured.update({"project_id": project_id, "log_phase": log_phase, **kwargs})
+        return {
+            "log_phase": log_phase,
+            "running": False,
+            "can_continue": True,
+            "can_new": False,
+            "can_steer": False,
+            "has_archived": False,
+            "activity": "normal",
+            "round_id": 3,
+            "thread_id": "thread-a",
+        }
+
+    monkeypatch.setattr("app.api.projects.get_conversation_state", fake_state)
+    with TestClient(app) as client:
+        response = client.get(
+            f"/api/projects/{project}/conversation",
+            params={
+                "log_phase": "unconstrained-worker",
+                "thread_id": "thread-a",
+                "round_id": 3,
+                "activity": "normal",
+            },
+        )
+        assert response.status_code == 200
+        assert response.json()["thread_id"] == "thread-a"
+        assert response.json()["round_id"] == 3
+        assert response.json()["activity"] == "normal"
+    assert captured == {
+        "project_id": project,
+        "log_phase": "unconstrained-worker",
+        "thread_id": "thread-a",
+        "round_id": 3,
+        "activity": "normal",
+    }
+
+
 def test_projects_list_empty(tmp_env):
     from app.main import app
 
@@ -1445,6 +1633,114 @@ def test_project_file_progress_counts(tmp_env, project):
         subs = body["recon_subphases"]
         assert [s["id"] for s in subs] == ["map", "attack_surface", "source_ext", "old_vulns", "mark"]
         assert all("label" in s and "done" in s for s in subs)
+
+
+def test_unconstrained_rounds_count_distinct_audit_rounds_and_graph_legacy(tmp_env, project):
+    from app.main import app
+    from app.models import PhaseRun, SessionLocal
+    from app.services.paths import project_dir
+
+    graph_path = project_dir(project) / "workspace" / "fact-intent" / "graph.log"
+    graph_path.parent.mkdir(parents=True, exist_ok=True)
+    graph_path.write_text(
+        "\n".join(
+            [
+                "ROUND @2026-12-19T10:00:00+08:00 1 round_id=1 kind=audit snapshot=unknown",
+                "ROUND @2026-12-19T10:01:00+08:00 2 round_id=2 kind=plan snapshot=unknown",
+                "ROUND @2026-12-19T10:02:00+08:00 4 round_id=4 kind=audit snapshot=unknown",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    with SessionLocal() as db:
+        db.add_all(
+            [
+                PhaseRun(
+                    project_id=project,
+                    phase="unconstrained-worker",
+                    role="unconstrained_worker",
+                    round_id=1,
+                    round_kind="audit",
+                ),
+                PhaseRun(
+                    project_id=project,
+                    phase="unconstrained-worker",
+                    role="unconstrained_worker",
+                    round_id=1,
+                    round_kind="audit",
+                    thread_id="continued-thread",
+                ),
+                PhaseRun(
+                    project_id=project,
+                    phase="unconstrained-worker",
+                    role="unconstrained_worker",
+                    round_id=3,
+                    round_kind="plan",
+                ),
+                PhaseRun(
+                    project_id=project,
+                    phase="unconstrained-worker",
+                    role="unconstrained_worker",
+                    round_id=5,
+                    round_kind="audit",
+                ),
+                PhaseRun(project_id=project, phase="unconstrained-worker", role="unconstrained_worker"),
+                PhaseRun(project_id=project, phase="unconstrained-worker", role="unconstrained_worker"),
+            ]
+        )
+        db.commit()
+
+    with TestClient(app) as client:
+        body = client.get(f"/api/projects/{project}").json()
+    # Structured audit rounds {1, 5} union graph audit rounds {1, 4}; plan and
+    # legacy continuation rows do not add rounds.
+    assert body["unconstrained_rounds"] == 3
+
+
+def test_unconstrained_rounds_legacy_fallback_excludes_explicit_plan(tmp_env, project):
+    from app.main import app
+    from app.models import PhaseRun, SessionLocal
+    from app.services.paths import project_dir
+
+    graph_path = project_dir(project) / "workspace" / "fact-intent" / "graph.log"
+    graph_path.parent.mkdir(parents=True, exist_ok=True)
+    graph_path.write_text(
+        "ROUND @2026-12-19T10:00:00+08:00 1 round_id=1 snapshot=unknown\n",
+        encoding="utf-8",
+    )
+    with SessionLocal() as db:
+        db.add_all(
+            [
+                PhaseRun(
+                    project_id=project,
+                    phase="unconstrained-worker",
+                    role="unconstrained_worker",
+                    round_id=7,
+                    round_kind="audit",
+                ),
+                PhaseRun(
+                    project_id=project,
+                    phase="unconstrained-worker",
+                    role="unconstrained_worker",
+                    round_id=7,
+                    round_kind="audit",
+                ),
+                PhaseRun(project_id=project, phase="unconstrained-worker", role="unconstrained_worker"),
+                PhaseRun(project_id=project, phase="unconstrained-worker", role="unconstrained_worker"),
+                PhaseRun(
+                    project_id=project,
+                    phase="unconstrained-worker",
+                    role="unconstrained_worker",
+                    round_kind="plan",
+                ),
+            ]
+        )
+        db.commit()
+
+    with TestClient(app) as client:
+        body = client.get(f"/api/projects/{project}").json()
+    assert body["unconstrained_rounds"] == 3
 
 
 def test_project_weight_exts_marks_agent_added(tmp_env, project):

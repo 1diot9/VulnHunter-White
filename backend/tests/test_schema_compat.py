@@ -58,6 +58,30 @@ def test_vuln_category_columns_added_to_legacy_database(tmp_env, project):
         assert selected_vuln_categories(fresh) == [CATEGORY_BACKEND]
 
 
+def test_vuln_fact_node_id_added_to_legacy_database(tmp_env, project):
+    models, engine, Session = tmp_env["models"], tmp_env["engine"], tmp_env["Session"]
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE vulns DROP COLUMN fact_node_id"))
+    models.ensure_schema()
+    columns = {c["name"]: c for c in inspect(engine).get_columns("vulns")}
+    assert columns["fact_node_id"]["nullable"] is True
+    with Session() as db:
+        vuln = models.Vuln(
+            project_id=project,
+            title="旧漏洞",
+            vuln_type="other",
+            severity="pending",
+            status="pending_review",
+        )
+        db.add(vuln)
+        db.commit()
+        db.refresh(vuln)
+        assert vuln.fact_node_id is None
+        vuln.fact_node_id = "F003"
+        db.commit()
+        assert db.get(models.Vuln, vuln.id).fact_node_id == "F003"
+
+
 def test_subagent_settings_columns_added_to_legacy_database(tmp_env):
     models, engine, Session = tmp_env["models"], tmp_env["engine"], tmp_env["Session"]
     with Session() as db:
@@ -185,3 +209,66 @@ def test_legacy_jar_analyzer_path_is_dropped_and_insert_works(tmp_env):
     with Session() as db:
         db.add(models.AppSettings())
         db.commit()
+
+
+def test_phase_run_structured_columns_added_to_legacy_database(tmp_env, project):
+    models, engine, Session = tmp_env["models"], tmp_env["engine"], tmp_env["Session"]
+    with Session() as db:
+        legacy = models.PhaseRun(project_id=project, phase="unconstrained-worker", role="unconstrained_worker")
+        db.add(legacy)
+        db.commit()
+        legacy_id = legacy.id
+
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE phase_runs DROP COLUMN round_id"))
+        conn.execute(text("ALTER TABLE phase_runs DROP COLUMN round_kind"))
+        conn.execute(text("ALTER TABLE phase_runs DROP COLUMN thread_id"))
+
+    models.ensure_schema()
+    columns = {c["name"]: c for c in inspect(engine).get_columns("phase_runs")}
+    assert columns["round_id"]["type"].python_type is int
+    assert columns["round_kind"]["type"].length == 16
+    assert columns["thread_id"]["type"].length == 128
+    assert all(columns[name]["nullable"] for name in ("round_id", "round_kind", "thread_id"))
+
+    with Session() as db:
+        old = db.get(models.PhaseRun, legacy_id)
+        assert (old.round_id, old.round_kind, old.thread_id) == (None, None, None)
+        fresh = models.PhaseRun(
+            project_id=project,
+            phase="unconstrained-worker",
+            role="unconstrained_worker",
+            round_id=7,
+            round_kind="audit",
+            thread_id="thread-7",
+        )
+        db.add(fresh)
+        db.commit()
+        assert (fresh.round_id, fresh.round_kind, fresh.thread_id) == (7, "audit", "thread-7")
+
+    models.ensure_schema()
+    with Session() as db:
+        assert db.get(models.PhaseRun, legacy_id).round_id is None
+
+
+def test_phase_run_structured_columns_exist_in_new_database(tmp_env, project):
+    models, engine, Session = tmp_env["models"], tmp_env["engine"], tmp_env["Session"]
+    columns = {c["name"]: c for c in inspect(engine).get_columns("phase_runs")}
+    assert columns["round_id"]["type"].python_type is int
+    assert columns["round_kind"]["type"].length == 16
+    assert columns["thread_id"]["type"].length == 128
+    assert all(columns[name]["nullable"] for name in ("round_id", "round_kind", "thread_id"))
+
+    with Session() as db:
+        run = models.PhaseRun(
+            project_id=project,
+            phase="unconstrained-worker",
+            role="unconstrained_worker",
+            round_id=3,
+            round_kind="plan",
+            thread_id="planner",
+        )
+        db.add(run)
+        db.commit()
+        db.refresh(run)
+        assert (run.round_id, run.round_kind, run.thread_id) == (3, "plan", "planner")

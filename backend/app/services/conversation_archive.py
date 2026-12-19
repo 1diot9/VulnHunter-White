@@ -106,28 +106,37 @@ def db_phase_to_log_phase(db_phase: str) -> str:
     return DB_PHASE_TO_LOG_PHASE.get((db_phase or "").strip(), normalize_log_phase(db_phase))
 
 
-def _archive_path(project_id: int, log_phase: str) -> Path:
+def _archive_path(project_id: int, log_phase: str, thread_id: str | None = None) -> Path:
     lp = normalize_log_phase(log_phase)
     d = last_conversation_dir(project_id)
-    return d / f"{lp.replace('/', '_')}.json"
+    name = lp.replace('/', '_')
+    if thread_id:
+        safe = "".join(ch if ch.isalnum() or ch in "_.-" else "_" for ch in thread_id)[:160]
+        name = f"{name}-{safe or 'thread'}"
+    return d / f"{name}.json"
 
 
 def archive_checkpoint(project_id: int, db_phase: str, cp: LoopCheckpoint) -> Path | None:
     if not cp.messages:
         return None
     log_phase = db_phase_to_log_phase(db_phase)
-    path = _archive_path(project_id, log_phase)
+    thread_id = str((cp.state or {}).get("unconstrained_thread_id") or "").strip() or None
+    path = _archive_path(project_id, log_phase, thread_id)
     payload = cp.to_dict()
     payload["archived_from_db_phase"] = db_phase
     payload["log_phase"] = log_phase
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    targets = [path]
+    if thread_id:
+        targets.append(_archive_path(project_id, log_phase))
+    for target in targets:
+        tmp = target.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(target)
     return path
 
 
-def load_archived(project_id: int, log_phase: str) -> LoopCheckpoint | None:
-    path = _archive_path(project_id, log_phase)
+def load_archived(project_id: int, log_phase: str, thread_id: str | None = None) -> LoopCheckpoint | None:
+    path = _archive_path(project_id, log_phase, thread_id)
     if not path.is_file():
         return None
     try:
@@ -139,16 +148,16 @@ def load_archived(project_id: int, log_phase: str) -> LoopCheckpoint | None:
     return LoopCheckpoint.from_dict(data)
 
 
-def clear_archived(project_id: int, log_phase: str) -> None:
-    path = _archive_path(project_id, log_phase)
+def clear_archived(project_id: int, log_phase: str, thread_id: str | None = None) -> None:
+    path = _archive_path(project_id, log_phase, thread_id)
     try:
         path.unlink(missing_ok=True)
     except OSError:
         pass
 
 
-def has_archived(project_id: int, log_phase: str) -> bool:
-    return _archive_path(project_id, log_phase).is_file()
+def has_archived(project_id: int, log_phase: str, thread_id: str | None = None) -> bool:
+    return _archive_path(project_id, log_phase, thread_id).is_file()
 
 
 def ensure_steer_dir(project_id: int) -> Path:

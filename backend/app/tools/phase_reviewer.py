@@ -7,6 +7,7 @@ from typing import Any
 
 from ..audit_mode import bounty_confirm_block_reason, normalize_audit_mode, uses_bounty_gates
 from ..config import settings
+from ..fact_intent.store import FigError, refute_fact
 from ..dynamic_verify import (
     EVIDENCE_DYNAMIC,
     EVIDENCE_HARNESS,
@@ -52,6 +53,7 @@ from ..services.lab import (
     mark_lab_setup_finished,
 )
 from ..services.paths import vuln_dir
+from ..services.miner_dynamic import validate_miner_dynamic_evidence
 from ..services.integration_verify import verify_landed_integration
 from ..services.poc_run import resolve_lab_target_url, verify_landed_poc
 from ..services.harness_output import harness_output_block_reason
@@ -269,6 +271,25 @@ def _stamp_cvss_artifacts(
     write_cve_record(project_id, vuln_id, record)
 
 
+def _refute_linked_fact(
+    project_id: int,
+    mining_path: str | None,
+    fact_node_id: str | None,
+    vuln_id: int,
+    reason: str,
+) -> dict[str, Any]:
+    if normalize_mining_path(mining_path) != MINING_PATH_UNCONSTRAINED or not fact_node_id:
+        return {"status": "skipped", "reason": "无非约束扫描图事实关联"}
+    try:
+        result = refute_fact(project_id, fact_node_id, vuln_id, reason)
+    except (FigError, OSError) as exc:
+        return {"status": "error", "error": str(exc)}
+    return {
+        "status": "already_refuted" if result.get("already_refuted") else "updated",
+        **result,
+    }
+
+
 def _commit_false_positive(
     ctx,
     db,
@@ -279,16 +300,35 @@ def _commit_false_positive(
     *,
     fp_kind: str | None = None,
     end_review: bool = True,
+    update_fact_intent: bool = False,
 ) -> dict[str, Any]:
+    project_id = int(vuln.project_id)
+    mining_path = vuln.mining_path
+    fact_node_id = vuln.fact_node_id
     vuln.status = "false_positive"
     vuln.fp_kind = fp_kind
     vuln.return_reason = reason
-    _append_false_positive_reason(vuln.project_id, int(vuln_id), reason)
+    _append_false_positive_reason(project_id, int(vuln_id), reason)
     db.commit()
+    graph_refutation = {"status": "skipped", "reason": "非审核误报，不改事实意图图"}
+    if update_fact_intent:
+        graph_refutation = _refute_linked_fact(
+            project_id,
+            mining_path,
+            fact_node_id,
+            int(vuln_id),
+            reason,
+        )
     if end_review:
         ctx.state["review_done"] = True
         ctx.state["review_verdict"] = "false_positive"
-    return {"ok": True, "vuln_id": int(vuln_id), "status": "false_positive", "message": message}
+    return {
+        "ok": True,
+        "vuln_id": int(vuln_id),
+        "status": "false_positive",
+        "message": message,
+        "graph_refutation": graph_refutation,
+    }
 
 
 def _check_surface_match(target: Vuln, args: dict[str, Any]) -> str | None:
@@ -539,6 +579,10 @@ def _confirm_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
     try:
+        reuse_miner_evidence = bool(_parse_bool_arg("reuse_miner_dynamic_evidence", args.get("reuse_miner_dynamic_evidence")))
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    try:
         cvss = parse_cvss31(args.get("cvss_vector"))
         cvss40 = parse_cvss40(args.get("cvss4_vector"))
         submission = normalize_submission_decision(
@@ -639,6 +683,8 @@ def _confirm_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
             harness_depth=harness_depth,
             integration_verified=False,
         )
+        if reuse_miner_evidence and verify_mode == VERIFY_MODE_HARNESS and not is_integration_depth(harness_depth):
+            evidence = EVIDENCE_HARNESS
         audit_mode = normalize_audit_mode(None if not proj else proj.audit_mode)
         mining_path = normalize_mining_path(None if not vuln else vuln.mining_path)
         categories = selected_vuln_categories(proj)
@@ -726,6 +772,11 @@ def _confirm_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
 
     poc_run: dict[str, Any] | None = None
     integration_run: dict[str, Any] | None = None
+    miner_evidence_reused = False
+    if reuse_miner_evidence and verify_mode == VERIFY_MODE_OFF:
+        return {"ok": False, "error": "本轮已强制仅静态审核，不能复用 Miner 动态证据"}
+    if reuse_miner_evidence and verify_mode == VERIFY_MODE_HARNESS and is_integration_depth(harness_depth):
+        return {"ok": False, "error": "integration 验证不能复用 Miner 的 sink/module 证据，请独立复跑"}
     if verify_mode == VERIFY_MODE_HARNESS and is_integration_depth(harness_depth):
         landed = (str(poc_code).strip() if poc_code else "") or (
             read_poc_code(ctx.project_id, int(vuln_id), fallback=stored_poc) or ""
@@ -781,7 +832,21 @@ def _confirm_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
             read_poc_code(ctx.project_id, int(vuln_id), fallback=stored_poc) or ""
         )
         target = resolve_lab_target_url(ctx.project_id)
-        if target:
+        if reuse_miner_evidence:
+            if not target:
+                return {"ok": False, "error": "靶场 target_url 当前不可用，不能复用 Miner 动态证据；请独立复跑或改为仅静态"}
+            _miner_evidence, evidence_error = validate_miner_dynamic_evidence(
+                ctx.project_id,
+                int(vuln_id),
+                mode=VERIFY_MODE_LAB,
+                script_code=landed,
+            )
+            if evidence_error:
+                return {"ok": False, "error": evidence_error}
+            miner_evidence_reused = True
+            if evidence in (EVIDENCE_STATIC, EVIDENCE_MCP):
+                evidence = EVIDENCE_DYNAMIC
+        elif target:
             poc_run = verify_landed_poc(ctx.project_id, int(vuln_id), landed)
             if not poc_run.get("ok"):
                 return {
@@ -823,6 +888,19 @@ def _confirm_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
             blocked_harness = harness_output_block_reason(check_code, language=check_lang)
             if blocked_harness:
                 return {"ok": False, "error": blocked_harness}
+        if reuse_miner_evidence:
+            _miner_evidence, evidence_error = validate_miner_dynamic_evidence(
+                ctx.project_id,
+                int(vuln_id),
+                mode=VERIFY_MODE_HARNESS,
+                script_code=check_code,
+                harness_depth=harness_depth,
+            )
+            if evidence_error:
+                return {"ok": False, "error": evidence_error}
+            miner_evidence_reused = True
+            if evidence == EVIDENCE_STATIC:
+                evidence = EVIDENCE_HARNESS
 
     report_path = vuln_dir(ctx.project_id, int(vuln_id)) / "report.md"
     report_text = (
@@ -978,6 +1056,9 @@ def _confirm_vuln(ctx, args: dict[str, Any]) -> dict[str, Any]:
             "stdout": poc_run.get("stdout") or "",
             "stderr": poc_run.get("stderr") or "",
         }
+    if miner_evidence_reused:
+        out["miner_dynamic_evidence_reused"] = True
+        out["miner_dynamic_evidence_path"] = f"vulns/{int(vuln_id)}/miner-dynamic-evidence.json"
     if proof.get("fofa"):
         out["fofa_fingerprint"] = proof["fofa"]
     if proof.get("x"):
@@ -1050,7 +1131,15 @@ def _mark_false_positive(ctx, args: dict[str, Any]) -> dict[str, Any]:
         vuln = db.get(Vuln, int(vuln_id))
         if not vuln or vuln.project_id != ctx.project_id:
             return {"ok": False, "error": "漏洞不存在"}
-        return _commit_false_positive(ctx, db, vuln, vuln_id, reason, "已判误报")
+        return _commit_false_positive(
+            ctx,
+            db,
+            vuln,
+            vuln_id,
+            reason,
+            "已判误报",
+            update_fact_intent=True,
+        )
 
 
 def _return_to_worker(ctx, args: dict[str, Any]) -> dict[str, Any]:
@@ -1067,7 +1156,15 @@ def _return_to_worker(ctx, args: dict[str, Any]) -> dict[str, Any]:
         if not vuln or vuln.project_id != ctx.project_id:
             return {"ok": False, "error": "漏洞不存在"}
         if vuln.intended_behavior:
-            return _commit_false_positive(ctx, db, vuln, vuln_id, reason, "已判误报")
+            return _commit_false_positive(
+                ctx,
+                db,
+                vuln,
+                vuln_id,
+                reason,
+                "已判误报",
+                update_fact_intent=True,
+            )
         vuln.review_rounds = int(vuln.review_rounds or 0) + 1
         if vuln.review_rounds > settings.max_review_rejects:
             fp_reason = f"超过最大打回次数({settings.max_review_rejects}): {reason}"
@@ -1226,8 +1323,15 @@ def register_reviewer_tools() -> None:
                 "evidence_level=static_only|dynamic|mcp|harness。"
                 "关闭动态验证、或本条已因连续超时/搭建失败被强制仅静态时必须 static_only；"
                 "靶场动态且未强制静态时默认 dynamic。"
-                "靶场可用且未强制静态时系统会执行即将落盘的 poc.py（python poc.py -u <target_url>），"
+                "靶场可用且未强制静态时，默认由系统执行即将落盘的 poc.py（python poc.py -u <target_url>），"
                 "退出码非 0 则拒绝确认；不要用 static_only 跳过。"
+                "若 Worker 已采集 Miner 动态证据，先 Read vulns/{id}/miner-dynamic-evidence.json 并独立核验根因、"
+                "默认配置、前台可达性、实际危害、对照实验与环境一致性；重点改一个攻击参数验证广度/真实性"
+                "（任意文件读换预先存在的另一个文件、URL 换 host/port/path、RCE 换命令、越权换对象）。"
+                "证据强且脚本/源码/环境未变化时，可传 reuse_miner_dynamic_evidence=true 复用，"
+                "系统会校验证据新鲜度与脚本哈希，避免无意义重跑。"
+                "有疑点、高风险、证据不足、环境不一致或脚本已改时，不传该参数并独立复跑；"
+                "复用证据不等于让 Worker 确认，最终判定仍由你完成。"
                 "仅当用 debug MCP 改写/调试 PoC 后复现成功才标 mcp；"
                 "局部验证打通时标 harness，不要标 dynamic；"
                 "harness 确认前报告须含「### 漏洞代码」（完整文件路径 + 源码原文）。"
@@ -1278,6 +1382,14 @@ def register_reviewer_tools() -> None:
                             "局部验证打通用 harness；"
                             "harness 确认前报告须含「### 漏洞代码」（完整文件路径 + 源码原文）；"
                             "脚本须打印运行时实际数据，禁止写死成功字段。"
+                        ),
+                    },
+                    "reuse_miner_dynamic_evidence": {
+                        "type": "boolean",
+                        "description": (
+                            "可选，默认 false。独立核验 Miner 动态证据后，仅在证据强且环境一致时传 true。"
+                            "系统要求证据为成功复现候选，且源码、靶场/沙箱环境与最终 PoC/harness 均未变化；"
+                            "否则拒绝确认并提示独立复跑。integration 深度不能复用 Miner sink/module 证据。"
                         ),
                     },
                     "attack_surface": {
@@ -1591,7 +1703,8 @@ def register_reviewer_tools() -> None:
                 "需种文件/第二个独立漏洞才成立、默认口令、前端传输混淆密钥、"
                 "无害/受限文件操作、不可获取且不可预测的对象键（含仅靠分享链接拿到的 fdId）、"
                 "以及与侦察历史漏洞（kind=old）同一入口/sink 的已公开同类洞等。"
-                "不要用来改 PoC、降危害口径或合并同根因。"
+                "若该漏洞来自无约束扫描且已关联图事实，系统会将原事实保留并置为负事实（已证伪），"
+                "不会删除或撤销节点。不要用来改 PoC、降危害口径或合并同根因。"
             ),
             parameters={
                 "type": "object",

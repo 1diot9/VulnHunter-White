@@ -14,7 +14,7 @@ from app.mining_paths import (
     parse_recon_options,
 )
 from app.services.sink_queue import apply_triage_decisions, freeze_audit_queue, persist_candidates
-from app.tools import ROLE_ACL, ToolContext, registry
+from app.tools import ROLE_ACL, ToolContext, native_shell_tool, registry, tools_allowed_for_role
 from app.tools.phase_worker import mining_complete, project_complete_gates
 
 
@@ -501,7 +501,10 @@ def test_fast_worker_acl_has_finish_sink_not_finish_file():
     assert "Read" in ROLE_ACL["fast_worker"]
     assert ROLE_ACL["sink_triage"] == frozenset({"FinishSinkTriage"})
     names = {t["function"]["name"] for t in registry.openai_tools_for_role("fast_worker")}
-    assert names == set(ROLE_ACL["fast_worker"])
+    assert names == set(tools_allowed_for_role("fast_worker"))
+    assert native_shell_tool() in names
+    assert "Write" in names
+    assert "RunCode" in names
     triage = {t["function"]["name"] for t in registry.openai_tools_for_role("sink_triage")}
     assert triage == {"FinishSinkTriage"}
     assert "Read" not in triage
@@ -515,7 +518,10 @@ def test_bypass_worker_acl_has_finish_bypass_not_finish_file():
     assert "FinishSink" not in ROLE_ACL["bypass_worker"]
     assert "Read" in ROLE_ACL["bypass_worker"]
     names = {t["function"]["name"] for t in registry.openai_tools_for_role("bypass_worker")}
-    assert names == set(ROLE_ACL["bypass_worker"])
+    assert names == set(tools_allowed_for_role("bypass_worker"))
+    assert native_shell_tool() in names
+    assert "Write" in names
+    assert "RunCode" in names
 
 
 def test_unconstrained_worker_acl_has_finish_round_not_finish_file():
@@ -535,7 +541,8 @@ def test_unconstrained_worker_acl_has_finish_round_not_finish_file():
         t["function"]["name"]
         for t in registry.openai_tools_for_role("unconstrained_worker", round_kind="audit")
     }
-    assert audit == expected - {"FigIntend"}
+    assert audit == expected - {"FigIntend", "FigActivate"}
+    assert "FigPropose" in audit
     assert "FinishRound" in audit
     assert native in audit
     plan = {

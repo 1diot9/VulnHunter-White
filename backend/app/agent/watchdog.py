@@ -171,8 +171,8 @@ WORKER_FINISH_NUDGE = (
 
 UNCONSTRAINED_NO_TOOL_NUDGE = (
     "你这一轮没有调用任何工具。请立刻 FigShow 读事实-意图图。"
-    "规划轮只确认必要事实并写 FigFact/FigIntend，然后立即 FinishRound；"
-    "审计轮从一条开放意图出发审计入口→sink→防护，并写对应 FigFact。"
+    "规划轮审核待激活意图（FigActivate/FigMerge/FigPrune）并按需 FigIntend，然后立即 FinishRound；"
+    "审计轮只处理系统指定的一条开放意图，写对应 FigFact，新分支用 FigPropose 排队。"
     "未形成漏洞时写负事实、排除项或未验证项，不要为了凑漏洞继续扩查。"
     "FinishRound 本轮已可用，不要求压缩上下文，也不要求本轮必须挖到漏洞。"
 )

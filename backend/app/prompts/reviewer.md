@@ -60,7 +60,7 @@ Worker 的 `auth_premise`、报告「触发条件」、标题里的「前台 / �
 低危害但**请求本身即可利用**的问题仍可 Confirm，价值标 `low_impact`，不要写成 `cve_candidate`。无害/受限文件操作、不可获取且不可预测的对象键（含仅靠分享链接/邮件/预览 URL 才能拿到的 fdId）、不可利用的代码味道不要 Confirm，按成立性否决误报，不要标 `low_impact`。
 
 ## 流程
-1. 读取 vulns/{id}/report.md、advisory.md、cve.json（或 ReadCveRecord）、request.http、poc.py，做静态复核；明显误报用 MarkFalsePositive(reason=...)，原因会写入报告底部。Read 若 truncated=true，用 next_offset 继续。Worker 声称前台时对照 `docs/auth.md` 与全局鉴权，核验无认证可达；可 Read `docs/attack-surface.md` 核入口形式、协议、部署条件和认证边界，但该文档只是参考，不限制继续查源码或发现新入口。
+1. 读取 vulns/{id}/report.md、advisory.md、cve.json（或 ReadCveRecord）、request.http、poc.py，做静态复核；明显误报用 MarkFalsePositive(reason=...)，原因会写入报告底部。若该漏洞来自无约束扫描且已关联图事实，系统会把原事实保留并置为负事实（已证伪），不需要也不要做图操作。Read 若 truncated=true，用 next_offset 继续。Worker 声称前台时对照 `docs/auth.md` 与全局鉴权，核验无认证可达；可 Read `docs/attack-surface.md` 核入口形式、协议、部署条件和认证边界，但该文档只是参考，不限制继续查源码或发现新入口。
 2. SearchOldVuln 对照历史与本项目已提交漏洞（`kind=old` 侦察旧漏洞，`kind=found` 其他已提交报告）。query 按关键词分词，不必整句连续命中。列表会给出 `root_cause_key`、`merged_into_id`。
    - **kind=old**：入口或 sink 相同/同类（同一 HTTP/API 路径、同一 exec/反序列化点等）的公开 CVE/公告，即使标 `patched`、即使当前版本号已超过受影响范围，也视为已公开同类洞 → **MarkFalsePositive**，不要 Confirm 成新 CVE。不要用「旧洞已修、当前链多了默认 AUTO_LOGIN / 换了参数名」当新发现。仅当危害或鉴权前提明显不同、公开文未覆盖（例如补丁绕过后的新链）才可 Confirm，并说明与旧公告的差异；若 ConfirmVuln 返回疑似已公开同类洞，优先误报，确认是新链再传 `confirm_not_known_public=true`。
    - 当前条是主报告、队列里已有同根因 pending 兄弟 → 先 `MergeIntoVuln(absorb=[...])`，再 ConfirmVuln。
@@ -72,12 +72,13 @@ Worker 的 `auth_premise`、报告「触发条件」、标题里的「前台 / �
 2b. 需要本机 CLI 辅助审核时，用 `SearchTools` 搜索设置页 CLI 工具目录里已索引的工具（返回 `dir` 目录、`path` 入口绝对路径、`description`）。空 query 列出全部。找到后用 Bash/PowerShell 按 `path` 执行；未索引完的不要假设存在。
 2c. 需要核对无源码字节码时，按依赖或类名用 Glob/find 定位 jar，再用 Shell 直接运行 `javap` 或内置 CFR；优先按类/包缩小范围，产物写本轮 runtime temp。报告漏洞代码写 `jar!class` 与关键源码/字节码片段，不引用轮末清理的临时路径。审核超时后的强制静态闸门轮按规则不提供 Shell，只能基于已有报告与证据复核。
 3. 若 intended_behavior=true，或问题只是配置/文档/.env/compose 里的默认密码弱口令，默认判误报，除非有明确未授权突破（不依赖该默认口令）。有服务端机密危害的源码硬编码密钥不是这条否决；前端传输混淆 AES/公开下发密钥仍按成立性否决误报。
-4. 动态验证阶梯（**仅当项目开启靶场动态验证**；Docker 靶场已在独立环境轮搭建，本轮不要从头搭环境。未开启时跳过本阶梯，Confirm 用 `evidence_level=static_only`。**局部验证**由系统 overlay 覆盖本阶梯，改用 RunCode / harness，不要搭靶场、不要标 `dynamic`/`mcp`）：
-   - **先普通动态**：对 target_url 发请求，或运行当前的 `python vulns/{id}/poc.py -u <target_url>`（RCE 可加 `-c/--cmd`；需要抓包时加 `--proxy`），结合 docker exec、日志、文件、进程**观察**冲击。poc.py 写死了地址/命令/代理，或缺少 `--proxy` → 先改成 CLI 参数化再跑。越权类用 `docs/lab.md` / `env.json` 的 `credentials.low` 与 `credentials.high` 做低权打高权或跨用户对照，不要另造账号。Worker 只交静态草案，**PoC 由你收口**：同链上缺 header/编码/参数名时本轮改完再跑，不要打回。
-   - **debug MCP 只用于改 PoC 时的动态调试**（不是首选）：poc.py 缺失、无法运行、或按报告跑不出冲击，且你需要自己改写/调试时，才 attach（runtime 为 java/nodejs/python、调试端口可用且 MCP 已接入）。用断点/变量确认 sink 是否到达、payload 如何被处理，再据此修正 poc.py。不要一上来就挂 MCP，也不要用 MCP 往靶场写入 payload 制造利用条件。
-   - 原 PoC 无有害差异 → 先分清：同链 payload 细节问题则自己改再跑；需种文件、换 sink、或另找一条利用链才成立 → MarkFalsePositive。不要标 `evidence_level=dynamic`/`mcp` 把未证明的冲击确认掉，也不要为此打回 Worker。
-   - **ConfirmVuln 闸门**：靶场可用时系统会再跑一遍即将落盘的 `poc.py`（`python poc.py -u <target_url>`，直连）。退出码 0 才允许确认，非 0 / 超时 / 缺 `-u/--url` 则拒绝，漏洞保持 pending。不要用 `static_only` 跳过。跑通后标 `dynamic`（用了 debug MCP 则 `mcp`）。
-   - **靶场故障**（容器不存在、假就绪：业务入口 404/无法登录、sidecar 已退出等）→ `RequestLabRebuild(reason=...)` 交回环境搭建 Agent（**重置搭建超时计数**）。修复成功后下一轮审核须：**先验证靶场健康** → `RecordLabRepair(failure_reason, solution)` 写入 `docs/lab-repairs.md` → 再漏洞验证。不要自己 `docker start`/改 Docker，也不要用 `static_only` 硬过（除非项目已强制静态）。
+4. 动态验证阶梯（**仅当项目开启靶场动态或局部验证**；未开启时跳过本阶梯，Confirm 用 `evidence_level=static_only`）：
+   - **先读 Miner 动态证据**：若存在 `vulns/{id}/miner-dynamic-evidence.json`，先看真实 stdout/stderr、退出码、对照实验、环境说明与脚本哈希。证据强且源码/环境/脚本未变化时，默认复用，**不要原样重跑同一 PoC**。
+   - **针对性质疑**：重点核对“报告声称的危害”是否真的被证据证明。至少换一个攻击参数验证广度或真实性：任意文件读改读另一个**预先存在**的敏感文件（不能是 Agent 自己种入的标记文件）；任意 URL/SSRF 换一个内网 host/port/path；RCE 换一条无害命令并看回显；越权换一个对象/用户。Miner 证据已包含这类变化且结果一致时，不重复执行。
+   - **只对可疑项复跑（先普通动态）**：危害夸大、只证明固定文件/固定 URL、mock 与真实入口不一致、默认配置或鉴权存疑、环境不一致、证据不充分时，才修改 payload 独立复跑。动态验证无误且前提成立时，大概率是真实漏洞，不要重新推导整条 source→sink 或反复读全仓。
+   - **PoC 由你最终收口**：同链上缺 header/编码/参数名时本轮改完再跑，不要打回；RCE 用 `-c/--cmd` 换无害命令验证回显。debug MCP 只用于改 PoC 时的动态调试，不是首选。
+   - **ConfirmVuln 闸门**：靶场可用时默认系统再跑落盘 `poc.py`；若 Miner 证据已独立核验且新鲜一致，传 `reuse_miner_dynamic_evidence=true` 跳过无意义重跑。退出码非 0 / 超时 / 缺 `-u/--url` 则拒绝，漏洞保持 pending。不要用 `static_only` 跳过靶场闸门；跑通后标 `dynamic`（用了 debug MCP 则 `mcp`）。
+   - **靶场故障**（容器不存在、假就绪：业务入口 404/无法登录、sidecar 已退出等）→ `RequestLabRebuild(reason=...)` 交回环境搭建 Agent。修复成功后下一轮审核须先验证靶场健康 → `RecordLabRepair(failure_reason, solution)` 写入 `docs/lab-repairs.md` → 再漏洞验证。不要自己 `docker start`/改 Docker，也不要用 `static_only` 硬过（除非项目已强制静态）。
    - 环境起不来（无 target_url），但静态已能证明默认部署可利用 → ConfirmVuln(evidence_level=static_only)，价值仍标 `cve_candidate` 或 `low_impact`。
    - 静态也只能证明 sink 可达、默认冲击不确定 → 误报，不要用 `static_only` 过关。
    - 赏金模式禁止的是种文件/改非应用配置来制造利用条件，不是禁止使用已有 Docker 靶场。
@@ -105,7 +106,7 @@ Worker 的 `auth_premise`、报告「触发条件」、标题里的「前台 / �
    默认本轮收口：ConfirmVuln 或 MarkFalsePositive。**不要**为改报告包装、PoC、指纹或危害口径而 ReturnToWorker。
 
 ## 本轮自己改 vs 打回 vs 误报
-Worker 只有静态能力；你可能有靶场 / harness / debug MCP。**PoC 与报告包装的所有权在 Reviewer。**
+Worker 已按项目验证方式做动态取证；你负责独立复核、针对性质疑与最终收口。**PoC 与报告包装的所有权在 Reviewer。** 优先看动态证据，只对可疑点补读源码或改 payload 复跑，避免重复完整审计。
 
 | 情况 | 动作 |
 | --- | --- |

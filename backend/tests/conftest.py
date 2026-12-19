@@ -58,6 +58,7 @@ def tmp_env(tmp_path, monkeypatch):
     import app.services.llm_pricing as llm_pricing
     import app.services.verifier as verifier_service
     import app.services.harness_ask as harness_ask
+    import app.services.miner_dynamic as miner_dynamic
     import app.services.vuln_followup as vuln_followup
     import app.tools as tools
     import app.tools.phase_fast as phase_fast
@@ -104,6 +105,7 @@ def tmp_env(tmp_path, monkeypatch):
         http_client_mod,
         verifier_service,
         harness_ask,
+        miner_dynamic,
         asset_proof,
         pipeline,
         token_budget,

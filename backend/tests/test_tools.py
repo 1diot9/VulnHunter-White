@@ -68,6 +68,46 @@ def _set_audit_mode(project_id: int, mode: str) -> None:
         db.commit()
 
 
+def _unconstrained_vuln_fact(project_id: int) -> dict:
+    from app.fact_intent.store import add_fact, add_intent, close_round, open_round
+
+    open_round(project_id, 1)
+    root = add_fact(project_id, "G0", "入口已确认；证据=src/app/Main.java:1", "静")
+    intent = add_intent(project_id, [root["id"]], "确认查询拼接是否形成漏洞")
+    close_round(project_id, "规划结束")
+    open_round(project_id, 2)
+    fact = add_fact(
+        project_id,
+        intent["id"],
+        "状态=静态候选：参数直接进入查询；证据=src/app/Main.java:20",
+        "静",
+        vuln=True,
+    )
+    close_round(project_id, "审计结束")
+    return fact
+
+
+def _unconstrained_submit_payload(title: str = "无约束查询注入", file_path: str = "app/Free.java") -> dict:
+    return {
+        "title": title,
+        "vuln_type": "rce",
+        "cwe": "CWE-78",
+        "file_path": file_path,
+        "line_no": 1,
+        "source_sink": "a -> b",
+        "auth_premise": "未授权",
+        "http_request": "GET /x HTTP/1.1\nHost: t\n",
+        "poc_code": (
+            "import argparse\n"
+            "p=argparse.ArgumentParser()\n"
+            "p.add_argument('-u','--url',required=True)\n"
+            "print(p.parse_args())\n"
+        ),
+        "expected_evidence": "ok",
+        "config_premise": "default",
+    }
+
+
 def test_acl_blocks_worker_from_mark_weight(tmp_env, project):
     build_file_index(project)
     out = registry.dispatch(_ctx(project, "worker"), "MarkWeight", {"path": "app/Main.java", "weight": 10})
@@ -754,6 +794,108 @@ def test_submit_vuln_sets_mining_path_by_role(tmp_env, project):
         assert db.get(models.Vuln, fast["vuln_id"]).mining_path == "fast"
         assert db.get(models.Vuln, bypass["vuln_id"]).mining_path == "bypass"
         assert db.get(models.Vuln, fix["vuln_id"]).mining_path == "fast"
+
+
+def test_unconstrained_submit_links_and_validates_fact_node(tmp_env, project):
+    from app.fact_intent.store import read_graph
+    from app.models import SessionLocal, Vuln
+
+    fact = _unconstrained_vuln_fact(project)
+    submitted = registry.dispatch(
+        _ctx(project, "unconstrained_worker"),
+        "SubmitVuln",
+        {**_unconstrained_submit_payload(), "fact_node_id": fact["id"]},
+    )
+    assert submitted["ok"] is True
+    assert submitted["fact_node_id"] == fact["id"]
+    with SessionLocal() as db:
+        assert db.get(Vuln, submitted["vuln_id"]).fact_node_id == fact["id"]
+
+    missing = registry.dispatch(
+        _ctx(project, "unconstrained_worker"),
+        "SubmitVuln",
+        {**_unconstrained_submit_payload("缺失事实", "app/Missing.java"), "fact_node_id": "F999"},
+    )
+    assert missing["ok"] is False
+    assert "不存在或已失效" in missing["error"]
+
+    wrong_role = registry.dispatch(
+        _ctx(project, "worker"),
+        "SubmitVuln",
+        {**_unconstrained_submit_payload("错误路径", "app/Heuristic.java"), "fact_node_id": fact["id"]},
+    )
+    assert wrong_role["ok"] is False
+    assert "仅无约束扫描" in wrong_role["error"]
+    assert read_graph(project).facts[fact["id"]]["vuln"] is True
+
+
+def test_mark_false_positive_refutes_linked_fact_without_deleting_it(tmp_env, project):
+    from app.fact_intent.store import log_path, read_graph
+    from app.models import SessionLocal, Vuln
+
+    fact = _unconstrained_vuln_fact(project)
+    submitted = registry.dispatch(
+        _ctx(project, "unconstrained_worker"),
+        "SubmitVuln",
+        {**_unconstrained_submit_payload(), "fact_node_id": fact["id"]},
+    )
+    assert submitted["ok"] is True
+    vuln_id = submitted["vuln_id"]
+    original_fact_line = next(
+        line for line in log_path(project).read_text(encoding="utf-8").splitlines()
+        if f" {fact['id']} <- " in line
+    )
+
+    result = registry.dispatch(
+        _ctx(project, "reviewer"),
+        "MarkFalsePositive",
+        {"vuln_id": vuln_id, "reason": "Reviewer 证明查询使用参数绑定"},
+    )
+    assert result["ok"] is True
+    assert result["status"] == "false_positive"
+    assert result["graph_refutation"]["status"] == "updated"
+    with SessionLocal() as db:
+        assert db.get(Vuln, vuln_id).status == "false_positive"
+
+    graph = read_graph(project)
+    refuted = graph.facts[fact["id"]]
+    assert refuted["state"] == "active"
+    assert refuted["tag"] == "负"
+    assert refuted["vuln"] is False
+    assert refuted["refuted_by_vuln_id"] == vuln_id
+    lines = log_path(project).read_text(encoding="utf-8").splitlines()
+    assert original_fact_line in lines
+    assert any(line.startswith("REFUTE @") and f"{fact['id']} vuln={vuln_id}" in line for line in lines)
+
+
+def test_reject_limit_false_positive_does_not_refute_fact(tmp_env, project):
+    from app.config import settings
+    from app.fact_intent.store import read_graph
+    from app.models import SessionLocal, Vuln
+
+    fact = _unconstrained_vuln_fact(project)
+    submitted = registry.dispatch(
+        _ctx(project, "unconstrained_worker"),
+        "SubmitVuln",
+        {**_unconstrained_submit_payload(), "fact_node_id": fact["id"]},
+    )
+    assert submitted["ok"] is True
+    vuln_id = submitted["vuln_id"]
+    with SessionLocal() as db:
+        vuln = db.get(Vuln, vuln_id)
+        vuln.review_rounds = settings.max_review_rejects
+        db.commit()
+
+    result = registry.dispatch(
+        _ctx(project, "reviewer"),
+        "ReturnToWorker",
+        {"vuln_id": vuln_id, "reason": "超过打回上限"},
+    )
+    assert result["status"] == "false_positive"
+    assert result["graph_refutation"]["status"] == "skipped"
+    graph_fact = read_graph(project).facts[fact["id"]]
+    assert graph_fact["vuln"] is True
+    assert graph_fact["refuted"] is False
 
 
 def test_confirm_requires_attack_surface(tmp_env, project):
@@ -1773,6 +1915,7 @@ def test_mark_false_positive(tmp_env, project):
         {"vuln_id": vuln_id, "reason": "已知业务能力"},
     )
     assert ret["status"] == "false_positive"
+    assert ret["graph_refutation"]["status"] == "skipped"
     report = (vuln_dir(project, vuln_id) / "report.md").read_text(encoding="utf-8")
     assert report.rstrip().endswith("已知业务能力")
     assert "## 误报判定" in report

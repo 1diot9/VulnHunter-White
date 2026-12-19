@@ -39,7 +39,19 @@ PARALLEL_SAFE = frozenset(
 SHELL_TOOLS = frozenset({"Bash", "PowerShell"})
 _CODE_INTEL_QUERY_TOOLS = frozenset({"FindSymbol", "FindCallers", "FindCallees", "TraceCalls"})
 UNCONSTRAINED_PLAN_TOOLS = frozenset(
-    {"FigShow", "FigFact", "FigIntend", "FinishRound", "Read", "Grep", "Glob"}
+    {
+        "FigShow",
+        "FigFact",
+        "FigIntend",
+        "FigActivate",
+        "FigMerge",
+        "FigPrune",
+        "FinishRound",
+        "Read",
+        "Grep",
+        "Glob",
+        "Write",
+    }
 )
 # Hidden and rejected when a pending vuln has hit consecutive reviewer timeouts.
 _STATIC_FORCED_BLOCKED_TOOLS = frozenset(
@@ -165,6 +177,7 @@ ROLE_ACL: dict[str, frozenset[str]] = {
             "TodoWrite",
             "SearchOldVuln",
             "SubmitVuln",
+            "RunCode",
             "ReadCveRecord",
             "SetCveRecordField",
             "AppendAffectedLocations",
@@ -182,8 +195,12 @@ ROLE_ACL: dict[str, frozenset[str]] = {
             "Read",
             "Grep",
             "Glob",
+            "Write",
+            "Bash",
+            "PowerShell",
             "SearchOldVuln",
             "SubmitVuln",
+            "RunCode",
             "ReadCveRecord",
             "SetCveRecordField",
             "AppendAffectedLocations",
@@ -199,8 +216,12 @@ ROLE_ACL: dict[str, frozenset[str]] = {
             "Read",
             "Grep",
             "Glob",
+            "Write",
+            "Bash",
+            "PowerShell",
             "SearchOldVuln",
             "SubmitVuln",
+            "RunCode",
             "ReadCveRecord",
             "SetCveRecordField",
             "AppendAffectedLocations",
@@ -222,6 +243,7 @@ ROLE_ACL: dict[str, frozenset[str]] = {
             "TodoWrite",
             "SearchOldVuln",
             "SubmitVuln",
+            "RunCode",
             "ReadCveRecord",
             "SetCveRecordField",
             "AppendAffectedLocations",
@@ -232,6 +254,8 @@ ROLE_ACL: dict[str, frozenset[str]] = {
             "TraceCalls",
             "FigShow",
             "FigIntend",
+            "FigPropose",
+            "FigActivate",
             "FigFact",
             "FigMerge",
             "FigPrune",
@@ -394,7 +418,8 @@ class ToolSpec:
 def _unconstrained_finish_round_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
     note = (
         "本轮总结（中文）。须含 ## 本轮结论、## 静态发现、## 排除项、"
-        "## 未验证项、## 图维护、## 下一步。下一步只列图上已有开放意图编号。"
+        "## 未验证项、## 图维护、## 下一步。下一步只列图上已有开放意图编号；"
+        "审计轮只总结系统指定意图，新分支写入待激活意图。"
     )
     props = dict(parameters.get("properties") or {})
     for key in ("report", "summary"):
@@ -496,13 +521,20 @@ class ToolRegistry:
                 allowed = allowed - _CODE_INTEL_QUERY_TOOLS - {"MarkCodeIntel"}
             elif not index_ready(project_id):
                 allowed = allowed - _CODE_INTEL_QUERY_TOOLS
+        miner_roles = {"worker", "fast_worker", "bypass_worker", "unconstrained_worker"}
         hide_run_code = role == "reviewer"
         hide_dynamic_tools = False
+        if project_id is not None and role in miner_roles:
+            from ..dynamic_verify import project_is_harness
+
+            hide_run_code = not project_is_harness(project_id)
         unconstrained = role in ("unconstrained_worker", "unconstrained-worker")
         resolved_kind = _unconstrained_round_kind(role, project_id, round_kind)
         if unconstrained and resolved_kind == "plan":
             allowed = allowed & UNCONSTRAINED_PLAN_TOOLS
         hide_intend = unconstrained and resolved_kind != "plan"
+        hide_activate = unconstrained and resolved_kind != "plan"
+        hide_propose = unconstrained and resolved_kind == "plan"
         if role == "reviewer" and project_id is not None:
             from ..dynamic_verify import project_is_harness, vuln_forces_static_review
 
@@ -517,6 +549,10 @@ class ToolRegistry:
             if hide_dynamic_tools and name in _STATIC_FORCED_BLOCKED_TOOLS:
                 continue
             if hide_intend and name == "FigIntend":
+                continue
+            if hide_activate and name == "FigActivate":
+                continue
+            if hide_propose and name == "FigPropose":
                 continue
             spec = self._tools.get(name)
             if not spec:
@@ -561,7 +597,7 @@ class ToolRegistry:
                     "error": f"角色 {ctx.role} 无权调用工具 {name}",
                     "error_class": "call",
                 }
-            events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role)
+            events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role, ctx=ctx)
             return result
         if name in _CODE_INTEL_QUERY_TOOLS or name == "MarkCodeIntel":
             from ..code_intelligence.service import index_ready, status_payload
@@ -585,24 +621,37 @@ class ToolRegistry:
             else:
                 result = None
             if result is not None:
-                events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role)
+                events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role, ctx=ctx)
                 return result
         state = getattr(ctx, "state", {}) or {}
-        if (
-            _unconstrained_round_kind(
-                ctx.role,
-                ctx.project_id,
-                str(state.get("unconstrained_round_kind") or ""),
-            )
-            == "plan"
-            and name not in UNCONSTRAINED_PLAN_TOOLS
-        ):
+        round_kind = _unconstrained_round_kind(
+            ctx.role,
+            ctx.project_id,
+            str(state.get("unconstrained_round_kind") or ""),
+        )
+        if round_kind == "plan" and name == "FigPropose":
             result = {
                 "ok": False,
-                "error": "当前是规划轮，只能确认事实、声明意图和结束本轮；请下一轮审计意图。",
+                "error": "FigPropose 只在审计轮可用；规划轮请用 FigIntend 或 FigActivate。",
                 "error_class": "call",
             }
-            events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role)
+            events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role, ctx=ctx)
+            return result
+        if round_kind == "plan" and name not in UNCONSTRAINED_PLAN_TOOLS:
+            result = {
+                "ok": False,
+                "error": "当前是规划轮，只能确认事实、声明或激活意图、整理图和结束本轮；请下一轮审计意图。",
+                "error_class": "call",
+            }
+            events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role, ctx=ctx)
+            return result
+        if round_kind == "audit" and name in ("FigIntend", "FigActivate"):
+            result = {
+                "ok": False,
+                "error": f"{name} 只在规划轮可用；审计轮请用 FigFact 或 FigPropose。",
+                "error_class": "call",
+            }
+            events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role, ctx=ctx)
             return result
         if ctx.role == "reviewer" and name in _STATIC_FORCED_BLOCKED_TOOLS:
             from ..dynamic_verify import vuln_forces_static_review
@@ -623,27 +672,28 @@ class ToolRegistry:
                     result,
                     phase=ctx.phase,
                     role=ctx.role,
+                    ctx=ctx,
                 )
                 return result
         spec = self._tools.get(name)
         if not spec:
             result = {"ok": False, "error": f"未知工具: {name}", "error_class": "call"}
-            events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role)
+            events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role, ctx=ctx)
             return result
         if isinstance(arguments, str):
             try:
                 arguments = json.loads(arguments) if arguments.strip() else {}
             except json.JSONDecodeError as e:
                 result = {"ok": False, "error": f"参数 JSON 无效: {e}", "error_class": "call"}
-                events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role)
+                events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role, ctx=ctx)
                 return result
         if not isinstance(arguments, dict):
             result = {"ok": False, "error": "参数必须是对象", "error_class": "call"}
-            events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role)
+            events.tool(ctx.project_id, name, {}, result, phase=ctx.phase, role=ctx.role, ctx=ctx)
             return result
 
         if not getattr(ctx, "silent", False):
-            events.tool(ctx.project_id, name, arguments, None, phase=ctx.phase, role=ctx.role, started=True)
+            events.tool(ctx.project_id, name, arguments, None, phase=ctx.phase, role=ctx.role, started=True, ctx=ctx)
 
         started = time.time()
         try:
@@ -674,6 +724,7 @@ class ToolRegistry:
                 role=ctx.role,
                 duration_ms=duration_ms,
                 phase_run_id=ctx.phase_run_id,
+                ctx=ctx,
             )
         self._log(ctx, name, arguments, result, duration_ms)
         events.tool(
@@ -683,6 +734,7 @@ class ToolRegistry:
             result,
             phase=ctx.phase,
             role=ctx.role,
+            ctx=ctx,
         )
         return result
 
